@@ -1,0 +1,405 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'"><style>/*FONTS*/
+body { margin: 0; width: 1080px; height: 1920px; overflow: hidden; position: relative; color: #fff }
+#stage, #all { position: absolute; inset: 0; isolation: isolate }
+/* Not a panel: the film goes softer and a little darker behind the words, and fades out on its four sides. */
+#shade { position: absolute; left: 0; width: 1080px;
+  -webkit-mask: linear-gradient(#0000, #0002 30px, #0009 90px, #000d 140px, #000 190px, #000 calc(100% - 220px), #000c calc(100% - 150px), #0007 calc(100% - 90px), #0002 calc(100% - 30px), #0000), linear-gradient(90deg, #0000, #0002 40px, #0007 110px, #000d 200px, #000 280px, #000 800px, #000d 880px, #0007 970px, #0002 1040px, #0000); -webkit-mask-composite: source-in; mask-composite: intersect }
+canvas { position: absolute; left: 0; top: 0 }
+.at { position: absolute; left: 0; top: 0 }
+.app { border-radius: 25%; display: grid; place-items: center;
+  box-shadow: inset 0 3px 2px #ffffff80, inset 0 -5px 10px #00000038, inset 0 0 0 2px #ffffff47, 0 18px 30px -4px #05031c8c, 0 4px 10px #05031c59 }
+.app::before { content: ''; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(165deg, #ffffff4d, #fff0 46%) }
+.app svg, .app img { position: relative; width: 60%; height: 60%; overflow: visible }
+.app img { width: 78%; height: 78%; min-height: 0; object-fit: contain }
+.app b { position: relative; font: 800 100px 'Montserrat ExtraBold', sans-serif }
+.word { text-align: center; white-space: nowrap; filter: drop-shadow(0 2px 3px var(--deep)) drop-shadow(0 0 12px var(--deep)) drop-shadow(0 4px 26px var(--deep)) }
+.word > * { display: block; width: max-content; margin: 0 auto; line-height: 1.16; unicode-bidi: plaintext } /* read from its own side in Arabic and Hebrew */
+.word.left { text-align: left }
+.word.left > * { margin: 0 }
+.word.row { display: flex; align-items: baseline; gap: 18px }
+.word em { font-family: 'Montserrat ExtraBold', sans-serif; font-weight: 800; font-style: normal; letter-spacing: -.02em }
+.word i, .word u { font-family: 'Montserrat SemiBold', sans-serif; font-weight: 600; font-style: normal; text-decoration: none; letter-spacing: 0; color: var(--soft) }
+.pic { overflow: visible; filter: drop-shadow(0 16px 18px #05031c80) }
+.flash { border-radius: 50%; background: radial-gradient(closest-side, var(--light), color-mix(in srgb, var(--main) 70%, #0000) 30%, color-mix(in srgb, var(--main) 22%, #0000) 62%, #0000); mix-blend-mode: screen }
+</style></head><body><div id="stage"></div>
+<script>/*ICONS*/</script>
+<script>
+// Everything comes out of the brand's icon and goes back into it. It throws the networks, big; each word that follows
+// knocks what is there into a smaller place; one thread of light starts the next thing; at the end the icon breathes it all in.
+const WIDTH = 840, MID = 540, NETS = 818; // NETS: how wide the networks are, with room for their ticks
+const THROW = 0.14, OUT = 0.38; // seconds the networks leave before their word, and seconds of the way out
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const mix = (a, b, k) => a + (b - a) * k;
+const spring = (t, w = 18, z = 13) => (t <= 0 ? 0 : 1 - Math.exp(-z * t) * Math.cos(w * t));
+const hit = (t, w = 20, z = 11) => (t <= 0 ? 0 : Math.exp(-z * t) * Math.sin(w * t)); // a knock that dies away
+const ramp = (t, a, b) => clamp((t - a) / (b - a));
+const smooth = (k) => k * k * (3 - 2 * k);
+const out3 = (k) => 1 - (1 - k) ** 3;
+
+// Each network's tile and the two colours of its trail; one that is not here takes its logo's own colour.
+const BLACK = 'linear-gradient(160deg,#34343c,#08080a)';
+const APP = {
+  tiktok: [BLACK, '#25f4ee', '#fe2c55'], x: [BLACK, '#fff', '#8f9dff'], threads: [BLACK, '#fff', '#b79cff'],
+  instagram: ['radial-gradient(circle at 28% 108%,#ffd873 6%,#ff8a2a 28%,#f7294e 48%,#d62a9d 66%,#7a3cf0 100%)', '#ffb03c', '#e1306c'],
+  youtube: ['linear-gradient(#ff3b3b,#f00000)', '#ff7a6a', '#ff0033'], pinterest: ['linear-gradient(#f2293f,#c8001b)', '#ff8a8a', '#e60023'],
+  linkedin: ['linear-gradient(#1f86e0,#0a5fb4)', '#6cc4ff', '#0a66c2'], facebook: ['linear-gradient(#3b93ff,#0a66e8)', '#7cbcff', '#0866ff'],
+};
+const appOf = (name) => APP[name] ?? [ICONS[name].color, ICONS[name].color, ICONS[name].color];
+const STAGE = document.getElementById('stage');
+let D, END, all, pen, scene, look, HUB, TOP, ROW, BOTTOM; // TOP: the first height it may draw at, under the lowest chin; BOTTOM: where the last words end; with little room (scene.tight) what has been read goes when the next thing comes
+
+function add(html, parent = all) { parent.insertAdjacentHTML('beforeend', html); return parent.lastElementChild; }
+function sized(el, w, h = w) { Object.assign(el.style, { width: `${w}px`, height: `${h}px`, marginLeft: `${-w / 2}px`, marginTop: `${-h / 2}px` }); return el; }
+function put(el, { x, y, s = 1, sx = 1, sy = 1, r = 0, o = 1 }) {
+  el.style.transform = `translate(${x}px,${y}px) rotate(${r}deg) scale(${Math.max(0, s * sx)},${Math.max(0, s * sy)})`;
+  el.style.opacity = s <= 0.01 ? 0 : clamp(o);
+}
+// The brand's colour turned `turn` degrees and as light as asked, but never so bright that white on it cannot be read (`most`).
+function hue(hex, turn, light, sat = 1, most = 1) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b), d = max - Math.min(r, g, b), l = max - d / 2;
+  const own = !d ? 0 : 60 * (max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4);
+  const h = own + (own > 60 && own < 185 ? -0.7 : 1) * turn - (light < 25 && own > 8 && own < 75 ? 42 : 0); // a green goes to teal, never to lime; a dark orange goes to wine, never to brown
+  const full = clamp(sat * (d ? d / (1 - Math.abs(2 * l - 1)) : 0));
+  const part = (n, v) => { const k = (n + h / 30 + 12) % 12; return v - full * Math.min(v, 1 - v) * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+  const bright = (v) => 0.21 * part(0, v) ** 2.2 + 0.72 * part(8, v) ** 2.2 + 0.07 * part(4, v) ** 2.2;
+  let v = light / 100;
+  while (v > 0.1 && bright(v) > most) v -= 0.01;
+  return `hsl(${h} ${full * 100}% ${v * 100}%)`;
+}
+
+const TICK = '<svg class="at" viewBox="0 0 100 100" style="overflow:visible;filter:drop-shadow(0 4px 6px #05031c80)"><circle cx="50" cy="50" r="50" fill="#fff"/><circle cx="50" cy="50" r="42" fill="url(#ok)"/><path d="M31 52l13 13 26-28" fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function appIcon(name, size) {
+  const { box, d } = ICONS[name], path = (extra) => `<path d="${d}" ${extra}/>`, unit = Number(box.split(' ')[2]) / 24;
+  const glyph = name === 'tiktok' ? path(`fill="#25f4ee" transform="translate(${-unit},${-unit})"`) + path(`fill="#fe2c55" transform="translate(${unit},${unit})"`) + path('fill="#fff"') : path('fill="#fff"');
+  return sized(add(`<div class="at app" style="background:${appOf(name)[0]}"><svg viewBox="${box}">${glyph}</svg></div>`), size);
+}
+
+// The pictograms: a 200 box each. `draw` is what it does `k` seconds after its word; `tick`, when its tick lands;
+// `from` and `to`, where the thread of light leaves it and reaches it, from its middle.
+const bubble = {
+  svg: '<path d="M50 18h100a40 40 0 0 1 40 40v52a40 40 0 0 1-40 40H96l-38 34c-5 4-11 1-11-5v-29.200A40 40 0 0 1 10 110V58a40 40 0 0 1 40-40z" fill="url(#main)"/><path d="M50 20h100a38 38 0 0 1 38 38v10c-50 22-120 22-176 0V58a38 38 0 0 1 38-38z" fill="url(#shine)"/><g class="dots" fill="#fff"><circle cx="62" cy="84" r="13"/><circle cx="100" cy="84" r="13"/><circle cx="138" cy="84" r="13"/></g><g class="lines" stroke="#fff" stroke-width="17" stroke-linecap="round"><path d="M50 66h100" pathLength="1" stroke-dasharray="1 2"/><path d="M50 102h62" pathLength="1" stroke-dasharray="1 2"/></g>',
+  tick: 0.32,
+  draw(q, k) {
+    const typed = 0.26;
+    q('.dots').style.opacity = k < typed ? 1 : 0;
+    q('.dots', true).forEach((c, i) => c.setAttribute('cy', 84 - 16 * Math.max(0, Math.sin((k - i * 0.05) * 24))));
+    q('.lines').style.opacity = k < typed ? 0 : 1;
+    q('.lines', true).forEach((p, i) => p.setAttribute('stroke-dashoffset', 1 - out3(ramp(k, typed + i * 0.07, typed + 0.14 + i * 0.07))));
+  },
+};
+const PIC = {
+  reply: bubble, message: bubble,
+  stats: { // the thread itself goes on as the line that climbs, and the bars rise under it as it passes
+    svg: '<g class="bars">' + [14, 62, 110, 158].map((x, i) => `<rect x="${x}" width="34" fill="url(#bar${i})"/>`).join('') + '</g><path class="line" d="M22 118C60 110 66 74 104 74S146 42 176 22" fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round" pathLength="1" stroke-dasharray="1 2"/><circle class="tip" r="15" fill="#fff"/>',
+    grows: true, from: { x: 76, y: -78 }, to: { x: -78, y: 18 },
+    draw(q, k, t) {
+      q('.bars', true).forEach((bar, i) => { const h = Math.max(0, [42, 74, 100, 136][i] * spring(k - i * 0.04, 17, 12) + 3 * Math.sin(t * 5 + i) * ramp(k, 0.3, 0.5)); bar.setAttribute('height', h); bar.setAttribute('y', 188 - h); bar.setAttribute('rx', Math.min(13, h / 2)); });
+      const u = out3(ramp(k, 0, 0.28)), line = q('.line'), tip = q('.tip'), p = line.getPointAtLength(line.getTotalLength() * u);
+      line.setAttribute('stroke-dashoffset', 1 - u);
+      tip.setAttribute('cx', p.x); tip.setAttribute('cy', p.y); tip.setAttribute('r', 15 + 3 * Math.sin(t * 9));
+    },
+  },
+  dm: {
+    svg: '<path d="M190 14L8 88l58 26z" fill="#fff"/><path d="M190 14L66 114l8 66z" fill="url(#fold)"/><path d="M190 14L92 124l54 40z" fill="url(#wing)"/><path d="M74 180l18-56 22 16z" fill="url(#fold)"/>',
+    flies: true, tick: 0.17, to: { x: -40, y: 38 }, draw() {},
+  },
+  video: {
+    svg: '<rect x="22" y="8" width="156" height="184" rx="42" fill="url(#main)"/><path d="M64 8h72a42 42 0 0 1 42 42v14c-44 22-112 22-156 0V50A42 42 0 0 1 64 8z" fill="url(#shine)"/><path class="play" d="M80 66c0-8 8-12 15-8l50 32c7 5 7 14 0 19l-50 32c-7 4-15 0-15-8z" fill="#fff"/>',
+    draw(q, k, t) { const s = 1 + 0.25 * hit(k - 0.12) + 0.03 * Math.sin(t * 6); q('.play').setAttribute('transform', `translate(106 100) scale(${s}) translate(-106 -100)`); },
+  },
+  calendar: {
+    svg: '<rect x="12" y="24" width="176" height="166" rx="38" fill="#fff"/><path d="M50 24h100a38 38 0 0 1 38 38v18H12V62a38 38 0 0 1 38-38z" fill="url(#main)"/><g stroke="#fff" stroke-width="15" stroke-linecap="round"><path d="M62 12v26M138 12v26"/></g><g fill="var(--faint)">' + [0, 1, 2, 3, 4, 5].map((i) => `<rect x="${36 + (i % 3) * 46}" y="${98 + (i > 2) * 42}" width="34" height="30" rx="10"/>`).join('') + '</g><rect class="day" x="74" y="90" width="50" height="46" rx="15" fill="url(#main)"/>',
+    tick: 0.26,
+    draw(q, k) { const s = spring(k - 0.14, 20, 11); q('.day').setAttribute('transform', `translate(99 113) scale(${Math.max(0, s)}) translate(-99 -113)`); },
+  },
+  pay: {
+    svg: '<g class="card"><rect x="4" y="34" width="192" height="132" rx="30" fill="url(#main)"/><path d="M34 34h132a30 30 0 0 1 30 30v12c-60 26-140 26-192 0V64a30 30 0 0 1 30-30z" fill="url(#shine)"/><rect x="28" y="78" width="42" height="34" rx="10" fill="#ffe08a"/><path d="M28 138h70" stroke="#fff" stroke-width="13" stroke-linecap="round"/><g class="waves" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round"><path d="M122 82q12 14 0 28"/><path d="M142 70q22 26 0 52"/><path d="M162 58q32 38 0 76"/></g></g>',
+    tick: 0.3,
+    draw(q, k) { q('.waves', true).forEach((p, i) => { p.style.opacity = clamp((k - 0.1 - i * 0.06) * 12); }); },
+  },
+  other: {
+    svg: '<circle cx="100" cy="100" r="90" fill="url(#main)"/><path d="M20 72a86 86 0 0 1 160 0c-50 24-110 24-160 0z" fill="url(#shine)"/><path class="mark" d="M60 104l28 28 54-60" fill="none" stroke="#fff" stroke-width="22" stroke-linecap="round" stroke-linejoin="round" pathLength="1" stroke-dasharray="1 2"/>',
+    draw(q, k) { q('.mark').setAttribute('stroke-dashoffset', 1 - out3(ramp(k, 0.1, 0.32))); },
+  },
+};
+PIC.post = PIC.video;
+
+// Makes a line of text as large as `size` and no wider than `width`; says how large it is in the end.
+function fit(el, size, width) {
+  el.style.fontSize = `${size}px`;
+  const small = Math.min(size, Math.floor(size * width / el.offsetWidth)); el.style.fontSize = `${small}px`;
+  return small;
+}
+function words(item, cls = '') {
+  const el = add(`<div class="at word ${cls}"><em></em><i></i></div>`);
+  el.children[0].textContent = item.title ?? ''; el.children[1].textContent = item.line ?? '';
+  return el;
+}
+
+// A mark that is all white is nothing on the white tile, and a line of letters cannot be read on it: the first letter is drawn then.
+function shows(img) {
+  if (!img.naturalWidth || img.naturalWidth > 2.6 * img.naturalHeight) return false;
+  const small = Object.assign(document.createElement('canvas'), { width: 48, height: 48 }).getContext('2d'); small.drawImage(img, 0, 0, 48, 48);
+  const p = small.getImageData(0, 0, 48, 48).data; let seen = 0;
+  for (let i = 0; i < p.length; i += 4) if (p[i + 3] > 128 && 0.3 * p[i] + 0.6 * p[i + 1] + 0.1 * p[i + 2] < 215) seen += 1;
+  return seen > 20;
+}
+
+window.setup = async (data) => {
+  D = data; END = D.to - 0.05; // a frame early: the film cuts right there
+  await Promise.all([['ExtraBold', 800], ['SemiBold', 600]].map(([w, k]) => document.fonts.load(`${k} 50px 'Montserrat ${w}'`)));
+  const c = D.brand.color, A = hue(c, -44, 64, 1.15, 0.46), B = hue(c, 0, 58, 1, 0.24), C = hue(c, 26, 66, 1.1, 0.4);
+  look = { cool: hue(c, -40, 72, 1.2), warm: hue(c, 22, 68, 1.2) };
+  const css = document.documentElement.style;
+  for (const [name, value] of Object.entries({ main: B, soft: hue(c, -8, 90), light: hue(c, -30, 80), faint: hue(c, 0, 88, 0.6), deep: hue(c, 4, 13, 0.8) })) css.setProperty(`--${name}`, value);
+  const grad = (id, from, to, way = 'x2="1" y2="1"') => `<linearGradient id="${id}" x1="0" y1="0" ${way}><stop stop-color="${from}"/><stop offset="1" stop-color="${to}"/></linearGradient>`;
+  const down = 'x2="0" y2="1"';
+  STAGE.innerHTML = `<svg width="0" height="0" style="position:absolute"><defs>${grad('main', A, B)}${grad('shine', '#ffffff73', '#ffffff0a', down)}${grad('ok', '#3ce08c', '#0fae5c', down)}${grad('fold', A, B)}${grad('wing', '#fff', hue(c, 0, 84))}${[A, A, C, C].map((top, i) => grad(`bar${i}`, top, B, down)).join('')}</defs></svg>
+    <div id="shade" class="glass" style="background:color-mix(in srgb, ${hue(c, -8, 22, 0.95)} 52%, #0000)"></div><div id="under"></div><canvas width="1080" height="1920"></canvas><div id="all"></div>`;
+  all = document.getElementById('all'); pen = STAGE.querySelector('canvas').getContext('2d');
+  const [first, ...rest] = D.items, tight = Boolean(D.top);
+  TOP = D.top ?? 930; BOTTOM = tight ? 1478 : 1464; HUB = { x: MID, y: tight ? (TOP + BOTTOM) / 2 : 1210 }; ROW = tight ? TOP + 46 : 1104;
+  Object.assign(document.getElementById('shade').style, { top: `${TOP - 40}px`, height: `${1630 - TOP}px` });
+  const nets = (first.networks ?? []).filter((n) => ICONS[n]).slice(0, 8); // eight is what fits in one row at a size to be read
+  scene = { tight, first: first.from, leave: Math.max(D.from + 0.12, first.from - THROW), next: rest[0]?.from ?? Infinity, name: D.title ?? D.brand.name ?? '', nets: [], things: [] };
+  if (nets.length) { scene.nets = grid(nets); scene.head = heading(first); scene.up = Math.max(first.from - 0.02, ...scene.nets.map((one) => one.go + 0.06)); } else { scene.lead = leader(first); scene.up = first.from - 0.06; }
+  scene.things = below(rest);
+  // What the line ends on ("No scrolling.") is written in the place of the words of the cards, when it is short.
+  scene.over = null; scene.ending = { from: D.ends ? Math.max(D.ends.from, D.items.at(-1).from + 0.55) : Infinity }; // the last card has been read by then
+  if (D.ends?.text && D.ends.text.length <= 26 && scene.ending.from < D.to - 0.5 && (scene.things.length || scene.lead)) { // in a list, on the row of its last one
+    const el = scene.over = words({ title: D.ends.text }), last = scene.list && place(scene.things.at(-1), scene.things.length); fit(el.children[0], last ? 50 : 62, last ? WIDTH - 124 : WIDTH);
+    const wide = el.offsetWidth; sized(el, wide, el.offsetHeight); Object.assign(scene.ending, last ? { x: scene.left + 116 + wide / 2, y: last.ty } : { x: MID, y: BOTTOM - Math.max(110, scene.words) / 2 });
+  }
+  if (scene.up - D.from > 0.5 && scene.name) { const el = scene.wait = words({ title: scene.name, line: '' }); fit(el.children[0], 48, WIDTH); sized(el, el.offsetWidth, el.offsetHeight); } // while its first word has not been said: whose icon it is
+  const { logo } = D.brand;
+  scene.brand = sized(add(`<div class="at app" style="background:${logo ? '#fff' : `linear-gradient(150deg,${A},${B})`}">${logo ? `<img src="${logo}">` : '<b></b>'}</div>`), 176);
+  scene.flash = sized(add('<div class="at flash"></div>', document.getElementById('under')), 520);
+  await Promise.all([...document.images].map((i) => i.complete || new Promise((ok) => { i.onload = i.onerror = ok; })));
+  const mark = scene.brand.querySelector('img');
+  if (mark && !shows(mark)) { mark.replaceWith(document.createElement('b')); scene.brand.style.background = `linear-gradient(150deg,${A},${B})`; }
+  if (scene.brand.querySelector('b')) scene.brand.querySelector('b').textContent = scene.name.trim().charAt(0).toUpperCase();
+};
+
+// ---------- where everything goes ----------
+
+// The networks: first big, in one or two rows, then small in one. The outer ones are thrown first, two at a time.
+function grid(names) {
+  const n = names.length, rows = n > 4 ? 2 : 1, columns = Math.ceil(n / rows), gap = 26;
+  const tall = BOTTOM - TOP - 116, seats = n + scene.tight, big = Math.min(rows === 1 ? 230 : 192, (NETS - (columns - 1) * gap) / columns, (tall - (rows - 1) * gap) / rows), small = Math.min(scene.tight ? 88 : 104, NETS / seats - 17), step = Math.min(small + 24, (NETS - small) / Math.max(1, seats - 1));
+  const mid = scene.tight ? BOTTOM - (rows * big + (rows - 1) * gap) / 2 : rows === 1 ? 1240 : 1256; scene.under = ROW + small / 2 + (scene.tight ? 18 : 22);
+  if (scene.tight) scene.seat = { x: MID - ((seats - 1) / 2) * step - 12, y: ROW, s: small / 176 }; // the brand's icon at the head of its networks
+  const nets = names.map((name, i) => {
+    const r = rows === 1 ? 0 : i % 2, wide = rows === 1 ? n : Math.ceil((n - r) / 2), side = (rows === 1 ? i : i >> 1) - (wide - 1) / 2;
+    return { side, r, order: i, size: big, el: appIcon(name, big), tick: sized(add(TICK), big * 0.34), colours: appOf(name).slice(1), k: small / big,
+      big: { x: MID + side * (big + gap), y: rows === 1 ? mid : mid + (r - 0.5) * (big + gap) }, small: { x: MID + (i + seats - n - (seats - 1) / 2) * step + 12 * scene.tight, y: ROW } };
+  });
+  [...nets].sort((a, b) => Math.abs(b.side) - Math.abs(a.side) || a.r - b.r).forEach((one, i) => { one.go = scene.leave + (i >> 1) * 0.035; });
+  nets.forEach((one, i) => { one.ticked = scene.leave + 0.2 + i * 0.016; }); // a wave, in the order of the data
+  return nets.map((one) => ({ ...one, at: (t) => netAt(one, t) }));
+}
+// Beside the brand's icon: its name, and under it what was posted. When that is long, it takes the name's line too.
+function heading(item) {
+  const el = words(item, 'left'), [title, line] = el.children, room = WIDTH - 128;
+  title.append(' ', line); line.style.cssText = 'display:inline';
+  if (fit(title, 62, room) < 50) { el.append(line); line.style.cssText = ''; fit(title, 60, room); fit(line, 40, room); } else { el.prepend(add('<u></u>', el)); el.firstChild.textContent = scene.name; fit(el.firstChild, 36, room); }
+  const w = el.offsetWidth; sized(el, w, el.offsetHeight);
+  const x = MID - (w + 128) / 2;
+  return { el, x: x + 128 + w / 2, y: TOP + 54, home: { x: x + 52, y: TOP + 54, s: 104 / 176 } };
+}
+// The first thing when it has no networks: a drawing with the brand's icon on its corner, its words at the right.
+function leader(item) {
+  const el = words(item, 'left'), [title, line] = el.children, room = WIDTH - 244;
+  if (fit(title, 72, room) < 52) {
+    Object.assign(title.style, { fontSize: '56px', whiteSpace: 'normal', width: `${room}px`, lineHeight: 1.06 });
+    if (title.scrollWidth > room) title.style.fontSize = `${Math.floor(56 * room / title.scrollWidth)}px`; // one long word does not wrap
+  } else { el.prepend(add('<u></u>', el)); el.firstChild.textContent = scene.name; if (fit(el.firstChild, 36, room) < 32) el.firstChild.remove(); }
+  fit(line, 42, room);
+  const w = el.offsetWidth, x = MID - (w + 244) / 2; sized(el, w, el.offsetHeight); scene.under = scene.tight ? TOP + 168 : 1166;
+  return { ...thing(item, 200), item, text: el, grow: Math.min(1.1, (WIDTH - 16) / (w + 244)), rest: scene.tight ? 0.78 : 1, x: x + 100, y: scene.tight ? TOP + 78 : 1036, low: scene.tight ? HUB.y - TOP - 78 : 170, tx: x + 244 + w / 2 };
+}
+function thing(item, size) {
+  const flash = sized(add('<div class="at flash"></div>', document.getElementById('under')), size * 2.6), net = item.kind === 'network' && ICONS[item.network];
+  const pic = net ? { tick: 0.1, draw() {} } : PIC[item.kind] ?? PIC.other;
+  const el = net ? appIcon(item.network, size) : sized(add(`<svg class="at pic" viewBox="0 0 200 200">${pic.svg}</svg>`), size);
+  return { flash, el, pic, net, size, colours: net && appOf(item.network).slice(1), q: (s, kids) => (kids ? [...el.querySelector(s).children] : el.querySelector(s)) };
+}
+// The rest stand side by side under it, each over its words; when the words are too long for that, one under the other.
+function below(items) {
+  const n = items.length, column = [840, 384, 268][n - 1], texts = items.map((item) => words(item));
+  const size = Math.min(...texts.map((el) => fit(el.children[0], 54, column))); let line = Math.min(...texts.map((el) => fit(el.children[1], 35, column)));
+  scene.list = size < 46;
+  if (line < 32 && !scene.list) { line = 35; texts.forEach((el) => { el.children[1].style.cssText = `font-size:35px;white-space:normal;text-wrap:balance;width:${column}px;line-height:1.08`; }); } // in two rows, as large as the others
+  if (!scene.list) texts.forEach((el) => { el.children[0].style.fontSize = `${size}px`; el.children[1].style.fontSize = `${line}px`; });
+  scene.words = Math.max(0, ...texts.map((el) => el.offsetHeight)); // every block as tall as the tallest, so the titles stand on one line
+  scene.pic = Math.min(176, BOTTOM - scene.words - 8 - scene.under);
+  if (scene.list) { // one row of words for each: its line beside its title, under it only when there is no room
+    scene.pitch = Math.min(106, (BOTTOM - scene.under) / n); const room = WIDTH - 124;
+    texts.forEach((el) => { el.classList.add('left'); fit(el.children[0], 50, room); fit(el.children[1], 35, room); });
+    if (texts.every((el) => el.children[0].offsetWidth + 18 + el.children[1].offsetWidth <= room)) texts.forEach((el) => el.classList.add('row'));
+  }
+  const made = items.map((item, i) => {
+    const text = texts[i];
+    sized(text, text.offsetWidth, scene.list ? text.offsetHeight : scene.words);
+    const one = { ...thing(item, scene.list ? Math.min(92, scene.pitch - 6) : scene.pic), item, i, text, wide: text.offsetWidth };
+    one.el.style.zIndex = one.net ? i : -i;
+    if (one.pic.tick) { one.tick = sized(add(TICK), one.size * (scene.list ? 0.4 : 0.32)); if (one.net) one.tick.style.zIndex = i; }
+    one.at = (t) => thingAt(one, t);
+    return one;
+  });
+  scene.left = MID - (Math.max(0, ...made.map((one) => one.wide)) + 116) / 2;
+  return made;
+}
+// Where the thing `one` stands when there are `n` of them.
+function place(one, n) {
+  const off = one.i - (n - 1) / 2;
+  if (scene.list) { const y = (scene.under + BOTTOM) / 2 + off * scene.pitch; return { x: scene.left + 46, y, tx: scene.left + 116 + one.wide / 2, ty: y, s: 1 }; }
+  const s = scene.pic < 176 || scene.words > 110 ? 1 : [1.06, 1.06, 1][n - 1], x = MID + off * [0, 400, 286][n - 1];
+  return { x, y: BOTTOM - scene.words - 8 - scene.pic / 2, tx: x, ty: BOTTOM - scene.words / 2, s };
+}
+
+// ---------- where everything is at the second t ----------
+
+// The brand's icon: in the middle, then beside the first words, and in the middle again for the way out.
+function brandAt(t) {
+  const away = t - END + OUT, sits = scene.seat ? spring(t - scene.next + 0.07, 16, 16) : 0; let home = scene.lead ? leadAt(t).badge : scene.head.home;
+  if (sits) home = { x: mix(home.x, scene.seat.x, sits), y: mix(home.y, scene.seat.y, sits), s: mix(home.s, scene.seat.s, sits) };
+  const m = spring(t - scene.up, 16, 15) * (1 - smooth(ramp(away, 0.1, 0.24)));
+  return { x: mix(HUB.x, home.x, m), y: mix(HUB.y, home.y, m), s: mix(1, home.s, m) };
+}
+// Everything ends in the brand's icon, the near ones first (the words are gone before that: see hush).
+function shut(t, pose) {
+  const to = brandAt(t), far = Math.hypot(pose.x - to.x, pose.y - to.y), k = ramp(t - END + OUT - Math.min(0.07, far / 9000), 0.02, 0.18) ** 2.2;
+  return k ? { ...pose, x: mix(pose.x, to.x, k), y: mix(pose.y, to.y, k), s: (pose.s ?? 1) * (1 - k * 0.88), o: k >= 1 ? 0 : pose.o ?? 1 } : pose;
+}
+// Words do not fly: they sink into the picture beside them.
+const read = (t) => (scene.tight && scene.next < Infinity ? smooth(ramp(t, scene.next - 0.16, scene.next - 0.06)) : 0);
+function hush(t, pose, dx, dy, k = smooth(ramp(t - END + OUT, -0.02, 0.08))) { return { ...pose, x: pose.x + dx * k, y: pose.y + dy * k, s: pose.s * (1 - 0.25 * k), o: pose.o * (1 - k) }; }
+// From a to b, `k` of the way, on a curve that swells `bend` to one side.
+function arc(a, b, k, bend) {
+  const long = Math.hypot(b.x - a.x, b.y - a.y) || 1, side = bend * Math.sin(Math.PI * clamp(k)) / long;
+  return { x: mix(a.x, b.x, k) - (b.y - a.y) * side, y: mix(a.y, b.y, k) + (b.x - a.x) * side };
+}
+const wave = (t, x) => (D.ends ? hit(t - D.ends.from - Math.abs(x - MID) / 6000, 18, 10) : 0); // on the last words
+
+function netAt(one, t) {
+  const k = spring(t - one.go, 15, 13), side = Math.sign(one.side), way = arc({ x: HUB.x + 70 * side, y: HUB.y }, one.big, k, Math.abs(one.side) < 1 ? 0 : 90 * side * (one.r ? 1 : -1));
+  // They shrink and part first and only then close into one row, so none goes over another.
+  const u = t - scene.next + 0.09, part = spring(u, 16, 18), close = spring(u - 0.045, 16, 16), pop = hit(t - one.ticked, 18, 12);
+  const x = mix(way.x, one.small.x, part), alive = Math.sin(t * 4 - one.order * 0.7) * 3, beat = wave(t, x);
+  return shut(t, { x, y: mix(way.y, one.small.y, close) + alive - 14 * beat, s: mix(0.25, 1, clamp(k, 0, 1.06)) * mix(1, one.k, part) * (1 + 0.09 * pop + 0.08 * beat), r: 10 * side * (1 - clamp(k)), o: ramp(t, one.go, one.go + 0.03) });
+}
+// The first thing comes out from behind the brand's icon, big; then up to its place when the next one hits it.
+function leadAt(t) {
+  const { lead } = scene, k = t - lead.item.from, low = 1 - spring(t - scene.next + 0.1, 16, 13), out = spring(k + 0.1, 15, 12);
+  const s = mix(lead.rest, lead.grow, low), x = MID + (lead.x - MID) * s, y = lead.y + lead.low * low, float = Math.sin(t * 3.2) * 4;
+  return { x: mix(HUB.x, x, out), y: mix(HUB.y, y, out) + float, s: s * mix(0.5, 1, out), r: -10 * hit(k, 16, 9), tx: MID + (lead.tx - MID) * s, ty: y, badge: { x: x + 78 * s, y: y + 72 * s + float, s: 0.42 * s } };
+}
+// The place of a thing of the rest, wherever it is itself: each one that comes later pushes the ones before along.
+function seatAt(one, t) {
+  const { i } = one, others = scene.things, p = place(one, i + 1); p.r = 0;
+  for (let n = i + 1; n < others.length; n += 1) {
+    const late = t - others[n].item.from + (scene.list ? 0.09 : others[n].net ? 0.2 : 0.05 - (n - 1 - i) * 0.03), a = place(one, n), b = place(one, n + 1), push = spring(late, 15, 13);
+    for (const key of Object.keys(a)) p[key] += (b[key] - a[key]) * push;
+    p.r -= scene.list ? 0 : 9 * hit(late, 15, 10);
+  }
+  p.y += Math.sin(t * 3.2 + i * 1.7) * (scene.list ? 1.5 : 4);
+  return p;
+}
+function thingAt(one, t) {
+  const { i, pic, item } = one, k = t - item.from, p = seatAt(one, t), { r } = p;
+  const beat = 1 + 0.06 * wave(t, p.x), done = (pose) => shut(t, { ...p, ...pose, s: p.s * beat * (pose.s ?? 1) });
+  if (one.net) { // thrown by the brand's icon, like the ones of a row
+    const go = spring(k + 0.13, 15, 13), way = arc(brandAt(item.from - 0.13), p, go, 70); // under the words, and behind the tiles that are there
+    return done({ ...way, s: mix(0.2, 1, go), r: r + 10 * (1 - go), o: ramp(k, -0.13, -0.09) });
+  }
+  if (i === 0) { const go = spring(k, 13, 17), fast = clamp(1 - go); return done({ y: p.y + 330 * (1 - go), sy: 1 + 0.3 * fast, sx: 1 - 0.18 * fast, o: ramp(k, 0, 0.04) }); }
+  if (scene.list) { const go = spring(k + 0.04, 16, 13); return done({ x: p.x - 70 * (1 - go), s: mix(0.3, 1, go), o: ramp(k, -0.04, 0.02) }); }
+  if (pic.flies) { // it rides the tip of the thread
+    const u = flown(k), a = thread(one, t), nose = Math.atan2(a(u + 0.03).y - a(u - 0.03).y, a(u + 0.03).x - a(u - 0.03).x) * 57.3 + 36, land = smooth(ramp(u, 0.6, 1)), tip = a(u);
+    return done({ x: mix(tip.x, p.x, land), y: mix(tip.y, p.y, land), s: mix(0.25, 1, smooth(u)) * (1 + 0.14 * hit(k - 0.14, 18, 10)), r: r + nose * (1 - land), o: ramp(k, -0.12, -0.08) });
+  }
+  if (pic.grows) return done({ o: k > -0.02 ? 1 : 0 });
+  const go = spring(k + 0.02, 16, 12);
+  return done({ x: p.x - 70 * (1 - go), s: mix(0.2, 1, go), r: r + 14 * (1 - go), o: ramp(k, -0.02, 0.02) });
+}
+const flown = (k) => smooth(ramp(k, -0.12, 0.16));
+
+// The thread of light that goes from the thing before to this one: a curve, 0 to 1. It dips and comes up into a plane.
+function thread(one, t) {
+  const before = scene.things[one.i - 1], p = before.at(t), seat = seatAt(one, t), from = before.pic.from ?? { x: 96, y: 6 }, to = one.pic.to ?? { x: -96, y: 6 }, unit = (s) => (s * one.size) / 200;
+  const a = { x: p.x + from.x * unit(p.s), y: p.y + from.y * unit(p.s) }, b = { x: seat.x + to.x * unit(seat.s), y: seat.y + to.y * unit(seat.s) }, half = (b.x - a.x) / 2;
+  const c = { x: a.x + half, y: a.y }, d = one.pic.flies ? { x: b.x - half, y: b.y + 50 } : { x: b.x - half, y: b.y };
+  return (u) => ({ x: (1 - u) ** 3 * a.x + 3 * (1 - u) ** 2 * u * c.x + 3 * (1 - u) * u * u * d.x + u ** 3 * b.x, y: (1 - u) ** 3 * a.y + 3 * (1 - u) ** 2 * u * c.y + 3 * (1 - u) * u * u * d.y + u ** 3 * b.y });
+}
+
+// ---------- drawing ----------
+
+// A trail of light along `points`, the newest first: it narrows to nothing at its end.
+function trail(points, wide, [head, tail], alpha) {
+  const last = points.length - 1, long = Math.hypot(points[0].x - points[last].x, points[0].y - points[last].y), seen = alpha * smooth(ramp(long, 24, 150));
+  if (seen <= 0) return;
+  const light = pen.createLinearGradient(points[last].x, points[last].y, points[0].x, points[0].y); light.addColorStop(0, tail); light.addColorStop(1, head);
+  const edge = (side, w) => points.map((p, i) => { const a = points[Math.max(0, i - 1)], b = points[Math.min(last, i + 1)], turn = Math.atan2(a.y - b.y, a.x - b.x) + side * Math.PI / 2, r = (w / 2) * (1 - i / last); return [p.x + Math.cos(turn) * r, p.y + Math.sin(turn) * r]; });
+  for (const [w, blur, a, colour] of [[wide * 1.6, 20, 0.6, tail], [wide, 3, 0.85, light], [wide * 0.2, 1, 0.8, '#fff']]) {
+    pen.filter = `blur(${blur}px)`; pen.globalAlpha = a * seen; pen.fillStyle = colour; pen.beginPath();
+    [...edge(1, w), ...edge(-1, w).reverse()].forEach((p) => pen.lineTo(...p)); pen.fill();
+  }
+}
+// What flies leaves a trail: when it is thrown, and a thin one when it is pulled back.
+function trailOf(one, t, thrown) {
+  const back = t > END - OUT;
+  if (!back && !(thrown && t > thrown && t < thrown + 0.4)) return;
+  trail(Array.from({ length: 41 }, (_, i) => one.at(Math.max(back ? END - OUT : thrown, t - i * (back ? 0.0022 : 0.0036)))), back ? 26 : Math.min(92, one.size * 0.5), one.colours || [look.cool, look.warm], back ? 0.6 * (1 - ramp(t - END + OUT, 0.17, 0.26)) : 0.95 * (one.go ? 1 - ramp(t, scene.next - 0.13, scene.next - 0.03) : 1));
+}
+function threadOf(one, t) {
+  const k = t - one.item.from, u = one.pic.flies ? flown(k) : ramp(k, -0.12, 0); if (u <= 0) return;
+  const at = thread(one, t), points = Array.from({ length: 33 }, (_, i) => at(u * i / 32)), calm = ramp(k, 0.15, 0.4), a = points[0], b = at(1);
+  const light = pen.createLinearGradient(a.x, a.y, b.x, b.y); light.addColorStop(0, look.warm); light.addColorStop(1, look.cool);
+  const line = (w, blur, alpha, colour) => { pen.filter = `blur(${blur}px)`; pen.globalAlpha = alpha * (1 - ramp(t - END + OUT, 0, 0.05)); pen.lineWidth = w; pen.lineCap = 'round'; pen.strokeStyle = colour; pen.beginPath(); points.forEach((p) => pen.lineTo(p.x, p.y)); pen.stroke(); };
+  line(20, 9, mix(0.9, 0.45, calm), light); line(7, 0.6, mix(1, 0.75, calm), light); line(3, 0.6, mix(1, 0.5, calm), '#fff');
+  const p = at(u < 1 ? u : (k * 1.1) % 1); // its head, and then a light that keeps running along it
+  pen.filter = 'blur(2px)'; pen.fillStyle = '#fff'; pen.globalAlpha = (u < 1 ? (one.pic.flies ? 0 : 1) : 0.9 * Math.sin(Math.PI * ((k * 1.1) % 1))) * (1 - ramp(t - END + OUT, 0, 0.05)); pen.beginPath(); pen.arc(p.x, p.y, u < 1 ? 13 : 7, 0, 7); pen.fill();
+}
+
+window.draw = (t) => {
+  const on = t >= D.from && t < END; STAGE.style.display = on ? 'block' : 'none'; if (!on) return;
+  document.getElementById('shade').style.opacity = smooth(ramp(t, D.from + 0.05, D.from + 0.4)) * (1 - ramp(t, END - 0.24, END - 0.04));
+  pen.filter = 'none'; pen.globalAlpha = 1; pen.clearRect(0, 0, 1080, 1920);
+
+  for (const one of scene.nets) {
+    const p = one.at(t), edge = one.size * 0.4 * p.s;
+    trailOf(one, t, one.go); put(one.el, p);
+    put(one.tick, { x: p.x + edge, y: p.y + edge, s: p.s * spring(t - one.ticked, 20, 13) * mix(1, 1.08, ramp(p.s, 0.9, 0.5)), o: p.o });
+  }
+  if (scene.wait) { const a = spring(t - D.from - 0.08, 16, 14); put(scene.wait, { x: MID, y: HUB.y + 150 - 24 * (1 - a), s: mix(0.8, 1, a), o: ramp(t, D.from + 0.08, D.from + 0.16) * (1 - smooth(ramp(t, scene.up - 0.12, scene.up - 0.02))) }); }
+  if (scene.head) { const { el, x, y } = scene.head, a = spring(t - scene.up - 0.04, 16, 14); put(el, hush(t, { x: x - 70 * (1 - a), y, s: mix(0.8, 1, a), o: ramp(t, scene.up + 0.05, scene.up + 0.12) }, -110, 0, Math.max(read(t), smooth(ramp(t - END + OUT, -0.02, 0.08))))); }
+  if (scene.lead) {
+    const { lead } = scene, p = leadAt(t), k = t - lead.item.from, a = spring(k - 0.03, 16, 14);
+    lead.pic.draw(lead.q, k, t); put(lead.el, shut(t, { ...p, o: k > -0.1 ? 1 : 0 })); flash(lead.flash, p, k);
+    put(lead.text, hush(t, { x: p.tx - 60 * (1 - a), y: p.ty, s: p.s * mix(0.8, 1, a), o: ramp(k, 0.03, 0.11) }, -110, 0));
+  }
+  for (const one of scene.things) {
+    const k = t - one.item.from, p = one.at(t), seat = seatAt(one, t), a = spring(k - 0.02, 16, 14), side = one.size * p.s;
+    if (one.i && !one.net && !scene.list) threadOf(one, t);
+    trailOf(one, t, one.net && one.item.from - 0.13);
+    one.pic.draw(one.q, k, t); put(one.el, p); flash(one.flash, seat, k - 0.06);
+    put(one.text, hush(t, { x: seat.tx, y: seat.ty + (scene.list ? 0 : 40) * (1 - a), s: seat.s * mix(0.75, 1, a), o: (scene.list || !one.i ? ramp(k, 0.07, 0.14) : ramp(k, 0.02, 0.1)) * (scene.over ? 1 - ramp(t, scene.ending.from - 0.06, scene.ending.from + 0.02) : 1) }, scene.list ? -90 : 0, scene.list ? 0 : -60));
+    if (one.tick) put(one.tick, { x: p.x + side * 0.4, y: p.y + side * 0.34, s: p.s * spring(k - one.pic.tick, 20, 13), o: p.o });
+  }
+  if (scene.over) { const a = spring(t - scene.ending.from, 16, 14); put(scene.over, { x: scene.ending.x, y: scene.ending.y + 40 * (1 - a), s: mix(0.75, 1, a), o: ramp(t, scene.ending.from, scene.ending.from + 0.08) * (1 - ramp(t, END - 0.08, END)) }); }
+  brand(t);
+};
+function flash(el, { x, y }, k) { const g = ramp(k, 0.02, 0.36); put(el, { x, y, s: mix(0.5, 1.2, out3(g)), o: g > 0 ? 0.7 * (1 - g) ** 2 : 0 }); }
+
+// It is born from a point of light, kicks with each thing it throws, swells as it takes them back, and closes to a point.
+function brand(t) {
+  const p = brandAt(t), throws = [...scene.nets.map((one) => one.go), ...scene.things.filter((one) => one.net).map((one) => one.item.from - 0.13)];
+  const kick = Math.max(0, ...throws.map((at) => hit(t - at, 22, 14))), gulp = hit(t - END + OUT - 0.1, 16, 7), close = ramp(t, END - 0.07, END - 0.005) ** 2;
+  const breath = smooth(ramp(t, scene.leave - 0.13, scene.leave - 0.01)) * (1 - ramp(t, scene.leave, scene.leave + 0.05)); // it draws in before the first throw
+  put(scene.brand, { ...p, s: p.s * spring(t - D.from + 0.02, 20, 13) * (1 - 0.12 * breath + 0.16 * kick + 0.3 * gulp + 0.06 * wave(t, p.x)) * (1 - close) });
+  const g = ramp(t, D.from - 0.02, D.from + 0.34), e = ramp(t, END - 0.2, END);
+  put(scene.flash, e > 0 ? { ...p, s: mix(0.5, 1.2, out3(e)), o: 0.9 * (1 - e) } : { ...p, s: mix(0.3, 1.1, out3(g)) + 0.3 * kick, o: Math.max(0.9 * (1 - g) ** 1.5, 1.4 * kick) });
+}
+</script></body></html>

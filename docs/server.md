@@ -1,0 +1,136 @@
+# Run it on a server
+
+The same OpenAdStudio can run on a server of yours, for you alone or for as many people as you like. Each one opens its address, signs in with their own Upload-Post account and has a place of their own that nobody else sees. Their own Claude Code or Codex does the thinking, on their computer, and what they film is paid with their own fal account.
+
+The server runs no AI model and no ffmpeg. It keeps the data and the videos, shows the page, and talks to Upload-Post and fal. The sketches are drawn and the videos finished on each person's computer, by a small helper that their Claude Code or Codex starts.
+
+**What you need:**
+
+- A machine that is always on, with **Node.js 22.13 or newer**. Count 80 MB of memory for each person who uses it at the same time.
+- An address with **https**, and whatever gives it to you in front of OpenAdStudio: Caddy, nginx, Traefik, Coolify. It has to let videos of up to 200 MB in (in nginx, `client_max_body_size 200m`).
+- A **secret**. Make it once, with `openssl rand -base64 32`, and keep a copy somewhere else than on the server. Everybody's sign-ins are locked with it: OpenAdStudio does not start with another one, and if it is lost everybody has to sign in and connect everything again.
+
+## With the videos on the server's disk
+
+```bash
+export OPENADSTUDIO_URL=https://ads.example.com    # the address people open
+export OPENADSTUDIO_SECRET=...                     # the one you made
+export OPENADSTUDIO_DATA=/var/lib/openadstudio          # everything is kept in here: make copies of it
+export OPENADSTUDIO_BEHIND_PROXY=1                 # something of yours is in front, and says who is calling
+export OPENADSTUDIO_ALLOW=you@example.com          # who may come in, separated by commas; without it, anybody
+node bin/openadstudio.mjs serve
+```
+
+It listens on `127.0.0.1:4520`, for whatever is in front of it. `OPENADSTUDIO_PORT` and `OPENADSTUDIO_HOST` change that. Somebody taken off `OPENADSTUDIO_ALLOW` is out when it starts again.
+
+## With the videos in Cloudflare R2
+
+Make a bucket and leave it private: it needs no public address and no CORS rule. Make an R2 API token that can read and write the objects of that bucket alone, and add to what is above:
+
+```bash
+export OPENADSTUDIO_STORAGE=r2
+export OPENADSTUDIO_R2_ENDPOINT=https://<account id>.r2.cloudflarestorage.com
+export OPENADSTUDIO_R2_BUCKET=openadstudio
+export OPENADSTUDIO_R2_KEY_ID=...
+export OPENADSTUDIO_R2_SECRET=...
+```
+
+The films, the videos and the sketches are kept there, and the browser takes them straight from it, by addresses that stop working after an hour or so. The research, the scripts, the chat and the record of what was paid stay in `OPENADSTUDIO_DATA`, so that folder has to be kept too. OpenAdStudio tries the bucket when it starts, and says what is wrong if it cannot use it. Any other storage that speaks S3 works as well, with its region in `OPENADSTUDIO_R2_REGION`.
+
+You can begin with the disk and go to a bucket later: what was on the disk stays there and goes on working. The other way round it does not.
+
+## In a container
+
+There is a `Dockerfile` in this repository. The image has Node 22 and the files of OpenAdStudio, installs nothing else, and runs as a user of its own, not as root.
+
+```bash
+docker build -t openadstudio .
+docker run -d --name openadstudio --restart unless-stopped --stop-timeout 30 \
+  -p 127.0.0.1:4520:4520 -v openadstudio:/data \
+  -e OPENADSTUDIO_URL=https://ads.example.com -e OPENADSTUDIO_SECRET=... \
+  -e OPENADSTUDIO_BEHIND_PROXY=1 -e OPENADSTUDIO_ALLOW=you@example.com \
+  openadstudio
+```
+
+- **Everything it keeps is in `/data`.** Without a volume there it goes with the container. A folder of the machine in the place of the volume has to belong to the user the image runs as: `chown 1000:1000 <folder>`.
+- **One at a time.** To put a new version, stop the old one first. While it is there, a second one on the same data waits 30 seconds and gives up.
+- **It needs up to 30 seconds to close**, and Docker gives 10 unless it is told (`--stop-timeout 30`). A film that is being made is looked for again when it starts, and nothing is paid twice.
+- `/healthz` says `ok` while it is well, and the image looks at it by itself every 30 seconds.
+
+## On Coolify
+
+1. **A new resource** from this repository, with the build pack **Dockerfile** and `/` as the base directory.
+2. **Domains**: your address, `https://ads.example.com`. **Ports Exposes**: `4520`. Leave the port mappings empty.
+3. **Persistent Storage**: a volume with `/data` as its destination.
+4. **Environment Variables**: `OPENADSTUDIO_URL` with that same address, `OPENADSTUDIO_SECRET`, `OPENADSTUDIO_BEHIND_PROXY=1`, `OPENADSTUDIO_ALLOW`, and those of R2 if the videos go there. The build needs none of them: leave them out of it ("Available at Buildtime" off), or the secret stays written in the image.
+5. **Advanced**: turn **Consistent Container Names** on. Coolify then stops the old one before it starts the new one, in the place of having the two at once. The page is away for some seconds with each new version, and whoever is working goes on after it.
+6. **Health checks**: leave Coolify's own off. The image has one, and Coolify's asks with a program that is not in it.
+
+With the videos on the server's disk, whatever is in front may cut a long upload. Traefik, which Coolify puts there, ends a request after 60 seconds: give it more with `--entrypoints.https.transport.respondingTimeouts.readTimeout=5m` in the settings of the proxy. Cloudflare, if your domain goes through it, takes 100 MB at most on its free plan. With R2 the videos do not go through either of them.
+
+[app.openadstudio.com](https://app.openadstudio.com) runs this way. Look at the log of the first start, and at `/healthz`.
+
+## What each person does
+
+They open the address, sign in with Upload-Post, and the page gives them the lines to paste in their terminal, once. They add it as `openadstudio-web`, so whoever has the OpenAdStudio of their own computer in the same Claude Code or Codex keeps both. Then they tell their Claude Code or Codex what they want, as in [Run it from Claude Code or Codex](../README.md#run-it-from-claude-code-or-codex), and say yes on the page to whatever costs money.
+
+Whoever used OpenAdStudio on their computer before can bring a business of it whole, with its scenes, its films, its videos and the ads that run: "Bring your business here" on the page, or the same words to their agent. On their computer its folder is put aside, not deleted.
+
+Whoever runs the server can also [put all of them there at once](#put-in-what-somebody-has-on-their-computer).
+
+On their computer they need Node.js 20 or newer and an ffmpeg that draws letters and hears words (on a Mac, `brew install ffmpeg-full`). The page says what is missing and how to put it right.
+
+The line of the helper takes it from npm, as `@upload-post/openadstudio`. Until it is there, the line is this one, with a copy of this repository on their computer:
+
+```bash
+claude mcp add --scope user openadstudio-helper -e OPENADSTUDIO_URL=https://ads.example.com -- node /path/to/openadstudio/bin/openadstudio.mjs helper
+```
+
+On a server there are only filmed scenes: ads cut from your own video, a presenter and your own voice are of the OpenAdStudio that runs on your computer.
+
+Whoever wants to leave has **Delete my account** under Connections. It takes away everything there is of them on the server and in the bucket.
+
+## Put in what somebody has on their computer
+
+`openadstudio import` puts every business of the OpenAdStudio of a computer into the account of somebody on the server: the research, the ads that were found, the scenes, the films and the videos, what was paid, the ads that run and their numbers. No key, no sign-in, no choice of Claude or Codex and no log goes with them.
+
+They sign in once at your address first, with the Upload-Post account that has the ad account of those ads. On their computer, with OpenAdStudio closed (`node bin/openadstudio.mjs stop`), pack the businesses and nothing else:
+
+```bash
+COPYFILE_DISABLE=1 tar --no-xattrs -C ~/.openadstudio -czf openadstudio.tgz workspaces
+```
+
+On the server, unpack it in an empty folder and say whose it is, with the settings the server has:
+
+```bash
+mkdir theirs && tar -xzf openadstudio.tgz -C theirs
+OPENADSTUDIO_DATA=/var/lib/openadstudio OPENADSTUDIO_SECRET=... node bin/openadstudio.mjs import theirs --email ana@example.com
+```
+
+In a container, or on Coolify, all of it is one line, because the settings are there already:
+
+```bash
+docker exec -i <container> sh -c 'mkdir /tmp/theirs && tar -xzf - -C /tmp/theirs && node bin/openadstudio.mjs import /tmp/theirs --email ana@example.com; rm -rf /tmp/theirs' < openadstudio.tgz
+```
+
+- The server can stay on. That person cannot be in theirs meanwhile: it says so, and you try again some minutes after they leave.
+- A business that is there already, with scenes or ads, is not touched, unless you add `--replace`. Then what was there goes away for good.
+- If it is cut halfway, do the same again: it goes on from there. Until it is whole nobody sees it.
+- What is filmed is not asked to be paid again. What the web version has no use for (voices, faces, recordings) is left out, and it says so.
+- Nobody should go on with those businesses on that computer: two OpenAdStudio would each pay, and turn the same ads on.
+
+## To try it on your own computer
+
+```bash
+node scripts/try-web.mjs
+```
+
+It starts the web version on this computer and says the address to open. You come in signed out, as anybody would, and one click signs you in. Upload-Post, TikTok and fal are made up there, so nothing is published and nothing is paid, and it says what else is. With `--with <folder>` it starts from the businesses of an OpenAdStudio data folder, such as a copy of `~/.openadstudio`, which is only read. Ctrl+C ends it, and what was done there goes with it.
+
+With your own accounts instead, so that what you approve is paid:
+
+```bash
+OPENADSTUDIO_URL=http://localhost:4700 OPENADSTUDIO_PORT=4700 OPENADSTUDIO_DATA=$HOME/openadstudio-try node bin/openadstudio.mjs serve
+```
+
+An address without https is taken only when it is of the same computer. `node bin/openadstudio.mjs --help` lists every setting.

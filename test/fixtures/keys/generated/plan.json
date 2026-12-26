@@ -1,0 +1,143 @@
+{
+  "version": 1,
+  "generated_at": "2026-12-06T12:00:00Z",
+  "test": {
+    "pattern_id": "agent-stops-at-draft",
+    "statement": "A screen recording of Claude working through Upload-Post from one plain-English request gets cheaper signups than the same message as a static image, the format both rivals use on Meta.",
+    "metric": "Cost per free signup at equal spend, video against image"
+  },
+  "concept": "A real recording of Claude being connected to Upload-Post with one URL, asked in plain English which Instagram post did best, asking permission, then answering with the account's real numbers. The existing footage shows Claude reading results rather than publishing, so this is the honest first version of the agent-does-the-work idea; it can run now while the publishing recording is made.",
+  "language": "en",
+  "voice": {
+    "name": "Chris",
+    "why": "Casual and down to earth, closer to a developer showing a colleague a trick than to a creator pitch."
+  },
+  "presenter": {
+    "look": "A man in his early 30s with short dark hair, a trimmed beard and a plain charcoal crew-neck t-shirt, the kind of person who builds automations on weekends. He sits at a wooden desk in a home office with a softly blurred bookshelf and a green plant behind him. Warm late-afternoon daylight from a window on one side."
+  },
+  "hooks": [
+    {
+      "id": "h1",
+      "say": "Give Claude your Instagram numbers with one connector.",
+      "show": "Claude + your Instagram numbers"
+    },
+    {
+      "id": "h2",
+      "say": "Your Instagram numbers, answered by Claude in seconds.",
+      "show": "Instagram numbers, in seconds"
+    },
+    {
+      "id": "h3",
+      "say": "Stop opening Instagram to check your numbers. Ask Claude instead.",
+      "show": "Ask Claude, not the app"
+    },
+    {
+      "id": "h4",
+      "say": "Which post did best? Let Claude answer with real numbers.",
+      "show": "Claude answers with real numbers"
+    },
+    {
+      "id": "h5",
+      "say": "Give Claude your Instagram numbers with one connector.",
+      "show": "Claude + your Instagram numbers",
+      "over": "b4"
+    }
+  ],
+  "hook_visual": {
+    "kind": "presenter"
+  },
+  "beats": [
+    {
+      "say": "Add Upload-Post to Claude as a connector: one name, one URL.",
+      "show": "One name, one URL",
+      "visual": {
+        "kind": "footage",
+        "file": "claude-instagram-demo.mp4",
+        "from": 6.5,
+        "to": 10,
+        "focus": {
+          "x": 0.2,
+          "y": 0.17,
+          "w": 0.36,
+          "h": 0.53
+        }
+      }
+    },
+    {
+      "say": "Ask in plain English which Instagram post did best.",
+      "show": "Ask in plain English",
+      "visual": {
+        "kind": "footage",
+        "file": "claude-instagram-demo.mp4",
+        "from": 16.5,
+        "to": 18.4,
+        "focus": {
+          "x": 0.15,
+          "y": 0.36,
+          "w": 0.4,
+          "h": 0.59
+        }
+      }
+    },
+    {
+      "say": "Claude asks before it uses any tool. You decide.",
+      "show": "You approve each tool",
+      "visual": {
+        "kind": "footage",
+        "file": "claude-instagram-demo.mp4",
+        "from": 30.8,
+        "to": 33.5,
+        "focus": {
+          "x": 0.08,
+          "y": 0.36,
+          "w": 0.375,
+          "h": 0.555
+        }
+      }
+    },
+    {
+      "say": "It answers from your real data: views, reach, saves, shares, and why it worked.",
+      "show": "Real numbers, plain answer",
+      "visual": {
+        "kind": "footage",
+        "file": "claude-instagram-demo.mp4",
+        "from": 24,
+        "to": 28.8,
+        "focus": {
+          "x": 0.085,
+          "y": 0.34,
+          "w": 0.42,
+          "h": 0.62
+        }
+      }
+    },
+    {
+      "say": "Connect Claude to Upload-Post free. No card needed.",
+      "show": null,
+      "visual": {
+        "kind": "card",
+        "title": "Upload-Post",
+        "line": "Start free, no card",
+        "url": "upload-post.com",
+        "logo": "upload-post-logo.png"
+      }
+    }
+  ],
+  "caption": "Connect Claude to Upload-Post with one URL and ask about your Instagram in plain English. Start free, no card. #ClaudeAI #MCP #automation",
+  "landing_url": "https://www.upload-post.com/mcp/",
+  "call_to_action": "SIGN_UP",
+  "needs": [
+    "Record the publishing version: type \"Post this clip to Reels, TikTok and Shorts tomorrow at 6pm\" into Claude or ChatGPT, show the approval for the upload tool, then the scheduled confirmation and the post on each network; that is the full test this pattern calls for.",
+    "Record it without burned-in captions at the top of the screen, so the ad's own captions are the only text over the footage.",
+    "Use a brand or test profile instead of a personal handle, with English post titles, so a US viewer sees their own situation.",
+    "Zoom the browser to 125 to 150 percent before recording, so the chat text stays readable once cropped for a phone.",
+    "Record the same request in ChatGPT too, to test which assistant's name pulls more signups."
+  ],
+  "notes": [
+    "The footage shows Claude reading Instagram results, not publishing, so this ad tests the agent-does-the-work idea through analytics; compare it against a static image that carries the same analytics message, not the publishing one.",
+    "The recording shows the founder's personal profile name and Spanish reel titles; confirm you are happy to show them in a US ad.",
+    "The approval prompt in the recording appears after the answer; the ad places it before the answer because that is the order it happens in Claude.",
+    "TikTok is not on the free plan; the ad does not mention TikTok, but the landing page and any follow-up ad that does should say so.",
+    "The voice may read \"Upload-Post\" as \"upload post\", which is correct; check it does not spell it out."
+  ]
+}

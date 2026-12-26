@@ -1,0 +1,721 @@
+{
+ "captured_with": "bdec98f",
+ "variants": [
+  {
+   "name": "own clip, window on, Kling, a picture shot, retakes",
+   "from": "own-clip",
+   "set": {
+    "presenter.corner": true,
+    "presenter.model": "kling",
+    "beats.1.visual": {
+     "kind": "image",
+     "prompt": "A phone on a desk showing a list of posts, soft daylight."
+    },
+    "takes": {
+     "voice:h1": 1,
+     "voice:b3": 2,
+     "clip:b2": 2,
+     "clip:h2": 1,
+     "music": 1
+    }
+   },
+   "have": [],
+   "keys": {
+    "jobs": [
+     {
+      "kind": "voice",
+      "id": "h1",
+      "key": "9042b4792020f06b9957"
+     },
+     {
+      "kind": "voice",
+      "id": "h2",
+      "key": "f46b3b9b0f3481c2470b"
+     },
+     {
+      "kind": "voice",
+      "id": "h3",
+      "key": "f6700c857393ac9b66eb"
+     },
+     {
+      "kind": "voice",
+      "id": "h4",
+      "key": "0634ca5150d596321cdb"
+     },
+     {
+      "kind": "voice",
+      "id": "h5",
+      "key": "a49ff36c347b40898dc4"
+     },
+     {
+      "kind": "voice",
+      "id": "b1",
+      "key": "692075f4a0b0bc4fe0ae"
+     },
+     {
+      "kind": "voice",
+      "id": "b2",
+      "key": "2754df9c40edec8acaed"
+     },
+     {
+      "kind": "voice",
+      "id": "b3",
+      "key": "d059f0dcdc4b6d85665d"
+     },
+     {
+      "kind": "voice",
+      "id": "b4",
+      "key": "1a0829ba577e412c6385"
+     },
+     {
+      "kind": "voice",
+      "id": "b5",
+      "key": "32722880a0220cadfb03"
+     },
+     {
+      "kind": "voice",
+      "id": "b6",
+      "key": "595b4da319328e8af3d5"
+     },
+     {
+      "kind": "image",
+      "id": "b2",
+      "key": "62b44b59aeba1b462db8"
+     },
+     {
+      "kind": "music",
+      "id": "music",
+      "key": "6b7036e61cf2db6b8848"
+     }
+    ],
+    "voiceKeys": {
+     "h1": "82be72760480cbb2d788",
+     "h2": "546a5931c9560e55f65c",
+     "h3": "a849e31a033c4f7e0f9d",
+     "h4": "774cc124f08831852dc8",
+     "h5": "19e8223bdcd60768b8b7",
+     "b1": "448d63b6a1f3d9461ea2",
+     "b2": "f4a1d061ae64da97b1f5",
+     "b3": "5e505c624ef1b7717ca2",
+     "b4": "6be25f3eb937d1e826fd",
+     "b5": "19eda2b521803f2d051f",
+     "b6": "6319f34c526ddd668a47"
+    },
+    "ownVoiceKeys": {
+     "h1": "82be72760480cbb2d788",
+     "h2": "546a5931c9560e55f65c",
+     "h3": "a849e31a033c4f7e0f9d",
+     "h4": "774cc124f08831852dc8",
+     "h5": "19e8223bdcd60768b8b7",
+     "b1": "448d63b6a1f3d9461ea2",
+     "b2": "f4a1d061ae64da97b1f5",
+     "b3": "5e505c624ef1b7717ca2",
+     "b4": "6be25f3eb937d1e826fd",
+     "b5": "19eda2b521803f2d051f",
+     "b6": "6319f34c526ddd668a47"
+    },
+    "lipsyncKeys": {
+     "h1": "b9bd216c69bae4ad6293",
+     "h2": "3cb68ef3bcfd684bb170",
+     "h3": "f34571c97e9833b559e6",
+     "h4": "8a7bac2c7d5f0d764189",
+     "h5": "06bbe19776742adc504c",
+     "b1": "0f10514de5cce7f43f1d",
+     "b2": "e3f8903c54933cf7a349",
+     "b3": "b09aca29c37ae8ada943",
+     "b4": "dd201a1cf61c7d37a7e9",
+     "b6": "b534f2d77cea2c1dc4fc"
+    },
+    "stillKey": null
+   }
+  },
+  {
+   "name": "own clip, Sync Lipsync 2 Pro, a generated voice, window on",
+   "from": "own-clip",
+   "set": {
+    "presenter.corner": true,
+    "presenter.model": "sync-2-pro",
+    "voice.own": false
+   },
+   "have": [],
+   "keys": {
+    "jobs": [
+     {
+      "kind": "voice",
+      "id": "h1",
+      "key": "7c259eb9634b7399d4cf"
+     },
+     {
+      "kind": "voice",
+      "id": "h2",
+      "key": "f46b3b9b0f3481c2470b"
+     },
+     {
+      "kind": "voice",
+      "id": "h3",
+      "key": "f6700c857393ac9b66eb"
+     },
+     {
+      "kind": "voice",
+      "id": "h4",
+      "key": "0634ca5150d596321cdb"
+     },
+     {
+      "kind": "voice",
+      "id": "h5",
+      "key": "a49ff36c347b40898dc4"
+     },
+     {
+      "kind": "voice",
+      "id": "b1",
+      "key": "692075f4a0b0bc4fe0ae"
+     },
+     {
+      "kind": "voice",
+      "id": "b2",
+      "key": "2754df9c40edec8acaed"
+     },
+     {
+      "kind": "voice",
+      "id": "b3",
+      "key": "5fcadd65984b37e68e41"
+     },
+     {
+      "kind": "voice",
+      "id": "b4",
+      "key": "1a0829ba577e412c6385"
+     },
+     {
+      "kind": "voice",
+      "id": "b5",
+      "key": "32722880a0220cadfb03"
+     },
+     {
+      "kind": "voice",
+      "id": "b6",
+      "key": "595b4da319328e8af3d5"
+     },
+     {
+      "kind": "music",
+      "id": "music",
+      "key": "68332f1c56698abb1085"
+     }
+    ],
+    "voiceKeys": {
+     "h1": "7c259eb9634b7399d4cf",
+     "h2": "f46b3b9b0f3481c2470b",
+     "h3": "f6700c857393ac9b66eb",
+     "h4": "0634ca5150d596321cdb",
+     "h5": "a49ff36c347b40898dc4",
+     "b1": "692075f4a0b0bc4fe0ae",
+     "b2": "2754df9c40edec8acaed",
+     "b3": "5fcadd65984b37e68e41",
+     "b4": "1a0829ba577e412c6385",
+     "b5": "32722880a0220cadfb03",
+     "b6": "595b4da319328e8af3d5"
+    },
+    "ownVoiceKeys": {},
+    "lipsyncKeys": {
+     "h1": "11d1dff1d85780202304",
+     "h2": "66ea1dddba3146877bae",
+     "h3": "9c90e39f9ffd57262107",
+     "h4": "d49d3f75521e56d2ddfb",
+     "h5": "25eefd75f1f986e9da03",
+     "b1": "65fa3d0f74864bf07f34",
+     "b2": "241e79b4e4b3a2144aab",
+     "b3": "b4c4dfd66a5813453323",
+     "b4": "9f45a11517deb6d496e8",
+     "b6": "9cca00a6a6b1507e4a19"
+    },
+    "stillKey": null
+   }
+  },
+  {
+   "name": "generated presenter, window on, a picture shot, retakes",
+   "from": "generated",
+   "set": {
+    "presenter.corner": true,
+    "beats.2.visual": {
+     "kind": "image",
+     "prompt": "Hands on a laptop keyboard in a bright room."
+    },
+    "takes": {
+     "still": 1,
+     "voice:h2": 2,
+     "voice:b1": 1,
+     "clip:h1": 1,
+     "clip:b4": 3,
+     "music": 2
+    }
+   },
+   "have": [],
+   "keys": {
+    "jobs": [
+     {
+      "kind": "still",
+      "id": "still",
+      "key": "bb0e06255f7b5166339a"
+     },
+     {
+      "kind": "voice",
+      "id": "h1",
+      "key": "ea3c5ee4e01d48fcfe09"
+     },
+     {
+      "kind": "voice",
+      "id": "h2",
+      "key": "76ccd90dfb5f3f618d33"
+     },
+     {
+      "kind": "voice",
+      "id": "h3",
+      "key": "ab992270723729072d60"
+     },
+     {
+      "kind": "voice",
+      "id": "h4",
+      "key": "25ff1fa6ff94270c0dc3"
+     },
+     {
+      "kind": "voice",
+      "id": "h5",
+      "key": "ea3c5ee4e01d48fcfe09"
+     },
+     {
+      "kind": "voice",
+      "id": "b1",
+      "key": "05a51671025dc0375359"
+     },
+     {
+      "kind": "voice",
+      "id": "b2",
+      "key": "2ef2bade99f29e434cc8"
+     },
+     {
+      "kind": "voice",
+      "id": "b3",
+      "key": "ad7f50ea8ae9e2e4e83c"
+     },
+     {
+      "kind": "voice",
+      "id": "b4",
+      "key": "2ab254851a7f81e91743"
+     },
+     {
+      "kind": "voice",
+      "id": "b5",
+      "key": "6f359d9f0844bce4e3c6"
+     },
+     {
+      "kind": "image",
+      "id": "b3",
+      "key": "ec636aa56d3b67e82f51"
+     },
+     {
+      "kind": "music",
+      "id": "music",
+      "key": "810c580ddf9a915f5fc5"
+     }
+    ],
+    "voiceKeys": {
+     "h1": "ea3c5ee4e01d48fcfe09",
+     "h2": "76ccd90dfb5f3f618d33",
+     "h3": "ab992270723729072d60",
+     "h4": "25ff1fa6ff94270c0dc3",
+     "h5": "ea3c5ee4e01d48fcfe09",
+     "b1": "05a51671025dc0375359",
+     "b2": "2ef2bade99f29e434cc8",
+     "b3": "ad7f50ea8ae9e2e4e83c",
+     "b4": "2ab254851a7f81e91743",
+     "b5": "6f359d9f0844bce4e3c6"
+    },
+    "ownVoiceKeys": {},
+    "lipsyncKeys": {
+     "h1": "a5cb95e31f36d8eafb88",
+     "h2": "fe6fa4e2000b78c3d42e",
+     "h3": "074ee2997a776184e3cd",
+     "h4": "a5e89692b94f85f34704",
+     "b1": "ccdd86abdee033b96e42",
+     "b2": "da8ca2603ccedccfaea4",
+     "b3": "f6179824c54c19cc39a8",
+     "b4": "a0d9a81f9785d7427472"
+    },
+    "stillKey": "bb0e06255f7b5166339a"
+   }
+  },
+  {
+   "name": "generated presenter filmed with MiniMax H3 Max",
+   "from": "generated",
+   "set": {
+    "presenter.model": "h3-max"
+   },
+   "have": [],
+   "keys": {
+    "jobs": [
+     {
+      "kind": "still",
+      "id": "still",
+      "key": "19f1b145fe1dc894bb10"
+     },
+     {
+      "kind": "voice",
+      "id": "h1",
+      "key": "ea3c5ee4e01d48fcfe09"
+     },
+     {
+      "kind": "voice",
+      "id": "h2",
+      "key": "e4cef419d912d6b24441"
+     },
+     {
+      "kind": "voice",
+      "id": "h3",
+      "key": "ab992270723729072d60"
+     },
+     {
+      "kind": "voice",
+      "id": "h4",
+      "key": "25ff1fa6ff94270c0dc3"
+     },
+     {
+      "kind": "voice",
+      "id": "h5",
+      "key": "ea3c5ee4e01d48fcfe09"
+     },
+     {
+      "kind": "voice",
+      "id": "b1",
+      "key": "8c7872b9427b3a34abba"
+     },
+     {
+      "kind": "voice",
+      "id": "b2",
+      "key": "2ef2bade99f29e434cc8"
+     },
+     {
+      "kind": "voice",
+      "id": "b3",
+      "key": "ad7f50ea8ae9e2e4e83c"
+     },
+     {
+      "kind": "voice",
+      "id": "b4",
+      "key": "2ab254851a7f81e91743"
+     },
+     {
+      "kind": "voice",
+      "id": "b5",
+      "key": "6f359d9f0844bce4e3c6"
+     },
+     {
+      "kind": "music",
+      "id": "music",
+      "key": "1d3125b26d06919897c2"
+     }
+    ],
+    "voiceKeys": {
+     "h1": "ea3c5ee4e01d48fcfe09",
+     "h2": "e4cef419d912d6b24441",
+     "h3": "ab992270723729072d60",
+     "h4": "25ff1fa6ff94270c0dc3",
+     "h5": "ea3c5ee4e01d48fcfe09",
+     "b1": "8c7872b9427b3a34abba",
+     "b2": "2ef2bade99f29e434cc8",
+     "b3": "ad7f50ea8ae9e2e4e83c",
+     "b4": "2ab254851a7f81e91743",
+     "b5": "6f359d9f0844bce4e3c6"
+    },
+    "ownVoiceKeys": {},
+    "lipsyncKeys": {
+     "h1": "58228dd3bde4cd774f9b",
+     "h2": "4e49b88540e38cbd56f2",
+     "h3": "44aa6292015cca4e2199",
+     "h4": "182090f7fd9a627e299a"
+    },
+    "stillKey": "19f1b145fe1dc894bb10"
+   }
+  },
+  {
+   "name": "generated presenter whose clips were made with H3 Max before HeyGen",
+   "from": "generated",
+   "set": {},
+   "have": [
+    "44aa6292015cca4e2199",
+    "58228dd3bde4cd774f9b"
+   ],
+   "keys": {
+    "jobs": [
+     {
+      "kind": "still",
+      "id": "still",
+      "key": "19f1b145fe1dc894bb10"
+     },
+     {
+      "kind": "voice",
+      "id": "h1",
+      "key": "ea3c5ee4e01d48fcfe09"
+     },
+     {
+      "kind": "voice",
+      "id": "h2",
+      "key": "e4cef419d912d6b24441"
+     },
+     {
+      "kind": "voice",
+      "id": "h3",
+      "key": "ab992270723729072d60"
+     },
+     {
+      "kind": "voice",
+      "id": "h4",
+      "key": "25ff1fa6ff94270c0dc3"
+     },
+     {
+      "kind": "voice",
+      "id": "h5",
+      "key": "ea3c5ee4e01d48fcfe09"
+     },
+     {
+      "kind": "voice",
+      "id": "b1",
+      "key": "8c7872b9427b3a34abba"
+     },
+     {
+      "kind": "voice",
+      "id": "b2",
+      "key": "2ef2bade99f29e434cc8"
+     },
+     {
+      "kind": "voice",
+      "id": "b3",
+      "key": "ad7f50ea8ae9e2e4e83c"
+     },
+     {
+      "kind": "voice",
+      "id": "b4",
+      "key": "2ab254851a7f81e91743"
+     },
+     {
+      "kind": "voice",
+      "id": "b5",
+      "key": "6f359d9f0844bce4e3c6"
+     },
+     {
+      "kind": "music",
+      "id": "music",
+      "key": "1d3125b26d06919897c2"
+     }
+    ],
+    "voiceKeys": {
+     "h1": "ea3c5ee4e01d48fcfe09",
+     "h2": "e4cef419d912d6b24441",
+     "h3": "ab992270723729072d60",
+     "h4": "25ff1fa6ff94270c0dc3",
+     "h5": "ea3c5ee4e01d48fcfe09",
+     "b1": "8c7872b9427b3a34abba",
+     "b2": "2ef2bade99f29e434cc8",
+     "b3": "ad7f50ea8ae9e2e4e83c",
+     "b4": "2ab254851a7f81e91743",
+     "b5": "6f359d9f0844bce4e3c6"
+    },
+    "ownVoiceKeys": {},
+    "lipsyncKeys": {
+     "h1": "58228dd3bde4cd774f9b",
+     "h2": "316b4ba17734863607bb",
+     "h3": "44aa6292015cca4e2199",
+     "h4": "eee026f66748a2faf020"
+    },
+    "stillKey": "19f1b145fe1dc894bb10"
+   }
+  },
+  {
+   "name": "the owner’s photo, window on",
+   "from": "generated",
+   "set": {
+    "presenter": {
+     "photo": "own0123456789abcdef",
+     "corner": true,
+     "close": true
+    }
+   },
+   "have": [],
+   "keys": {
+    "jobs": [
+     {
+      "kind": "voice",
+      "id": "h1",
+      "key": "ea3c5ee4e01d48fcfe09"
+     },
+     {
+      "kind": "voice",
+      "id": "h2",
+      "key": "e4cef419d912d6b24441"
+     },
+     {
+      "kind": "voice",
+      "id": "h3",
+      "key": "ab992270723729072d60"
+     },
+     {
+      "kind": "voice",
+      "id": "h4",
+      "key": "25ff1fa6ff94270c0dc3"
+     },
+     {
+      "kind": "voice",
+      "id": "h5",
+      "key": "ea3c5ee4e01d48fcfe09"
+     },
+     {
+      "kind": "voice",
+      "id": "b1",
+      "key": "8c7872b9427b3a34abba"
+     },
+     {
+      "kind": "voice",
+      "id": "b2",
+      "key": "2ef2bade99f29e434cc8"
+     },
+     {
+      "kind": "voice",
+      "id": "b3",
+      "key": "ad7f50ea8ae9e2e4e83c"
+     },
+     {
+      "kind": "voice",
+      "id": "b4",
+      "key": "2ab254851a7f81e91743"
+     },
+     {
+      "kind": "voice",
+      "id": "b5",
+      "key": "6f359d9f0844bce4e3c6"
+     },
+     {
+      "kind": "music",
+      "id": "music",
+      "key": "1d3125b26d06919897c2"
+     }
+    ],
+    "voiceKeys": {
+     "h1": "ea3c5ee4e01d48fcfe09",
+     "h2": "e4cef419d912d6b24441",
+     "h3": "ab992270723729072d60",
+     "h4": "25ff1fa6ff94270c0dc3",
+     "h5": "ea3c5ee4e01d48fcfe09",
+     "b1": "8c7872b9427b3a34abba",
+     "b2": "2ef2bade99f29e434cc8",
+     "b3": "ad7f50ea8ae9e2e4e83c",
+     "b4": "2ab254851a7f81e91743",
+     "b5": "6f359d9f0844bce4e3c6"
+    },
+    "ownVoiceKeys": {},
+    "lipsyncKeys": {
+     "h1": "be8ed96d585edfcb16bb",
+     "h2": "b6dd4d45e640aa582ff0",
+     "h3": "f6b8eb0b53d01f3676d0",
+     "h4": "187c8aea449956fb4019",
+     "b1": "cba42da6c3eae5b59cdd",
+     "b2": "c893a885f086c7e8ce85",
+     "b3": "7d18b71d3edf5ed3b8ff",
+     "b4": "62f8ba2224deb81a65fc",
+     "b5": "a35dea30eda4c2f6b2b7"
+    },
+    "stillKey": "own0123456789abcdef"
+   }
+  },
+  {
+   "name": "the owner’s photo filmed with MiniMax H3 Max",
+   "from": "generated",
+   "set": {
+    "presenter": {
+     "photo": "own0123456789abcdef",
+     "model": "h3-max"
+    },
+    "takes": {
+     "clip:h1": 2
+    }
+   },
+   "have": [],
+   "keys": {
+    "jobs": [
+     {
+      "kind": "voice",
+      "id": "h1",
+      "key": "ea3c5ee4e01d48fcfe09"
+     },
+     {
+      "kind": "voice",
+      "id": "h2",
+      "key": "e4cef419d912d6b24441"
+     },
+     {
+      "kind": "voice",
+      "id": "h3",
+      "key": "ab992270723729072d60"
+     },
+     {
+      "kind": "voice",
+      "id": "h4",
+      "key": "25ff1fa6ff94270c0dc3"
+     },
+     {
+      "kind": "voice",
+      "id": "h5",
+      "key": "ea3c5ee4e01d48fcfe09"
+     },
+     {
+      "kind": "voice",
+      "id": "b1",
+      "key": "8c7872b9427b3a34abba"
+     },
+     {
+      "kind": "voice",
+      "id": "b2",
+      "key": "2ef2bade99f29e434cc8"
+     },
+     {
+      "kind": "voice",
+      "id": "b3",
+      "key": "ad7f50ea8ae9e2e4e83c"
+     },
+     {
+      "kind": "voice",
+      "id": "b4",
+      "key": "2ab254851a7f81e91743"
+     },
+     {
+      "kind": "voice",
+      "id": "b5",
+      "key": "6f359d9f0844bce4e3c6"
+     },
+     {
+      "kind": "music",
+      "id": "music",
+      "key": "1d3125b26d06919897c2"
+     }
+    ],
+    "voiceKeys": {
+     "h1": "ea3c5ee4e01d48fcfe09",
+     "h2": "e4cef419d912d6b24441",
+     "h3": "ab992270723729072d60",
+     "h4": "25ff1fa6ff94270c0dc3",
+     "h5": "ea3c5ee4e01d48fcfe09",
+     "b1": "8c7872b9427b3a34abba",
+     "b2": "2ef2bade99f29e434cc8",
+     "b3": "ad7f50ea8ae9e2e4e83c",
+     "b4": "2ab254851a7f81e91743",
+     "b5": "6f359d9f0844bce4e3c6"
+    },
+    "ownVoiceKeys": {},
+    "lipsyncKeys": {
+     "h1": "32becd9744ec73da25c5",
+     "h2": "74a3d96c2d5c3406c203",
+     "h3": "459c22224767b53dbb44",
+     "h4": "ce6206ce6735564161b3"
+    },
+    "stillKey": "own0123456789abcdef"
+   }
+  }
+ ]
+}

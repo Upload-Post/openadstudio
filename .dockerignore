@@ -1,0 +1,12 @@
+# Only what the server runs gets to Docker, and by its name: nothing somebody left in this folder (a .env, a key, a copy of
+# their data) can end up in an image. What the Dockerfile copies has to be in this list too.
+*
+!package.json
+!LICENSE
+!bin
+!server
+!agent
+!assets
+!web
+**/.*
+**/*.log

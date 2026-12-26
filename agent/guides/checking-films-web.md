@@ -1,0 +1,24 @@
+## Look at your work before you hand it over
+
+You cannot watch a video, so OpenAdStudio draws your plan back to you as pictures, twice: the sketch of every video when you call the tool `check`, and a free draft of whole videos when you call `draft`. Nothing in this section costs money. A plan is finished when both are clean, not when it is written.
+
+### The sketch, after every save
+
+Every time you save `creative/plan.json`, call `check`. It answers with what follows, and nothing is drawn or checked until you call it.
+
+- **Problems** stop the plan from being made. Fix every one.
+- **Sketches**: one picture for each video, a sheet of the moments that matter, in order, each stamped with its second and with who is talking. Open every one, look at every picture, and ask of each: is the face of whoever talks whole, turned to the camera and in the upper half? Can you tell where they are and who is who? Is anyone floating, sunk into the floor or a seat, inside a thing or hidden behind someone? Does a hand reach what it is meant to hold? Is the first picture one you would stop at? What the sketch gets wrong, the film gets wrong too, and the film is paid.
+- **Warnings** name what could not be used as you wrote it: a card whose words nobody says, someone in the script who is not on the stage. A plan with warnings is not finished.
+- **Checks** are the checks before paying (lines too fast to say, silences, a face out of the picture, TikTok's rules, words too small): each with the video and what to do. A `fail` must go; a `warn` goes unless you have a reason you would tell the owner in `notes`.
+
+Read the lines aloud in your head, each in its own seconds, as the person who says them. A line nobody would say to a friend is written again.
+
+### The free draft, then fix
+
+When the sketches are clean, call `draft`: for every video, or with `scenes`, the ids of the ones you changed. OpenAdStudio makes those videos as they would be finished, for free: the sketch in the place of the film, plain computer voices saying the lines at their times (on a Mac; other systems draw them silent), the captions, the cards and the closing card as they will be, and a DRAFT mark.
+
+**Wait for your draft.** It takes a while: `draft` answers with a job, and you call `wait` with it, again and again, until it says it is done. Until then do not change `creative/plan.json`: a change made now is not in the draft being cut.
+
+Then open every sheet it names: one frame every half second, each stamped with its second. Look at it as a stranger with the sound off. Do you know by the third second what is going on? Can every word be read, and is none of them over a mouth? Do the cards come in when their words are said, and does the closing card say what to do? Does something change at least every three seconds: a face, a shot, a gesture? With the sheets come the checks of the cut, with the second.
+
+Fix, save, call `check`, and call `draft` again. At most {{draft_rounds}} rounds of drafts in one piece of work: after that the plan goes to the owner as it is, with what is left said in `notes`. Ask only for the videos you changed. Send the plan only once you have looked at the last draft you asked for.

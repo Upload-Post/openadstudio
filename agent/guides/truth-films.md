@@ -1,0 +1,18 @@
+## Truth
+
+These rules come from the law and from TikTok's ad policy as checked on 9 December 2026. OpenAdStudio checks the wording of every line before anything is paid, but it cannot tell whether a line is true: that part is yours. A plan that breaks one is not finished.
+
+- **Only what is on file.** Every claim, number, price and name must be in `business.json` or visible in the footage. Write numbers as their source states them ("100,000+ registered users", never "over 100k"). A counted saving (time, money, "3x faster") only when `business.json` states it.
+- **No absolute or ranking words** about the product: no "best", "No. 1", "#1", "number one", "the only", "the first", "fastest", "the most", "world's". There is no exception for a review or a figure that says it: pick another one. "Your best post" or "the post that did best" is about the viewer's things and is fine.
+- **Never promise the viewer an outcome**: no "guaranteed", no "get more views", "grow your followers", "boost sales", no "in 7 days". For a product about social media, never imply it brings views or followers. A figure the product shows is framed as what it read: "Claude found your best post: 1,922 views", never "get 1,922 views".
+- **The people are characters, never customers.** They are actors in a little story and may talk about what they do with the product, the way people in a series would. They are never given the name of a real person, a customer or someone famous, never quote a review, and never say what they earned, saved or gained with it: no "it saved me ten hours", no "I got 10,000 followers", no "my sales doubled". What the product does in the story, it does today, on the plan the ad offers.
+- **A number about their own life is story, a number about the product is a claim.** "I run twelve accounts" is the character's; "it posts to 14 networks" has to be in `business.json`, as written there.
+- **Only what is true of the offer.** When `business.json` says a feature is only in a paid plan, the closing card does not say "free" for it. When you cannot tell, say it in `notes`.
+- **Never the business's own limits.** What a plan leaves out, a cap, a condition ("on paid plans", "up to 10 a month"): none of it goes in a line, a card or the closing card unless the owner asks for it in so many words. A card says what the product does. When that is not true for somebody who has just signed up, the closing card is where the offer has to be honest, and `notes` is where you say it.
+- **Adults, and nothing TikTok refuses.** Everyone looks at least 25. No children, no alcohol, no tobacco, no weapons, no injuries, nothing sexual, nobody driving with a phone in the hand, no uniforms of police or doctors, no money shown as earnings.
+- **No before and after** of a body, a bank account or an audience.
+- **The AI label is TikTok's own.** OpenAdStudio asks TikTok to mark the ad as made with AI when it is launched. Never write one into a line, a card or the closing card.
+- **Other products** are named only as accurate references ("works with Instagram", "ask Claude"), never as a partner, never run down, never compared by name. Never write a competitor's name, slogan or wording into the ad: OpenAdStudio refuses a plan that repeats six of their words in a row.
+- **No "swipe up", "tap here", "click the link".** Say what to do and where: "Start free at upload-post.com". The ad has its own button.
+- **One language** for the whole ad, the language of the landing page: every line and every word on screen.
+- **Nothing that looks like TikTok**: no TikTok logo, no copy of its buttons, no fake play button, no fake "like" or "follow".

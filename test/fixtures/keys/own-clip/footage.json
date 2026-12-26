@@ -1,0 +1,71 @@
+{
+ "note": "Your own footage. Each video has contact sheets: images of its frames, each stamped with its time, read left to right and top to bottom.",
+ "files": [
+  {
+   "file": "claude-instagram-demo.mp4",
+   "kind": "video",
+   "bytes": 1075108,
+   "modified": 1796820733811,
+   "width": 1920,
+   "height": 1080,
+   "seconds": 37.2,
+   "has_sound": false,
+   "sheets": [
+    {
+     "image": "footage/sheets/claude-instagram-demo-1.jpg",
+     "frames_at_seconds": [
+      0,
+      1.5,
+      3,
+      4.5,
+      6,
+      7.5,
+      9,
+      10.5,
+      12,
+      13.5,
+      15,
+      16.5
+     ]
+    },
+    {
+     "image": "footage/sheets/claude-instagram-demo-2.jpg",
+     "frames_at_seconds": [
+      18,
+      19.5,
+      21,
+      22.5,
+      24,
+      25.5,
+      27,
+      28.5,
+      30,
+      31.5,
+      33,
+      34.5
+     ]
+    },
+    {
+     "image": "footage/sheets/claude-instagram-demo-3.jpg",
+     "frames_at_seconds": [
+      36
+     ]
+    }
+   ]
+  },
+  {
+   "file": "upload-post-logo.png",
+   "kind": "image",
+   "bytes": 125494,
+   "modified": 1796820733810,
+   "width": 678,
+   "height": 594,
+   "sheets": [
+    {
+     "image": "footage/sheets/upload-post-logo-1.jpg",
+     "frames_at_seconds": []
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,403 @@
+{
+ "kind": "acted",
+ "version": 3,
+ "generated_at": "2026-12-22",
+ "test": {
+  "pattern_id": null,
+  "statement": "A friend who quit social media apps and still runs the accounts",
+  "metric": "Signups"
+ },
+ "concept": "Two friends on a boat.",
+ "language": "en",
+ "hooks": [
+  {
+   "id": "boat",
+   "name": "The boat",
+   "idea": "He deleted every app and still manages twelve accounts.",
+   "seconds": 19,
+   "people": [
+    {
+     "id": "him",
+     "name": "The man",
+     "who": "American man aged 33, ordinary friendly face, relaxed brow, tousled dark brown curls, light stubble, one pair of black sunglasses pushed up on his head, plain faded teal T-shirt hanging over loose knee-length navy swim shorts, barefoot. From the first frame he is already reclining on a cream sun pad, back against a cream cushion, legs stretched out in front of him below the frame, arms resting down at his sides, hands empty.",
+     "voice": "a low, dry baritone"
+    },
+    {
+     "id": "friend",
+     "name": "His friend",
+     "who": "American man of the same age, filming with his phone.",
+     "voice": "a brighter, higher, lighter male voice",
+     "unseen": true
+    }
+   ],
+   "place": "Solid teak deck of a small white day boat, orange and cream striped towel under him; the sea starts beyond the thin steel rail behind him. Calm turquoise cove in Mallorca, pale limestone cliffs with low green pines on the left.",
+   "light": "Soft late-morning sun, subtle exposure shifts, light breeze in his hair, slow boat sway.",
+   "ambience": "a quiet, constant lap of water",
+   "filmed": "Handheld, like a private video between two friends, not an ad.",
+   "lines": [
+    {
+     "who": "him",
+     "say": "I deleted every social media app from my phone.",
+     "from": 0,
+     "to": 2.8,
+     "how": "said like something he is secretly proud of, eyebrows slightly up",
+     "key": "deleted every"
+    },
+    {
+     "who": "him",
+     "say": "And I still manage twelve social media accounts.",
+     "from": 2.9,
+     "to": 5.3,
+     "how": "deadpan",
+     "key": "twelve"
+    },
+    {
+     "who": "friend",
+     "say": "Wait… how?",
+     "from": 5.4,
+     "to": 6.4,
+     "how": "baffled, right away"
+    },
+    {
+     "who": "him",
+     "say": "I connected ChatGPT to Upload-Post.",
+     "from": 6.6,
+     "to": 9,
+     "how": "as if it were the most obvious thing in the world",
+     "key": "ChatGPT to Upload-Post"
+    },
+    {
+     "who": "him",
+     "say": "I can post, reply to comments, check my DMs and analytics.",
+     "from": 9.1,
+     "to": 12.5,
+     "how": "quick and light, like a list of chores he no longer has"
+    },
+    {
+     "who": "friend",
+     "say": "So what do you do with all that free time?",
+     "from": 12.6,
+     "to": 14.7,
+     "how": "curious"
+    },
+    {
+     "who": "him",
+     "say": "This.",
+     "from": 15.4,
+     "to": 15.9,
+     "how": "flat and final, the moment the glasses are on",
+     "key": "This"
+    }
+   ],
+   "action": [
+    {
+     "from": 5.4,
+     "to": 6.4,
+     "what": "The man only listens, mouth closed, chin lifting a little, enjoying it."
+    },
+    {
+     "from": 14.4,
+     "to": 15.4,
+     "what": "The man's own left hand comes up at the right of the frame, pinches the edge of the sunglasses and slides that same pair down from his hair onto his eyes."
+    },
+    {
+     "from": 15.8,
+     "to": 17.4,
+     "what": "His hand drops, his back sinks the last few inches into the cushion: the exact same man, legs already stretched out along the striped towel, bare feet, doing absolutely nothing. His friend gives one short soft laugh, off camera."
+    },
+    {
+     "from": 17.4,
+     "to": 19,
+     "what": "Hair and water keep moving, calm turquoise bay, one small sailboat far away, only the quiet water."
+    }
+   ],
+   "stage": {
+    "set": {
+     "kind": "outside",
+     "sky": "#8DDAFD",
+     "water": true
+    },
+    "things": [
+     {
+      "kind": "ball",
+      "at": [
+       -60,
+       4,
+       -123
+      ],
+      "size": [
+       60,
+       30,
+       30
+      ],
+      "color": "#F5C797"
+     },
+     {
+      "kind": "ball",
+      "at": [
+       -40,
+       3,
+       -110
+      ],
+      "size": [
+       40,
+       22,
+       24
+      ],
+      "color": "#E9BC8C"
+     },
+     {
+      "kind": "ball",
+      "at": [
+       -62,
+       16,
+       -120
+      ],
+      "size": [
+       44,
+       12,
+       22
+      ],
+      "color": "#709669"
+     },
+     {
+      "kind": "box",
+      "at": [
+       0,
+       0.12,
+       0.6
+      ],
+      "size": [
+       3,
+       0.15,
+       5
+      ],
+      "color": "#B87C49"
+     },
+     {
+      "kind": "box",
+      "at": [
+       0,
+       0.39,
+       -1.09
+      ],
+      "size": [
+       3,
+       0.4,
+       0.18
+      ],
+      "color": "#EDF2EF"
+     },
+     {
+      "kind": "rod",
+      "from": [
+       -1.6,
+       0.94,
+       -1.08
+      ],
+      "to": [
+       1.6,
+       0.94,
+       -1.08
+      ],
+      "thick": 0.021
+     },
+     {
+      "kind": "rod",
+      "from": [
+       -1,
+       0.57,
+       -1.08
+      ],
+      "to": [
+       -1,
+       0.94,
+       -1.08
+      ],
+      "thick": 0.014
+     },
+     {
+      "kind": "rod",
+      "from": [
+       1,
+       0.57,
+       -1.08
+      ],
+      "to": [
+       1,
+       0.94,
+       -1.08
+      ],
+      "thick": 0.014
+     },
+     {
+      "kind": "box",
+      "at": [
+       0,
+       0.33,
+       0.32
+      ],
+      "size": [
+       1.53,
+       0.22,
+       2.35
+      ],
+      "color": "#FFEFCD"
+     },
+     {
+      "kind": "box",
+      "at": [
+       -0.08,
+       0.46,
+       0.39
+      ],
+      "size": [
+       0.72,
+       0.05,
+       2.1
+      ],
+      "color": "#FF9638"
+     },
+     {
+      "kind": "rod",
+      "from": [
+       -0.08,
+       0.56,
+       0.05
+      ],
+      "to": [
+       -0.08,
+       1.02,
+       -0.52
+      ],
+      "thick": 0.245,
+      "color": "#F9EAD0"
+     }
+    ],
+    "people": [
+     {
+      "id": "him",
+      "pose": "recline",
+      "seat": 0.46,
+      "at": [
+       -0.04,
+       0,
+       0
+      ],
+      "hair": "curly",
+      "top": "#147881",
+      "bottom": "#203965",
+      "legs": "short",
+      "shoes": "bare",
+      "glasses": "head",
+      "moves": [
+       {
+        "do": "look",
+        "target": "camera",
+        "from": 0,
+        "to": 0
+       },
+       {
+        "do": "smile",
+        "amount": 0.9,
+        "from": 13.2,
+        "to": 14.6
+       },
+       {
+        "do": "reach",
+        "hand": "left",
+        "target": "glasses",
+        "from": 14.4,
+        "to": 15
+       },
+       {
+        "do": "glasses",
+        "target": "eyes",
+        "from": 14.95,
+        "to": 15.35
+       },
+       {
+        "do": "reach",
+        "hand": "left",
+        "target": "rest",
+        "from": 15.95,
+        "to": 16.8
+       }
+      ]
+     }
+    ],
+    "camera": [
+     {
+      "at": 0,
+      "on": "him",
+      "shot": "close",
+      "angle": 3,
+      "height": 0.16
+     },
+     {
+      "at": 2.9,
+      "over": 1.9,
+      "on": "him",
+      "shot": "face",
+      "angle": 3,
+      "height": 0.14
+     },
+     {
+      "at": 6.5,
+      "over": 1.4,
+      "on": "him",
+      "shot": "close",
+      "angle": 3,
+      "height": 0.16
+     },
+     {
+      "at": 15.8,
+      "over": 1.6,
+      "on": "him",
+      "shot": "wide",
+      "angle": 14,
+      "height": 0.75
+     }
+    ],
+    "handheld": 0.7
+   },
+   "cards": {
+    "title": "Upload-Post in ChatGPT",
+    "tag": "Demo",
+    "items": [
+     {
+      "on": "post",
+      "title": "Post",
+      "line": "All your accounts"
+     },
+     {
+      "on": "comments",
+      "title": "Comments",
+      "line": "Reply in one chat"
+     },
+     {
+      "on": "DMs",
+      "title": "DMs",
+      "line": "Read and answer"
+     },
+     {
+      "on": "analytics",
+      "title": "Analytics",
+      "line": "What worked"
+     }
+    ]
+   },
+   "end": {
+    "title": "Less scrolling.",
+    "second": "More living.",
+    "button": "Connect ChatGPT free",
+    "url": "upload-post.com"
+   }
+  }
+ ],
+ "caption": "Less scrolling. More living. Connect ChatGPT to your social accounts.",
+ "landing_url": "https://www.upload-post.com/lp/post-more-scroll-less/",
+ "call_to_action": "SIGN_UP",
+ "needs": [],
+ "notes": []
+}

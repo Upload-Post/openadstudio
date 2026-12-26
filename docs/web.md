@@ -1,0 +1,472 @@
+# OpenAdStudio on the web: how it is built
+
+The owner's decision (23 Dec 2026): OpenAdStudio goes online. Each person signs in with their own Upload-Post account, connects their own Claude Code or Codex, and then their own fal. Their agent is the brain and edits the videos on their own computer. Videos and sketches are kept in Cloudflare R2; whoever runs OpenAdStudio on a server of their own, or on their computer, may keep them in a folder instead.
+
+This file is the contract between the parts. Whoever changes one of them reads it whole, keeps to the names and shapes written here, and changes this file when one of them has to change. Where it says nothing, choose the simplest thing that works. How to run it on a server is in `README.md`.
+
+## The three programs, one package
+
+| Command | Where it runs | What it is |
+| --- | --- | --- |
+| `openadstudio` | one person's computer | The panel as it is today, for one person. Nothing about it changes. |
+| `openadstudio serve` | a server (ours, or anybody's) | The web version: sign-in, one panel process a person, the door for agents, the store of files. |
+| `openadstudio helper` | the computer of somebody who uses the web version | An MCP server over stdin and stdout, started by their agent: sketches, free drafts, the finish, and sending files. |
+
+`openadstudio import` is a command beside them, for whoever runs the server: it puts what somebody has on their computer into theirs ("Importing a folder").
+
+Four rules hold everywhere:
+
+1. **No server of ours runs a model.** `openadstudio serve` never starts `claude`, `codex`, ffmpeg, ffprobe, Chrome, `say`, whisper or python. The person's agent thinks; the helper draws, cuts and measures.
+2. **Whatever pays or publishes is approved on the dashboard,** by the signed-in person, with the amount. An agent can only ask. No tool takes an approval as an argument, and in the web version no approval is typed in a terminal.
+3. **The local panel behaves exactly as before.** Without the variables below, no path, name, key, price, text or file changes. The suite that was there passes, and `test/keys.test.mjs` with it. What did change there on purpose, and may not be taken for a fault, is under "What did change in the local panel", below.
+4. **Nobody sees or touches what is somebody else's.** The person always comes from the session, the agent's token or the ticket, never from what a request says.
+
+Zero npm dependencies, plain JavaScript, no build, as in the rest. `openadstudio serve` needs Node 22.13 or newer (it uses `--permission`); the panel and the helper go on working with Node 20.
+
+## What did change in the local panel
+
+They were wrong there for the same reason as here, so they were put right in both, each with its test. Whoever changes one more thing there writes it here.
+
+- **Films and fal.** A make asks fal for one more thing that is free, whose account this is (`check_account_status`). A job that fal holds in another account is refused in words, never paid again. A film whose address answers 403 is taken for gone only a week after it was made: before that the door was closed for a moment. New scenes leave in the plan the ones whose film fal still has, as they did with the filmed ones (`studio.mjs paidScenes`).
+- **Letters and addresses.** Captions and cards in letters that are not Latin are measured, broken and drawn as those letters need (`server/letters.mjs`), so a film written in them is due again once, for nothing. An address of IPv6 has to be of the part that is reached from anywhere.
+- **Money in the currency of the ad account** (`server/currency.mjs`): 20 a day is a test in euros and nothing in won. It is the budget the form opens with, its least and its most, what a signup may cost while nobody has said, and the most that can be said. In euros, dollars, pounds, Swiss francs, and the dollars of Canada and Australia, they are what they were. A budget typed as "30,000" is thirty thousand. New on file: `tiktok_accounts` and `tiktok_currency` in `settings.upload_post`, and in `conversion.json` the `currency` that `most` was said in.
+- **Other settings are another launch.** Nothing that is on TikTok is changed from here. So a launch that has its campaign and is prepared again with another account, budget, country, page or text begins anew, and the one before goes to `launch/history/` (`launch.mjs madeOtherwise`). It used to go on with the first, and the page told of a budget TikTok did not have. One that stopped halfway has "Change the settings".
+- **A yes is to the ads it was read on.** Right before money is agreed, dates and budgets are read again for clicks too, and so are the ads when some are on (`launch.mjs reread`). A question that is open closes when other ads were prepared meanwhile, and the page reads how things stand whenever it is refused something.
+- **Public posts.** One that was sent and never answered for may be public. That is said where it said that nothing was published (`launch.mjs maybePublic`), and how it ended is asked as soon as somebody looks (`settlePosts`). An ad is built on our own post alone, told by its number or its text, and never on another video that came up on the profile meanwhile.
+- **Upload-Post.** Each call is signed with the token that is good right then, in a session of its own, and one that is refused for its token is renewed and asked again, once (`uploadpost.mjs`). A launch stops when another account is connected while it works.
+- **Scenes.** The guide puts the camera further back for two people in one shot, and a head cut by the side of the picture is told before anything is paid (`stage.mjs cutHeads`, the check `sketch-head-aside`; never of a scene that is paid for). It also says how to write a beard and the words "made with AI". An id that Windows keeps for itself ("aux", "con") is read with a number after it, or that person's computer cannot write its files.
+- **Research.** A pattern is asked for with at least one idea that follows it, because an ad is built on one. Two pages of one site (two apps in a store, two shops in a marketplace) are two competitors, or two businesses (`server/site.mjs`): the second took the place of the first.
+- **Codex.** The doors of OpenAdStudio that are in its own settings (`openadstudio`, `openadstudio-web`, `openadstudio-helper`, and the three with the names they had as OpenAds) are switched off one by one for a run of the panel (`engines/codex.mjs doorsIn`). Half an entry over one of another kind stopped Codex before it began. A run that ends without a word says the last line it wrote.
+- **A file that another program holds for a moment** (a virus scanner, OneDrive) is asked for again for two seconds before anything is called a failure, and a folder that cannot be taken away never undoes what was made (`server/held.mjs`).
+
+## Folders on the server
+
+```
+$OPENADSTUDIO_DATA/                    0700, default ~/.openadstudio-server
+  server.json                     what the server keeps for itself: the client id at Upload-Post, when it was first started, the mark of its secret, the bucket that worked
+  server.key                      only when OPENADSTUDIO_SECRET is not given: made once, 0600
+  accounts/<person>.json          the gateway's own record of a person (below)
+  people/<person>/                that person's OPENADSTUDIO_HOME, in today's format: settings.json, secrets.json, workspaces/, runs/, cache/
+  people/<person>/panel.json      who is in that folder: their process, `{ socket, pid, token, started_at }`, or whoever writes in it meanwhile, `{ pid, held, at }` ("Importing a folder")
+  people/<person>/panel.sock      the socket their process listens on while awake
+  people/<person>/panel.log       what their process printed; over 1 MB it is put aside (panel.log.old) at the next start
+  server.sock, health             the claim of the server that runs on this folder, and what /healthz writes
+  people/<person>/uploads/<run>/  what the helper is sending, until it is accepted (disk storage)
+  people/<person>/open-uploads.json  the addresses of the bucket that go on taking a file after the work they were for (below, "Files that are kept")
+  gone/<person>.json              somebody who was deleted, while the bucket is still looked at for files of theirs: until when, and nothing else
+```
+
+`<person>` is 12 lower-case hex characters made at random the first time somebody signs in. Never the email, nor anything derived from it.
+
+## Settings of `openadstudio serve`
+
+| Variable | Meaning |
+| --- | --- |
+| `OPENADSTUDIO_URL` | The public address, with no slash at the end. https, or http only on loopback. Required. |
+| `OPENADSTUDIO_HOST`, `OPENADSTUDIO_PORT` | Where it listens: `127.0.0.1` and `4520` unless told. |
+| `OPENADSTUDIO_DATA` | The folder above. |
+| `OPENADSTUDIO_SECRET` | At least 32 bytes, base64 or hex. Every other key comes from it with HKDF-SHA256 (`info` below). |
+| `OPENADSTUDIO_ALLOW` | Emails that may come in, separated by commas. Empty: everybody. |
+| `OPENADSTUDIO_STORAGE` | `disk` (default) or `r2`. |
+| `OPENADSTUDIO_R2_ENDPOINT`, `OPENADSTUDIO_R2_BUCKET`, `OPENADSTUDIO_R2_KEY_ID`, `OPENADSTUDIO_R2_SECRET`, `OPENADSTUDIO_R2_REGION` (`auto`) | The bucket. Any S3-compatible one works. |
+| `OPENADSTUDIO_UPLOAD_POST_CLIENT` | The client id to sign in with at Upload-Post. Without it one is registered once and kept in `server.json`. |
+| `OPENADSTUDIO_BEHIND_PROXY` | `1` when a proxy of ours is in front: then the last entry of `X-Forwarded-For` says who is calling, and `CF-Connecting-IP` when that entry is an address of Cloudflare. |
+| `OPENADSTUDIO_SITE` | The address of the landing. The sign-in page and the foot of the menu link to it; without one there is no link. Best on another host than this one (`example.com` beside `app.example.com`): what runs on a landing is not ours alone, and the session cookie is of this host only. |
+| `OPENADSTUDIO_QUOTA_GB` | What each person may keep: 5 unless told. |
+| `OPENADSTUDIO_SLEEP_AFTER` | Seconds with no request after which a person's process is put to sleep: 900 unless told. |
+| `OPENADSTUDIO_AWAKE` | How many people can be awake at once. Without it, what the memory of the machine (or of its container) takes, at 80 MB a person. |
+
+It refuses to start, saying why in one line, when something required is missing or cannot be used: also when the bucket does not give back what it took, unless that same bucket worked before.
+
+One server a data folder: a second one waits 30 seconds for the first to leave and then refuses to start. Whoever deploys it has to stop the old one before the new one starts (in Coolify, "Consistent Container Names", which turns its rolling updates off), and to give it 30 seconds to close.
+
+**The image** (`Dockerfile`, on Node 22, with "In a container" and "On Coolify" in `docs/server.md`). It copies `bin`, `server`, `agent`, `assets`, `web`, `package.json` and `LICENSE` by name, and `.dockerignore` lets nothing else near it: what the server starts to need from another folder goes in both. It runs as `node` (1000:1000) over files of root, keeps everything in `/data`, listens on `0.0.0.0:4520`, asks its own `/healthz` with Node because there is no curl in it, and starts Node with no shell in between, so `SIGTERM` reaches it. It says nothing of `OPENADSTUDIO_URL`, the secret or the bucket: they are given as it starts, never as it is built. It was written with no Docker at hand, so `test/web-image.test.mjs` reads both files, makes the folder the image would have, and starts the server in it as the image does, with its settings and no program in reach.
+
+Keys derived from the master with HKDF-SHA256, 32 bytes, empty salt, `info` =
+`openadstudio/person/<person>` (secrets at rest of that person), `openadstudio/files/<person>` (signed addresses of files), `openadstudio/session`, `openadstudio/agent`, `openadstudio/ticket` (only to hash what is kept; never to encrypt), `openadstudio/carried` (seals what a browser carries of a sign-in that is halfway).
+
+## The parts and their files
+
+`server/cloud/` is the web server, `server/helper/` the helper, `web/cloud/` the pages the gateway serves by itself. The parts were written apart, each against this file, and joined on 23 Dec 2026.
+
+| Part | Files |
+| --- | --- |
+| **files** | `server/storage.mjs`, `server/files.mjs` (new); `server/studio.mjs`, `server/shoot.mjs`, `server/launch.mjs`, `server/uploadpost.mjs`, `server/fal.mjs`, `server/judge.mjs`, `server/watch.mjs`, `server/ours.mjs`, `server/theirs.mjs`, `server/results.mjs`, `server/posters.mjs`, `server/footage.mjs`, `server/brand.mjs`, `server/media.mjs`, `server/chrome.mjs`, `server/check.mjs`, `server/cards.mjs` |
+| **gateway** | `server/cloud/gateway.mjs`, `store.mjs`, `people.mjs`, `signin.mjs`, `limits.mjs`, `person.mjs`, `keys.mjs`, `pages.mjs` (the pages of `web/cloud/` and their policy); `import.mjs` (a whole folder put in by whoever runs the server); `bin/openadstudio.mjs`; `web/cloud/*`; `Dockerfile`, `.dockerignore`; `scripts/fake-services.mjs`, `scripts/fake-person.mjs` (a person's process that does as a test tells it), `scripts/try-web.mjs` (all of it on one computer, to look at) |
+| **door** | `server/cloud/agent-auth.mjs`, `server/cloud/mcp-http.mjs`; `server/mcp.mjs` |
+| **panel** | `server/config.mjs`, `server/security.mjs`, `server/index.mjs`, `server/runs.mjs`, `server/tasks.mjs`, `server/asks.mjs`, `server/agent.mjs`, `server/chat.mjs`, `server/oauth.mjs`, `server/connections.mjs`, `server/mcp-client.mjs`, `server/workspace.mjs`, `server/panel.mjs`, `server/instance.mjs`, `server/engines/*`; `server/cloud/jobs.mjs`, `server/cloud/routes.mjs` and `server/cloud/bring.mjs` (new: the work of an agent, the routes only the web version has, and a business that comes from their computer); `server/currency.mjs`, `server/site.mjs` and `server/held.mjs` (new, for both versions: what an amount means in a currency, whether two addresses are one business, and files another program holds) |
+| **helper** | `server/helper/*` (new); `server/brought.mjs` (new: what of a business goes to the web, one list for both sides); `agent/*` (the texts), only where the web version needs other words |
+| **page** | `web/index.html`, `web/app.js`, `web/core.js`, `web/parts.js`, `web/styles.css`, `web/views/*`; `scripts/shots-web.mjs` (pictures of every state of the page, with a stand-in of the server) |
+
+Each part has tests of its own (`test/web-<part>*.test.mjs`), and the ones that were there before the web version stay as they were but for what changed on purpose: they are what holds rule 3.
+
+## The two switches the code asks
+
+`server/config.mjs` (panel):
+
+```js
+/** What this process is in the web version, or null in the local panel: { url, person }. From OPENADSTUDIO_CLOUD=1, OPENADSTUDIO_URL, OPENADSTUDIO_PERSON. */
+export function cloud()
+/** Whether this process is the helper of the web version (OPENADSTUDIO_HELPER=1): it draws and cuts, and never pays, publishes or signs in. */
+export const helping = () => process.env.OPENADSTUDIO_HELPER === '1'
+```
+
+Both read the environment on every call, so tests can turn them on. In `cloud()`:
+
+- `getSecret` never looks at the environment, and `secrets.json` holds only sealed values: `{ "<name>": "v1.<iv>.<tag>.<data>" }`, AES-256-GCM, base64url, key `OPENADSTUDIO_KEY` (base64url), additional data `<person>/<name>`. One that cannot be opened is as if it were not there, and is never overwritten by reading it.
+- `videoTools()` says there is no ffmpeg without starting anything; `detectEngines()` answers `[]`; `findChrome()` null.
+- A person's process starts no program at all: it runs under `--permission` with no `--allow-child-process` and no `--allow-worker`.
+- It asks nothing of an address that a person, an agent or a page wrote: only of Upload-Post, fal and where fal keeps its files, the bucket, and the hosts of the stills of ads. A site is read by the helper. `readBrand` there would take only the ports 80 and 443, refuses the addresses of a private network however they are written, and connects to the very one it checked.
+
+## One process a person
+
+`server/cloud/people.mjs` starts `server/cloud/person.mjs` with `node --permission --allow-fs-read=<the package> --allow-fs-read=<their folder> --allow-fs-write=<their folder>` and an environment of named values only: `OPENADSTUDIO_HOME` (their folder), `OPENADSTUDIO_CLOUD=1`, `OPENADSTUDIO_URL`, `OPENADSTUDIO_PERSON`, `OPENADSTUDIO_KEY`, `OPENADSTUDIO_FILES_KEY`, `OPENADSTUDIO_TOKEN` (made for this start), `OPENADSTUDIO_PRIVATE` (another one, for the private routes), the `OPENADSTUDIO_STORAGE` and `OPENADSTUDIO_R2_*` ones, `TZ=UTC`, and the addresses `OPENADSTUDIO_UPLOAD_POST_API`, `OPENADSTUDIO_UPLOAD_POST_MCP`, `OPENADSTUDIO_FAL_API`, `OPENADSTUDIO_FAL_MCP` when they are set, `OPENADSTUDIO_QUOTA_GB`, and `OPENADSTUDIO_SOCKET` when its socket is not in their folder.
+
+- It claims the folder as `bin/openadstudio.mjs` does and listens on `panel.sock`, never on a port. `createApp({ port, token, socket: true })`. macOS takes 103 characters for the path of a socket: with a longer one the sockets go in a folder of the system's temporary one, 0700, and the process may write there.
+- When the folder is held for something else (`instance.mjs holdPanel`), it does not start, and whoever came reads why in the place of the page: 503 with the words of whoever holds it, and again on the next request.
+- One start however many requests ask at once. A start that fails is said to the person in words and tried again on the next request, no more than once every 5 seconds. One that had been well for longer than that and stops by itself is started again at once.
+- `GET /api/panel` → `{ version, serves, pid, busy, wake_at }`. `busy` while it must not be put to sleep: a run, a request that changes something, an ad being turned on, a sign-in half done, a token being renewed. `wake_at` (ISO, or null): when it wants to be woken with nobody there. While ads are on: 6 hours after the last reading. While fal holds a film: in 5 minutes. While somebody's agent is at work: 35 minutes after it was last heard of, because somebody has to say that it went quiet. With addresses of the bucket that still take a file nobody waits for: when the last of them is over.
+- Asleep after 15 minutes with no request, only when not busy. The gateway keeps `wake_at` in the account and wakes them then. Woken by the clock, the process does what is due by itself: brings the films fal made (never asking for a new one) and reads the numbers of ads that are on.
+- `SIGTERM` is "leave", not "stop": no new requests, nothing cancelled at fal, whatever is on its way out answered, then exit within 20 seconds. A film being made is found again on the next start. As it goes it says `{ wake_at }` over its channel with the gateway, because what it finished while leaving may be a film to look for.
+- As it starts it asks Upload-Post, when nobody did in the last 6 hours, which email their sign-in answers now, and says `{ email }` over the same channel ("Who somebody is").
+
+Requests from the gateway carry `x-openads-token: $OPENADSTUDIO_TOKEN`. Those to `/api/private/*` carry `x-openads-private: $OPENADSTUDIO_PRIVATE` too; the gateway drops any `x-openads-*` header that comes from outside (but `x-openads-business`, and `x-openads-token` after checking it) and answers 404 to `/api/private/*` itself.
+
+Private routes of the person's process (panel):
+
+| Route | Does |
+| --- | --- |
+| `PUT /api/private/grant` `{ email, plan, grant }` | Keeps the Upload-Post sign-in the gateway just made. `grant` is what `oauth.mjs` stores: `{ access_token, refresh_token, expires_at, issued_at, client_id, token, revocation }`. → `{ ok: true, empty }`. |
+| `GET /api/private/empty` | `{ empty }`: whether that person has nothing here yet, no file with something in it in any business. |
+| `GET /api/private/who` | `{ email }` that the sign-in on file answers now, `{ email: null }` when it cannot be used any more, 503 when Upload-Post does not answer. |
+| `PUT /api/private/agents` `{ agents: [{ id, name, since, last }] }` | What the page shows of the agents that are connected. |
+| `POST /api/private/due` | Does what `wake_at` was for. |
+| `POST /api/private/leave` | Turns nothing off; signs out of Upload-Post and fal. For somebody who deletes their data. |
+
+For its own half of the sign-in the gateway uses what is there already (panel); none of it keeps anything:
+
+```js
+// server/oauth.mjs
+uploadPostOAuth.begin({ redirectUri, clientId = null })   // → { url, state, verifier, clientId, redirectUri, token, revocation }. With no clientId one is registered.
+uploadPostOAuth.exchange(begun, code)                     // → the `grant` of PUT /api/private/grant
+uploadPostOAuth.revoke(grant)                             // never fails
+// server/connections.mjs
+uploadPostWho(accessToken)                                // → { email, plan }; throws, with `status: 401` when the token is not taken
+// server/index.mjs
+leave(server)                                             // what SIGTERM does; resolved when the process may exit
+```
+
+`PUT /api/private/grant` keeps the new sign-in first and then revokes the one it takes the place of.
+
+## The gateway
+
+Its own store: one JSON file an account, all read into memory at start, written whole and atomically on each change (one gateway a data folder, so nobody else writes them):
+
+```json
+{ "id": "3f9c1a2b7d10", "email": "…", "created_at": "…", "last_at": "…", "wake_at": null, "blocked": false, "deleting": null,
+  "sessions": [{ "hash": "…", "created_at": "…", "last_at": "…" }],
+  "agents": [{ "id": "…", "client": "claude-code", "name": "Claude Code", "access": "<hash>", "access_ends": "…", "access_before": "<hash>", "access_before_ends": "…", "refresh": "<hash>", "refresh_ends": "…", "before": "<hash>", "before_ends": "…", "unused": false, "since": "…", "last_at": "…" }] }
+```
+
+Only hashes (SHA-256 with the `openadstudio/session` or `openadstudio/agent` key as HMAC) of what lets somebody in. `blocked` is of whoever runs the server; `deleting` says since when a person is being deleted, and with either nobody is let in as them, nor is their process started (`store.mjs isOpen`).
+
+| Route | Who | Does |
+| --- | --- | --- |
+| `GET /healthz` | anybody | 200 `ok` when the data folder can be written, 503 when not. |
+| `GET /` | signed out | The page to sign in (`web/cloud/`): what OpenAdStudio is in one line and one button, "Sign in with Upload-Post". What comes after the `#` of the address never reaches the server, so the browser keeps it until they are back (`web/cloud/return.js`): whoever opens `<url>/#yes` signed out lands on the question. |
+| `GET /`, `/api/*`, media | session | Passed on to the person's process. The page's token is the session's own (`HMAC(openadstudio/session, "page " + session)`: never what the account keeps of it), put in the page in place of the process's and swapped on the way in, so a process that slept never breaks an open page. The page's own files (`/app.js`, `/styles.css`, `/views/*`…) say nothing of anybody and are given by the gateway, with or without a session. |
+| `GET /auth/upload-post`, `GET /auth/upload-post/callback` | anybody | The sign-in: authorization code with PKCE, one use, 60 minutes. What finishing it needs is carried by the browser that began it, sealed, in a cookie of its own (three at a time, one a tab): the server keeps no list of them, so nobody can fill one and push others out of it. Only for a browser that goes there, never as a picture or a page brought beforehand. |
+| `GET`, `POST /auth/new` | session | The way back to what somebody had under another email ("Who somebody is"), for who has nothing here: Connections links to it, and nobody is sent there on the way in. With something here, it goes on to the page. |
+| `POST /auth/sign-out` | session | Ends this session. → `{ ok: true }` |
+| `DELETE /auth/account` | session | Deletes everything of the person, after `POST /api/private/leave`. → `{ ok: true }`, or 503 `{ error }` when the bucket did not let go of every file: the account stays until it does. Meanwhile it says `deleting`, so one that is cut by a restart is gone on with at the next start. With a bucket, their part of it is emptied again for 24 hours after (`gone/`): an address given before goes on taking its file for a while. |
+| `GET /oauth/client.json` | anybody | OpenAdStudio's own client document (for fal), when `OPENADSTUDIO_URL` is https. |
+| `GET /oauth/fal/callback` | session | Passed on to the person's process, which began it. |
+| `/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server`, `/oauth/register`, `/oauth/authorize`, `/oauth/token`, `/oauth/revoke` | door | Agents sign in (below). Any other `/.well-known/` address is a 404 in JSON, so a program goes on to the next place it looks in. |
+| `DELETE /oauth/agents/<id>` | session (door) | Disconnects one agent, with the page's token in `x-openads-token` as any other change. → `{ agents: [{ id, name, since, last }] }`, the ones that are left. |
+| `POST /mcp` | agent's token | The tools (below). `GET` and `DELETE` answer 405; opened in a browser, a page that says what it is. |
+| `/helper/*` | ticket | Passed on to the person's process. |
+| `GET`, `PUT /files/<signed>` | whoever has the address | Disk storage only: gives or takes one file (below). |
+
+Session cookie: `__Host-openadstudio` (`openadstudio` over http on loopback), 32 random bytes, `Secure; HttpOnly; SameSite=Lax; Path=/`, 90 days from its last use. Every request that changes something needs the page's token and an `Origin` equal to `OPENADSTUDIO_URL`. Without a session `/api/*` answers 401 `{ error, signed_out: true }`.
+
+How the door is mounted. `server/cloud/agent-auth.mjs` exports it, and it answers `/mcp` too:
+
+```js
+createDoor({ url, store, keys, sessionOf, signInFirst, callPerson, log })   // → { handles(pathname), handle(req, res, url) }
+
+store.all(), store.get(person)                 // accounts as above, live. Read them; change them only inside change()
+store.change(person, (account) => { … })       // written to disk before it returns the account
+keys.hash('agent', value)                      // what is kept of something that lets an agent in: HMAC-SHA256, hex. 'session' for the other key
+sessionOf(req)                                 // { person, email, token } of a signed-in browser, or null. `token` is the page's: what a form carries, and what is compared
+signInFirst(req, res, url)                     // answers the page to sign in, which comes back to this same address
+callPerson(person, method, path, body, { headers, signal, timeout })   // → { status, body, text } from their process, woken if it slept. A limit (429) or a start that failed (503) comes as an answer too, with `error` in words
+log(req, person)                               // whose request this is, for its line in the log
+```
+
+The gateway tells the person's process which agents there are (`PUT /api/private/agents`) when it wakes and when they change: the door only writes them in the account. It counts the refused tokens itself, by the 401 of an address that sent one.
+
+Limits, by the last hop's address when signed out and by person when signed in: 20 sign-ins started in 10 minutes, 20 refused agent tokens or tickets in 5 minutes, 300 reads, 60 changes and 1,200 pieces of media a minute a person, 1 MB of JSON on `/mcp` and `/helper`, 64 KB on `/oauth`. 429 with `Retry-After`. The agents of a person are counted apart from their page, and wait when the page has used up what there is, never the other way round; the helper is counted by its ticket. A ticket that nobody has said is good counts as a refused one of whoever sends it, until the person's process takes it: who knows whose it is and makes the rest up holds back nobody but themselves. What is too large is read to its end and answered 413, or whoever sends it sees the connection break and never reads why. `X-Forwarded-For` is believed only for its last entry, and only when `OPENADSTUDIO_BEHIND_PROXY=1`.
+
+What goes on to a person's process is the method, the path, the body and these headers, by name: `accept`, `content-type`, `range`, `if-*`, `sec-fetch-*`, `user-agent` and `x-openads-business` from the page; `accept`, `content-type`, `user-agent`, `x-openads-ticket` and `x-openads-helper` from the helper. Any other is dropped, and the `Host` it is given is always `localhost:80`.
+
+Logs: one line a request with method, path without what is secret in it, status, time and the person's id. Never an email, a token, a ticket, words or a query.
+
+`SIGTERM` closes it: no new requests, each person's process told to leave, 26 seconds at most. A program that starts it with a channel (`spawn` with `ipc`, as the tests and `scripts/try-web.mjs` do) also ends it by ending itself, however it ends: a test that is cut leaves no server behind.
+
+### Who somebody is
+
+After the code is exchanged, `get_account_info` with that new token says the email and the plan: the only proof there is. An account with that exact lower-case email is theirs, when the sign-in it holds still answers the same email or cannot be used any more. If the one on file answers another email, that person changed theirs: their record takes the new one, and whoever is signing in is a new person. Not on `OPENADSTUDIO_ALLOW`: a page that says OpenAdStudio is not open to everybody yet, and nothing is kept.
+
+Emails are compared with A to Z in small letters and nothing else touched (`plainEmail`): other letters turn into these when they are made small, and somebody would come in as somebody else.
+
+Upload-Post says no number of an account, only its email, and people change theirs. So a person is followed in three ways, and in all of them it is Upload-Post that says it, through the sign-in they left here:
+
+- **Their browser is still signed in here**: whoever comes back with an email that nobody has, or that has nothing under it, is the person of that session when their sign-in answers this new email.
+- **Their process starts**: it says which email Upload-Post gives them now, and their record takes it, when nobody else has it.
+- **Another browser, and nobody could say it before**: they come in as somebody new, and Connections links to `/auth/new` while there is nothing of theirs here. There they write the email they had; it is given back only when the sign-in left there answers the email they came in with, and what had just been made for them goes, only with nothing in it. The words are the same for an email that is not here and for one of somebody else.
+
+## Agents sign in
+
+OpenAdStudio is its own authorization server for its own `/mcp`: an Upload-Post token is never taken there, nor passed on.
+
+- `401` at `/mcp` with `WWW-Authenticate: Bearer resource_metadata="<url>/.well-known/oauth-protected-resource/mcp"`. The resource is `<url>/mcp`, one scope: `openadstudio`.
+- The authorization server document says: S256, `token_endpoint_auth_methods_supported: ["none"]`, `client_id_metadata_document_supported: true`, `authorization_response_iss_parameter_supported: true`, `scopes_supported: ["openadstudio", "offline_access"]`, a registration endpoint.
+- Two client documents are known by address and written in our code, never fetched: `https://claude.ai/oauth/claude-code-client-metadata` and `https://chatgpt.com/oauth/codex/client.json` (an older Codex says `https://chatgpt.com/oauth/codex/<id>/client.json`). Anybody else registers at `/oauth/register`, which keeps nothing and takes only return addresses on loopback.
+- Return addresses: `http://localhost` or `http://127.0.0.1`, any port, path `/callback` or `/callback/<id>`. No other one, so a stranger's link never sends a code away from the person's computer.
+- `/oauth/authorize` needs the dashboard's session; with none it signs the person in and comes back. It always shows our own page: which agent, on this computer, for `<email>`; what it can do (read the ads and the numbers, write scenes, bring videos, turn ads off, ask); what it cannot (pay, publish, turn an ad on: that is always a click here). Yes is a `POST` with the page's token.
+- Codes: one use, 5 minutes, S256. Access tokens: `oa_` and 32 bytes, 1 hour. Refresh tokens: `oar_` and 32 bytes (the agent's id, ten of its own and our seal over both, so an old one says whose it was), 90 days from their last use, a new one at each renewal, the one before good for 60 seconds more and giving the same new pair (longer while nobody has used that pair: the answer was lost on its way). The access token before stays good until its own end, so two windows of one agent do not put each other out. A dead one answers `invalid_grant`. An older refresh brought back, or a code brought twice, ends that agent: somebody else may have it.
+
+## The tools of `/mcp`
+
+Whoever adds it calls it **`openadstudio-web`** (`addOpenAds`), and so does everything an agent reads. The `openadstudio` of their own computer may be there beside it: with one name for the two, the second line would be refused or take the place of the first, and an agent would ask the wrong one.
+
+Stateless: one `POST`, one JSON answer. The same tools, words and rules as `openadstudio mcp` (`server/mcp.mjs`), which exports what both share:
+
+```js
+/** The tools for one caller. `ask(method, path, body, { signal, headers })` answers the panel's JSON or throws Told; `web` says it is the hosted one. */
+export function toolbox({ ask, web = null, client, memory = {} })   // → { instructions, tools, use(name, args, { signal }) → { content, isError? } }. `client`: { name, kind }, `kind` 'claude-code', 'codex' or 'other'. `memory` is what it keeps from one call to the next: the business the agent was last told about.
+/** The lines for a terminal that connect a program of `kind` to the OpenAdStudio at `url`, and its helper on that computer. For Codex the second is two lines (below, "What the page gets"). */
+export const addOpenAds = (kind, url), addHelper = (kind, url)
+```
+
+What is different in the web version (`web` = `{ url }`):
+
+- **The agent does the thinking itself.** `work` starts a piece of work and answers with a ticket: `Started: run <id>, ticket <ticket>. Now call the tool begin of openadstudio-helper with {"ticket":"<ticket>"}: it says where the brief is. Do the work yourself, then call send.` With no helper: one line on how to add it.
+- `work` has two more `what`: `finish` (cut the films that are ready on this computer) and `bring_business` ("Bringing a business"). Its `asked: true` takes up what the person asked for on the dashboard, with their words and options.
+- **The ticket of work in progress is given again** to the same program that asks for the same work, or says `asked: true`: a window was closed, or another session goes on. The answer says it was begun before, what was written is still in the folder of their computer, and the tickets given before go on working. With other work in progress it says which, since when, and how to go on with it or stop it.
+- `film`, `launch` with public posts, `add_ad` and `turn_on` make the question on the dashboard and answer: `Not done yet: it needs their yes. Ask them to open <url>/#yes. The question: …. The button: “…”. It waits there for half an hour. Then call wait with {"question":"<id>"}.` There is no elicitation.
+- `wait` takes `run` or `question`, 45 seconds at most.
+- `dashboard` answers the address; `add_file` is the helper's.
+- Annotations: `readOnlyHint` only on reads; `destructiveHint: false, openWorldHint: false` on what is free and on what only asks; never `idempotentHint` on what costs money.
+- `status` begins with what the person asked for on the dashboard and nobody has done yet.
+
+The gateway calls the person's process as `x-openads-by: agent`, with `x-openads-agent: <name>`. Where the local `look` says the path of a sketch or a video, here it says an address that opens it, good for an hour.
+
+## Brain work done from outside: runs, requests and tickets
+
+`server/cloud/jobs.mjs` (panel). In the web version a brain task is a run like any other (one at a time, on the page with its lines and its Stop button) whose worker is the person's agent.
+
+- **Asked on the page**: `POST /api/runs` for a brain task, not from an agent, keeps a request and starts nothing: `202 { request: { id, task, title, words, at } }`. One a business; another takes its place. `DELETE /api/requests/<id>` lets it go. In `state.requests`. Whatever `runOptions` read of the page (the ad to follow, the formats, the message) is kept with it. When the work begun for it ends because nobody was heard of, it waits again, unless something else was asked for since. One that can no longer be done is let go when an agent tries to begin it, and the agent is told why. One thing they ask for is no run: `POST /api/requests { task: "count-results" }`, which their agent does on their own site with the tool `conversion`, and which is done when it says `installed`.
+- **Begun by an agent**: `POST /api/runs` with `x-openads-by: agent` → `201 { run, ticket }`. The task's `ready` and the cloud half of its `before` run first. `asked: true` takes the options from the request, which is then done. The run says `outside: true`, `agent: "<name>"` and `engine`: `claude`, `codex` or, for any other program, `agent`.
+- **Ticket**: `<person>-<20 characters of crockford base32>`. Good for that run only, 6 hours, and while the run is alive. Kept as a hash in the run's job file, `runs/<id>.job.json` (`ticket`, and in `older` the ones it was given before), with everything `before` kept in memory (the plan as it was, the scenes, the choices). A restart in the middle loses nothing: the run is still running, and `send` works.
+- A run nobody has heard of for 30 minutes ends as `failed`, "Your agent stopped answering.", with the same undoing as a run that fails today. Every call with the ticket counts as hearing from it. Whoever comes back to it then is told that it was given up and that what was made for it is still in the folder of their computer: beginning it again goes on from there.
+- **What one piece of work may leave**: a text of up to 400 KB, an ad of up to 40 KB, 60 ads, 500 lines on the page. Several times the largest there has been; past it the answer says which file and what to do.
+- **Finish** is the task `finish-creatives`, there only in the web version. Its job names the scenes to finish in `options.hooks`, with their films in `films`, and takes no other. It may also be asked for on the page. With nothing due it takes the videos whose captions follow the script because that computer could not listen (`state.creative.unheard`): once it can, the same work puts them on the words, for nothing.
+- **What an agent may do** (`x-openads-by: agent`): read (every `GET` but the private ones), begin a run of the brain or the finish, stop a run, ask (`POST /api/asks`), turn ads off, say how many signups, say what counts and that the code is on their site, ask TikTok whether it hears it, make a pixel (`docs/conversions.md`), add or choose a competitor, add or open a business and say its address, country and language. Anything else answers 403: it is done on the dashboard. An answer to a question is never taken from an agent.
+- **What is asked**: beside what the local panel asks, turning on an ad that adds nothing, because it shares the budget of one that runs: `amount` 0 and no `currency`. In the web version each question of `state.asks` has `hooks`, the ids it is about. One to film also has `about`, what it is thought to cost (`amount` is the most), and `note`, what keeps their account from running ads, or null.
+- **What a yes was read with goes with it**, because an agent works while the page is open. `POST /api/runs` takes `seen: { "<id>": "<sha256>" }` for `launch-ads` and `add-ad` (the videos, by the hashes of `state.creative.videos`), `scripts: { "<id>": "<key>" }` for `make-creatives` (`key` of `state.creative.films`), `caption` for `launch-ads` with public posts, and `add: { text, page, launch }` for `add-ad`. `POST /api/launch/start` and `/api/launch/ad/on` take `launch`, the id of the launch. It is looked at when it comes and again right before paying or publishing: with something else there by then nothing is done, and the answer says what changed and to look at it first. What is not sent is not looked at. A question of an agent keeps all of it by itself.
+- **What was asked for once is kept.** An agent may know nothing of the talk in which the person asked for a page, a colour or the words "made with AI". So the plan writes apart the page they asked for (`chosen: { landing_url, site }`), the job of new scenes says what they asked for and which sketches nobody filmed will go (`prompt.before`, paragraphs for the brief), and `send` answers what was put back and which went (`script.mjs keepAsked` and `notePage`, `tasks.mjs toldBefore` and `toldAfter`).
+- **How a question went**: `GET /api/asks/<id>` → `{ ask: { id, what, title, answer, text, run, next } }`. `answer` is null while it waits, then `yes`, `no` or `gone` (its half hour is over, or another took its place); `text` says what came of it, `run` is the run it started, if any, and `next` the question they are asked in its place, when what it costs changed.
+
+Routes for the helper, header `x-openads-ticket`; a ticket that is over answers `410 { error }`:
+
+| Route | Body → answer |
+| --- | --- |
+| `GET /helper/job` | `{ job: { run, task, title, business, options, helper: "<least version>" }, files: [{ path, sha256, bytes, text } or { path, sha256, bytes, url }], prompt: { inputs, options, … }, films: [{ id, take, url, bytes }] }`. `path` is inside the business's folder. Text files come whole (business.json, ads, patterns, the plan, the chat, the opinion, results); pictures and films by address. |
+| `POST /helper/say` `{ text? }` | A line on the page; with no text, only that the work goes on. → `{ stop: false }`, or `true` when the person pressed Stop. |
+| `POST /helper/uploads` `{ files: [{ path, bytes, sha256, type }] }` | → `{ puts: [{ path, upload, method, url, headers }] }`. Up to 60 at a time, only paths the task may write, only `video/mp4`, `image/jpeg`, `image/png`, `image/webp`, up to 200 MB. One that is kept already with that very hash is left out of `puts`: it is not sent again. An address is good for 15 minutes, which is the time to begin sending: whoever is late asks for another. |
+| `POST /helper/check` `{ plan }` | The checks before paying, by arithmetic: → `{ problems, warnings, checks: [{ id, level, scene?, at?, what, fix? }], films: [{ id, usd }] }`. An id that is taken (`prompt.taken`) is a problem. Keeps nothing. |
+| `POST /helper/send` `{ files: { "<path>": "<text>" }, uploads: [{ path, upload }], reply, done, failed? }` | Puts what came in its place, runs the cloud half of `after`, and ends the run when `done`. → `{ ok, text, problems }`. `ok: false` leaves the run open for the agent to put right; a Stop pressed meanwhile is answered so too, and `/helper/say` says which it was. With `done: false` what came is put in its place and the run goes on: each video is sent as soon as it is cut, and a plan goes first and alone, so what is wrong with it is known before anything is drawn or sent. `failed`, in words: it could not be done, and the run ends as failed with them. `text` is what the server alone knows: what was left out, what was put back and the new price; empty when there is nothing. A plan that cannot be filmed is sent back, and one the checks fail, once; after three times it is kept as it is and the page says what is wrong. The same body sent again, because its answer was lost, gets the same answer, also when the work is over. With `business` it is the first thing said of one that is brought ("Bringing a business"). |
+
+In the job: `business` is the name of the business's folder; `files` has every text file of that folder the brief or the helper reads, and by address the pictures and videos the task needs (the best ad for a plan, the finished videos for a second opinion, the brand's logo). The helper works out the same fingerprints as the server from what it is given, so these come with every task: `business.json`, `brand.json`, the logo, `creative/plan.json`, `creative/{out,draft}/<id>.json` and `<id>.check.json`, `creative/assets/take-<key>.json` (without fal's address; with it here, a scene is filmed), `launch/launch.json`, `launch/history/*.json` and `results/latest.json`. `prompt` is what `renderPrompt` takes and the mirror cannot say: `{ inputs, options, today, uploadPost: false }`, `taken`, the ids no new scene may have, and `before`, above. For the finish, `options` is `{ hooks: [ids to cut], draw: [ids whose sketch never came] }`: the `draw` ones are drawn and sent as a plan's are, sketch and free draft. A film in `films` is `{ id, take, path, url, bytes, sha256 }`, `path` where the code expects it; a change of scenes has there every scene that is filmed, for its drafts.
+
+What a task may write (`WRITES` in `jobs.mjs`): business: `business.json`, `business.md`, `brand.json`, `footage/brand-logo.*`. Competitors: `competitors.proposed.json`. Winning ads: `ads/*.json`, `patterns.json`, `patterns.md`. Plan and change of scenes: `creative/plan.json`, `creative/sketch/<key>.mp4`, `creative/draft/<id>.{mp4,jpg,json,check.json}`. Second opinion: `creative/judge.json` and `creative/judge/index.json` (what was laid out for it: `checkJudge` reads there the fingerprint of each video it was given; one that is not the server's own is left out). Results: `results/review.json`. Finish: `creative/out/<id>.{mp4,jpg,json,check.json}`, `creative/out/<id>-cover.jpg` (beside an id of 40 characters too, and no scene may be called `<another>-cover`), `creative/assets/<take>.json` (only its `heard`), and what a plan may send for the scenes in `draw`. With any task, `footage/brand-logo.*` and `brand.json` too, of which only the `logo` is taken then: that is how `add_file` sends the logo, of 4 MB at most. No path goes either way with a name that Windows keeps for itself ("aux.json", "con.mp4"; `workspace.mjs keptByWindows`), and no scene is given one for its id. A draft or a sketch that is not of the plan as it ends is left out, never a reason for `ok: false`. What the work that brings a business may write is a list of its own (`server/brought.mjs`), and goes to a folder of its own.
+
+The first version online is **filmed scenes only**. Not offered there, on the page or to agents: a plan cut from pieces or from the owner's own video, the presenter, voices, music, casting, `record-product`, HyperFrames scenes, the paid look. Their routes answer `404 { error: "This is not in the web version." }`.
+
+### Who does which half of a task
+
+| Task | Server, before | Helper, before | Agent | Helper, after | Server, after |
+| --- | --- | --- | --- | --- | --- |
+| business | | | reads the site, writes `business.json` | the brand from their site: colours, letters, logo | as today |
+| competitors | | | as today | | merges them, and says of two with one address which of them stayed |
+| winning ads | puts the old ones aside | | their own browser | | as today; the stills, from the fixed hosts only |
+| plan, change | what it holds in memory today; the old plan kept | their ad laid out, the owner's best ad laid out | writes `creative/plan.json`; `check` and `draft` of the helper | drafts that are stale cut again; sketches | as today; what was put back, the new price |
+| second opinion | | the pictures laid out | as today | | stamps it |
+| results | reads the numbers | | as today | | as today |
+| finish | | brings the films | nothing | cuts, measures, sends | checks and keeps them |
+
+`tasks.mjs` says the server's half itself: a task may have `cloud: { before, after, failed }` beside today's steps, and what `before` keeps in memory today goes through one object that can be written down (`runs/<id>.job.json`) and read again. `server/helper/steps.mjs` says the helper's half: `{ [task]: { before, after } }`. The local panel goes on using today's steps. The brief is written by the helper with `renderPrompt`, in its mirror of the folder: it takes `ours` (what `layOutOurs` answered) as an option, because the variable of `tasks.mjs` is empty there.
+
+### Bringing a business
+
+Whoever used OpenAdStudio on their computer brings a business of it here whole: what it says, the scenes, the films that were paid for, the finished videos, the ledger and the ads that run, which go on being theirs. It is one more piece of work with a ticket, `bring-business` (`work {"what":"bring_business"}`; on the page, the line under the first box of Home), and not a sign-in nor an upload of another kind: the same agent, the same helper, the same limits, hashes and looks at each file. The agent only waits.
+
+1. The helper finds the businesses of the OpenAdStudio of that computer (its own `OPENADSTUDIO_HOME`, else `~/.openads` or `~/.openadstudio`). With several, `begin` takes `business`: its name, its site or the name of its folder. With that OpenAdStudio open it says so and stops: what it did meanwhile would be left behind. It asks again before the last of it.
+2. The first `POST /helper/send` is `{ business: { inputs, bytes, account, there } }`: its `inputs.json`, how much there is, the TikTok ad account its ads are in, `{ id, name }` or null, and the ones of its ads on other networks, `[{ network, id, name }]` (`docs/networks.md`). The server refuses it there, before anything is sent, and ends the work: `{ ok: false, over: true, problems }`. It is refused when it has no website; when that same place (`site.mjs samePlace`) is here already with a plan, a ledger or a launch; when its ads are in an ad account that the Upload-Post account of the person does not have; and when it does not fit, saying by how much. One that is here with nothing but words of a search gives way to it, once the new one is whole.
+3. Then `FILES` (films, videos, stills, sketches, the logo, the stills of competitors' ads) in groups by the usual uploads, then `TEXTS`, then `LAST` with `done: true`: `creative/plan.json`, `launch/launch.json`, `business.json` and `inputs.json`, in that order, so nothing is named before it is there. A text may have 900 KB. What cannot come (a file over 200 MB, a text over that, JSON that cannot be read, an MP4 that is none) is left out, and said.
+4. In the server it is put together in `workspaces/<its id>/` with `bringing.json` in it, which keeps it out of every list until it is whole. Cut halfway, the next work that brings the same business goes on with it and sends only what is missing; nobody going on with it, it is taken away 48 hours after. Stopped by the page or by the agent, nothing of it stays.
+5. Whole, it is opened. If something of another business is being saved right then, the answer says how to open it.
+6. On that computer its folder is moved to `<OPENADSTUDIO_HOME>/moved/<id>-<date>`, never deleted. Two OpenAdStudio with one ledger and one launch would each pay, and turn the same ads on.
+
+What stays behind, in that folder, is what the web version has no use for: voices, faces, music and recordings, what can be drawn again, and the ads of others laid out to be looked at. A plan that is cut from pieces cannot be changed here, so it comes as an earlier one, `creative/plans/<its date>.json` with what was said of it, and new scenes can be written. The same is done, as a person's process starts, with such a plan in a folder that was copied by hand.
+
+### Importing a folder
+
+`openadstudio import <folder> --email <who> [--replace]` (`server/cloud/import.mjs`) puts every business of the data folder of an OpenAdStudio into the OpenAdStudio of somebody, for whoever runs the server: many businesses at once, or somebody with no agent. It runs where the server does, as the same user and with the same settings (`OPENADSTUDIO_DATA`, `OPENADSTUDIO_SECRET`, the bucket's), with the server on or stopped. `<folder>` is only read, and needs nothing but its `workspaces`.
+
+It is the same bringing as an agent's, with no ticket and no helper: the same list of what goes (`brought.mjs`), the same refusals (`bring.mjs canCome`), the same look at the first bytes of each file, the same order. So no key, sign-in, setting, choice of engine, run nor log goes. What is of its own:
+
+- **Whose it is**: the account with that email (`store.mjs accountOf`), which has to be open and to have been in its dashboard once. Nothing is made for somebody who never came. The secret has to be the one the folder was kept with (the mark in `server.json`): another would seal what nobody could open.
+- **Nobody is at work there meanwhile.** It takes the folder as that person's process would (`instance.mjs holdPanel`), and is refused while that process is awake: up to `OPENADSTUDIO_SLEEP_AFTER` seconds after they leave. While it holds it, `panel.json` says so and why, written again every 5 seconds, and whoever comes is told to wait. One that died holding it lets it go after a minute. The number of the process says nothing there, because the two may be in different containers over one folder.
+- **It can be cut at any point and done again.** `bringing.json` keeps a business out of every list until its last text is written. What is there already, to the byte, is left as it is, so the second time only the rest goes. Ctrl+C stops it in the middle of a file.
+- **Never over a business that is there** with a plan, a ledger or a launch, unless `--replace`. Then the new one is whole and open before the old one goes, and it is refused all the same when their agent is at work in the old one, or when an ad of it is on that the one that comes knows nothing of: nobody could turn it off afterwards.
+- **An account that is deleted meanwhile keeps nothing**: whatever it fails with then, that is what is said, and the folder is taken away again if a file made it anew.
+- It answers in words, a paragraph a business: what is there now, what was paid, what was left out and why. It ends with 0 when all of them are there, and with 1 when one was not.
+
+The numbers of the ads are read again when that person opens their page. Nothing wakes their process before that.
+
+## Filming and finishing
+
+The make is split in two, and the local panel does both one after the other as it does today:
+
+- **Film** (server): `makeFilms` up to the films being there: what fal holds from before, what is paid and was not brought, the new ones. The sketch it uploads to fal is the one the helper sent; a scene without the sketch of that exact scene is not asked about ("Your agent has not drawn it yet"). The film is copied from fal to the storage as it comes, its size and first bytes checked, with no ffprobe. What is paid is written in the ledger first, then the film and where fal has it, and only then is fal's job let go: closed at any moment, the process loses nothing and nothing is paid twice. What it cannot know is whether fal took what was being sent right then: that is told, and asked for again only with another yes. Stop tells fal to stop too, and asks it at once what became of each: one that was made all the same comes, and is paid for, like any other. Of one it let go, fal does not say whether it charges for it, so the page and the agent say that it may (`stopped` in `attempts.json`, the hour by the key of the film). As a person's process starts it settles the runs that were cut (`runs.mjs settleRuns`), and says of a filming what fal had of it.
+- **Finish** (helper): `finishVersion` in the mirror, for nothing. It also leaves `<id>-cover.jpg`, the still at full size, which the launch uses for the cover instead of cutting one. A film the computer could not listen to is finished all the same, with its captions on the times of the script, and its take has no words in `heard`: `toFinish` does not count it as due, `unheard(ws)` lists it, and the reason (the listener's file could not be brought, or that ffmpeg has none) is told to the agent and by `doctor`.
+
+What `studio.mjs` gives the other parts for this:
+
+```js
+export async function filmScenes({ cap, hooks = null, scripts = null, ws, signal, emit })     // the server's half → { filmed: [ids], spent_usd }. The worker of `make-creatives` in cloud(). `scripts`: what the yes was read with
+export async function finishScenes({ hooks = null, ws, signal, emit })        // the helper's half → { videos }
+export async function bringTakes(ws = null)                                   // → [ids of the scenes whose film came]. With no ws, of every business
+export function sketchOn(ws, hook)                                            // whether the sketch of that exact scene is kept
+export function toFinish(ws)                                                  // the scenes that are filmed and whose finished video is not of the plan as it is
+export function unheard(ws)                                                   // the scenes whose finished video is of the plan as it is, with captions that follow the script because nobody could listen to the film
+export async function acceptSketch(ws, key, upload)                           // these three check what the helper sent and put it in its place, or throw a UserError that says why not
+export async function acceptDraft(ws, id, { uploads, record, check })         // uploads: { "<path>": upload }
+export async function acceptVideo(ws, id, { uploads, record, check })
+export function coverFile(id, ws)                                             // the still at full size that came with a video, for the cover of its ad, or null
+```
+
+The three `accept` ones are called once the plan they are of is in its place. What is not in `uploads` has to be here already, to the byte, and the same thing sent again is fine.
+
+`previewPlan(ws, { signal })` (which leaves `creative/preview/ready.json`) and `produce({ draft: true, only, ws, signal })` are there already and stay. `creativeState` says, in `cloud()`, `to_finish: [ids]`, `unheard: [ids]` and in `films[id]` `sketch: true | false`, `key`, the name of the film of its script as it is, `lost: true` when it was filmed and paid for and fal had the film no more when it was to be brought, and `doubt`, why fal may have charged for one that is not here: `stopped`, the person stopped it when fal had it, or `asked`, fal never answered when it was asked. `production.spent_usd` is there what the ledger says of the last make: a film that a restart cut off is paid for when it comes, after its run has ended as failed. For the same reason a filming that failed is no failure on the page once nothing of it is lost (`web/core.js nothingLost`), and `status` says what it cost all the same. `footage_dir` and `out_dir` are null there.
+
+`bringTakes`: brings every film fal has made and nobody fetched, also of a scene that left the plan, asking fal for nothing new. Called when woken and when somebody opens the page.
+
+Before a finished video is accepted, the server checks, with no program: the ticket is of that person and that run; `version_hash` worked out again from its own plan, brand and logo is the one sent; its take is kept there, with what this server wrote down when it was paid; the file is the bytes and hash announced; it is an MP4 of 1080 by 1920, H.264, AAC, and as long as its record says (read from its first 256 KB); a draft is refused. `findingsOf` runs again on the measures that came. The record keeps the file's `sha256`, and a yes to publish it, to launch it or to add it is tied to that hash as well as to `version_hash`.
+
+## Files that are kept: `server/storage.mjs` and `server/files.mjs`
+
+`storage.mjs` speaks to a bucket (S3 with signature version 4, `node:crypto` only): `head(key)`, `put(key, body, { type, bytes })`, `get(key, { from, to })`, `copy(from, to)`, `remove(key)`, `list(prefix)`, `readLink(key, { seconds, download, type })`, `writeLink(key, { seconds, type, bytes })` with the type and the length signed.
+
+`files.mjs` is what the rest of the code uses, with the paths it uses today. A big file is either on this disk at its path or in the bucket, in both cases with a note beside it, `<path>.kept.json`: `{ key, bytes, type, sha256, at }`, `key` null on the disk. Keys: `people/<person>/<path inside their home>/<12 characters at random>`, so nothing is written over while somebody reads it.
+
+```js
+export function kept(file)                     // { where: 'disk' | 'bucket', bytes, type, at, stamp, sha256 } or null. `stamp` changes with the file. In the place of existsSync for videos, stills, films and sketches.
+export async function keep(file, from, { type })      // puts a file, a buffer or a stream there
+export async function bring(file, to)                 // a copy on this disk, for whoever needs one
+export async function borrow(file, use)               // use(path) with the file on this disk; a copy goes away after
+export async function copyKept(from, to)
+export async function dropKept(file)
+export async function linkTo(file, { seconds = 3600, download = null, steady = 0 })   // an address anybody can open until then, the same one for `steady` seconds; null in the local panel
+export async function uploadFor(file, { bytes, type, sha256, run })       // { upload, method: 'PUT', url, headers, ends }
+export async function takeUpload(upload, file, { bytes, sha256, look })   // what was uploaded, put in its place; throws when it is not what was announced. `look(first 256 KB, facts)` throws when it is not what it has to be
+export async function holdUpload(upload, file, { … })                     // the same without putting it there yet: { place(), drop() }
+export async function dropUploads(run)                                    // lets go of what was sent for a run and not taken
+export async function dropFolder(dir)                                     // takes a folder away, with what of it is in the bucket
+export async function sendKept(req, res, file, type, { downloadAs } = {}) // the answer of a media route: ranges from the disk, or 302 to a signed address
+export function mediaHosts()                   // what the page's policy has to allow for pictures and video
+export async function serveSigned(req, res, text, { keyOf, folderOf })    // the gateway's answer to /files/<text>, with signFile(payload, key) and readSigned(text, key) under it
+export function room()                         // { used, limit } in bytes; needRoom(bytes) throws when it would not fit
+export async function forgetFiles(person)      // deletes what the bucket has of somebody
+```
+
+In the local panel `kept` is `existsSync` and `sendKept` is today's `sendFile`, to the byte.
+
+Disk storage, web version: `linkTo` and `uploadFor` give addresses of the gateway, `<OPENADSTUDIO_URL>/files/<payload>.<signature>`: payload is base64url JSON `{ p: person, f: path inside their home, m: "GET" | "PUT", e: ends (ms), b: bytes, t: type, h: sha256, d: download name }`, signature HMAC-SHA256 with `OPENADSTUDIO_FILES_KEY`, base64url as the key. The gateway answers them without waking anybody: ranges on `GET`; on `PUT` exactly the bytes announced, into `uploads/<run>/`, while its announcement is there.
+
+**An address of the bucket cannot be taken back**, so one goes on taking its file after the work it was for is over. Until it ends its bytes count in `room()`, or work begun and stopped over and over would fill the bucket past what a person may keep; 15 minutes after, what came to it is taken away (`sweepLate`, at the time `wake_at` says). `noteOpen()` writes down the ones that are open when a process leaves, in `open-uploads.json`.
+
+With a bucket every address is of the bucket. What is in `footage/` (the logo) is read at every turn, so it stays on the disk there too: it is sent to the bucket and brought, and the bucket has a copy of it for whoever is given its address.
+
+TikTok fetches a launched video, and its cover, from `linkTo(file, { seconds: 6 * 3600 })`: the launch's own copy, which nothing is written over. When that address is not one that anybody can open (http, this computer, a private network), today's way stays: the file is staged at Upload-Post. So does it for a public post, always.
+
+Kept until the person deletes it, for now. Quota: 5 GB a person (`OPENADSTUDIO_QUOTA_GB`), said in words when it is reached.
+
+## The helper
+
+`openadstudio helper`: MCP over stdin and stdout, name `openadstudio-helper`. It holds no sign-in and no key: a ticket opens one job. It works in a folder of the agent's own (`openadstudio/` inside the folder where the agent is open, because Codex may write only there; `~/OpenAdStudio` when that one cannot be written or is the home folder), which is the `OPENADSTUDIO_HOME` of the code it reuses, with a `.gitignore` of `*`. What is big and shared (the listener's model) stays in the data folder of that home (`~/.openadstudio`, or `~/.openads` where there is one).
+
+Two agents in one folder take turns: `busy.json` in it is touched every ten seconds by whoever works there, and one that nobody touches is let go when its process is gone, or when it was looked at for a while and still nobody did. Never by the clock alone: a computer that wakes up finds every lock old. A folder that cannot be written is said after five seconds, with how to work in another.
+
+| Tool | Does |
+| --- | --- |
+| `begin { ticket, folder?, business? }` | Brings the job's files, does the helper's half of `before`, writes `brief.md` and answers where it is and what to do, with how many lines to read at a time: an agent is shown 20,000 characters of a file at once, and is not told that there was more. It says what was written before for this same work, and where what was written for another and never sent was put (`unsent/`). For `finish` and `bring_business` it does everything by itself and answers with a job to wait for. |
+| `check { ticket }` | For a plan of scenes: draws the sheet of every sketch and answers what is wrong, what it costs, and the paths of the pictures to open. In the place of `creative/preview/ready.json`. |
+| `draft { ticket, scenes? }` | Free drafts, three rounds at most. In the place of `ask.json` and `ready.json`. Answers a job to wait for. |
+| `send { ticket, reply }` | Does the helper's half of `after`, sends what the task wrote and answers what the server said: done, or what to put right. |
+| `wait { job }` | 40 seconds at most. |
+| `stop { job }` | Stops work of this computer. What was sent already stays. |
+| `add_file { ticket?, path }` | A picture of the brand (the logo), sent with the next job. |
+| `doctor` | What this computer has and lacks (Node, ffmpeg with libass, drawtext and whisper, the listener's file and why it did not come the last time, Chrome, the way out through a proxy) and the exact command for each system. Installs nothing by itself. |
+
+It reuses today's code as it is: `renderPrompt`, `previewFilms`, `draftFilms`, `prepareJudging`, `prepareTheirs`, `layOutOurs`, `finishVersion`, `checkVideo`, `readBrand`. In `helping()` whatever pays, publishes or signs in throws, and `getSecret` answers null, whatever the shell it was started from has. The brief is today's text with what is different said once at its top: where the files are, that there is a person to ask, and that `check`, `draft`, `wait` and `send` take the place of `ready.json` and `ask.json`.
+
+While it works, what it does is said on the page line by line (`POST /helper/say`), and when a piece of work ends well, what the agent does with it then ("Looking at the sketches."): the last line is never of something that is over. That one is said before the agent has its answer, because it is how a Stop is heard: pressed meanwhile, that is the answer. A finish that could not hear the words says so to the agent, because the captions follow the script then.
+
+It talks to the address inside nothing but its own settings: `OPENADSTUDIO_URL` (there is no default until the web version has an address of its own: `config.mjs HOSTED`), https or loopback. Every request says `x-openads-helper: <version>; <system>; ffmpeg <version>; whisper yes|no; chrome yes|no`, which is what the page shows of it. The system is `macOS`, `macOS on Intel` (Homebrew has no ffmpeg made for it), `Windows` or `Linux`.
+
+**Behind a proxy.** Agents, npm and git take the proxy of a network from `HTTPS_PROXY` and the like, and Node does not unless it is told as it starts. So the helper starts itself again, told so, when one is set (`helper/proxy.mjs`; Node 22.21, 24.5 or newer), and `doctor` says whether it goes through it. Never its address, which may hold a password.
+
+**What the agent writes may be in any encoding** a program of Windows leaves: UTF-8 with its mark and UTF-16 are read as what they are and left as plain UTF-8. Bytes that are neither are refused in words, and so is a text with letters that were lost.
+
+**What comes from an address is measured as it comes**: a file ends at what was said of it, at 200 MB, or when it would leave less than 100 MB free on that disk; an answer of the server, at 64 MB.
+
+## What the page gets
+
+`GET /api/state` has, only in the web version:
+
+```json
+"cloud": { "url": "…", "email": "…", "storage": "r2",
+  "agents": [{ "id": "…", "name": "Claude Code", "since": "…", "last": "…" }],
+  "helper": { "seen_at": "…", "version": "…", "system": "macOS", "ffmpeg": "9.1", "whisper": true, "chrome": true },
+  "least_helper": "0.1.0" },
+"requests": [{ "id": "…", "task": "plan-creatives", "title": "Ad plan", "words": null, "at": "…" }],
+"last_ask": { "what": "film", "title": "…", "answer": "gone", "late": true, "by": "Claude Code", "about": 3.04 }
+```
+
+`last_ask` is how the last question of the business ended, for whoever opens `#yes` when it is over: `answer` as in `GET /api/asks/<id>`, and `late` when its half hour passed with nobody there. Null when there was none. Only there too:
+
+- `workspace.without_ads`: why the search for their ads left none to follow and another one would not help. `blocked`, the ad libraries could not be opened, because their agent has no browser; `none`, there was nothing; else null. With any of them the page and `status` go on, and the scenes are written without one.
+- `connections.upload_post.barred`: the first thing that keeps their Upload-Post from running an ad, `{ is: "plan" | "account" | "ads", line, url, label }`. It is said before anything is filmed, on the page and in the question, and the account is read again when they come back from putting it right (`launch.mjs barredFromAds`, `lookForAccount`).
+
+First steps, in this order: Upload-Post (done by signing in), the agent, the business, and fal only when there is something to film. The page never speaks of keys, of folders, nor of an engine to choose; of a terminal, only beside the lines that connect an agent; and of ffmpeg or Chrome, only when the helper says that the person's computer lacks them, with the command for its system (the ones of `server/helper/doctor.mjs commandsFor`). Where a button starts the brain today, it leaves a request and says the sentence to tell their agent: "Do what OpenAdStudio is waiting for". A film to finish is said with the same sentence and needs no request.
+
+The lines that connect an agent (`web/views/agent.js linesFor`) are those of `addOpenAds` and `addHelper`, with the one that opens the browser to sign in the last. For Codex `npx -y @upload-post/openadstudio --version` goes before the helper's, there and in `addHelper`: it brings the program and ends, because Codex gives one ten seconds to start, and a download cut short leaves npm with half a folder that fails from then on. When they were copied and two minutes later nothing has connected, the page says what may have happened and the line that puts it right: `openadstudio-web` was there already, or the browser was closed (`agent.js late`).
+
+On Home, with no business yet, one line under the first box asks whether they used OpenAdStudio on their computer before, and its button leaves the request `bring-business`.
+
+`<url>/#yes` is what waits for a yes, large, with the sketch or the video it is about beside the amount. Every other page has it in a bar at the top. A page that was open notices a new question by itself, in some ten seconds, and at once when `#yes` is opened.
+
+## Tests
+
+- As in CLAUDE.md, "Tests are sealed". Nothing calls Upload-Post, fal, TikTok or Cloudflare. `scripts/fake-services.mjs` stands in for Upload-Post (sign-in, account, ads), fal (sign-in, relay, files) and a bucket, on loopback, with made-up data. `scripts/fake-bucket.mjs` is a bucket alone, on loopback too, that checks signatures, ends, types and lengths for real.
+- The page is tested with no browser: `test/fixtures/web-page/page.mjs openPage({ serve })` runs `web/app.js` over the least document it needs, against made-up states or against the real server (`test/web-page-real.test.mjs`).
+- `test/web-whole.test.mjs` is an ad from end to end with the real programs (`test/fixtures/web-whole/programs.mjs`: `openadstudio serve` with a process a person, `openadstudio helper` over stdin and stdout, the page), four times: for somebody who wants signups and has a pixel that hears them, and for a shop that wants sales and has no pixel, each with the videos on the disk and in a bucket. In each there is a restart in the middle of the writing and of the filming, and another person who sees nothing of it. The shop's agent puts the code on a small site, and the made-up TikTok hears what that site really sends. It takes under a minute, and is the first one to run after a change that touches two parts: `--test-name-pattern "a shop.*bucket"` for one of the four.
+- `test/web-money-*.test.mjs`, `test/web-newcomer.test.mjs` and `test/web-next-scenes.test.mjs` are what four attackers found on 23 Dec 2026: money and public posts, somebody new, and what a second plan takes away. `test/fixtures/web-panel/kit.mjs openKit()` gives them the page, the tools of an agent and the routes of the helper over the panel of one person.
+- `test/web-bring.test.mjs` brings a business from one computer to the server with the real programs, `test/web-import.test.mjs` puts a whole folder in (`test/fixtures/web-bring/computer.mjs` makes that computer for both), and `test/web-work.test.mjs` is what goes wrong between an agent and its work: a window that is closed, a ticket that is lost, two works at once.
+- `test/web-image.test.mjs` is what the image has inside, with no Docker. `test/web-try.test.mjs` is `scripts/try-web.mjs`, and that it leaves nothing running.
+- To look at it by hand, on this computer and for nothing: `node scripts/try-web.mjs`, with `--with <folder>` to start from the businesses of a data folder. It starts the stand-ins and the server, says the address and what is made up, and ends all of it with Ctrl+C. The made-up TikTok is told of the ads of that folder first (`world.adopt`, or `POST /control/adopt`), so they have their numbers. `node scripts/fake-services.mjs --port 47600 --folder <scratch> --env <file>` is the stand-ins alone, for a server started by hand. `node scripts/shots-web.mjs <folder>` takes pictures of every state of the page.
+- Run with a scratch `HOME`: `HOME=<scratch> node --test test/web-*.test.mjs`.
+- Never touch `~/.openads`, `~/.openadstudio`, `~/.claude*`, `~/.codex`, the panel on port 4520, or the folder `../openads`.

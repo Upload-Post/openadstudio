@@ -1,0 +1,48 @@
+{
+  "name": "@upload-post/openadstudio",
+  "version": "0.1.0",
+  "description": "Your own Claude Code or Codex makes video ads for TikTok, X and Pinterest: it writes the scene, you watch it as a free 3D sketch, and it is filmed, launched and judged by signups or sales.",
+  "license": "AGPL-3.0-only",
+  "homepage": "https://openadstudio.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Upload-Post/openadstudio.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Upload-Post/openadstudio/issues"
+  },
+  "keywords": [
+    "ads",
+    "video",
+    "tiktok-ads",
+    "pinterest-ads",
+    "x-ads",
+    "claude-code",
+    "codex",
+    "mcp",
+    "fal",
+    "upload-post"
+  ],
+  "type": "module",
+  "bin": {
+    "openadstudio": "bin/openadstudio.mjs"
+  },
+  "files": [
+    "bin",
+    "server",
+    "agent",
+    "assets",
+    "web",
+    "scripts/voice/ming.py"
+  ],
+  "scripts": {
+    "start": "node bin/openadstudio.mjs",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

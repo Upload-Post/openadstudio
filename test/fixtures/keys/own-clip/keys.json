@@ -1,0 +1,118 @@
+{
+ "jobs": [
+  {
+   "kind": "voice",
+   "id": "h1",
+   "key": "7c259eb9634b7399d4cf"
+  },
+  {
+   "kind": "voice",
+   "id": "h2",
+   "key": "f46b3b9b0f3481c2470b"
+  },
+  {
+   "kind": "voice",
+   "id": "h3",
+   "key": "f6700c857393ac9b66eb"
+  },
+  {
+   "kind": "voice",
+   "id": "h4",
+   "key": "0634ca5150d596321cdb"
+  },
+  {
+   "kind": "voice",
+   "id": "h5",
+   "key": "a49ff36c347b40898dc4"
+  },
+  {
+   "kind": "voice",
+   "id": "b1",
+   "key": "692075f4a0b0bc4fe0ae"
+  },
+  {
+   "kind": "voice",
+   "id": "b2",
+   "key": "2754df9c40edec8acaed"
+  },
+  {
+   "kind": "voice",
+   "id": "b3",
+   "key": "5fcadd65984b37e68e41"
+  },
+  {
+   "kind": "voice",
+   "id": "b4",
+   "key": "1a0829ba577e412c6385"
+  },
+  {
+   "kind": "voice",
+   "id": "b5",
+   "key": "32722880a0220cadfb03"
+  },
+  {
+   "kind": "voice",
+   "id": "b6",
+   "key": "595b4da319328e8af3d5"
+  },
+  {
+   "kind": "music",
+   "id": "music",
+   "key": "68332f1c56698abb1085"
+  }
+ ],
+ "voiceKeys": {
+  "h1": "4acad5d013fb7afa005d",
+  "h2": "546a5931c9560e55f65c",
+  "h3": "a849e31a033c4f7e0f9d",
+  "h4": "774cc124f08831852dc8",
+  "h5": "19e8223bdcd60768b8b7",
+  "b1": "448d63b6a1f3d9461ea2",
+  "b2": "f4a1d061ae64da97b1f5",
+  "b3": "fb3ecd66b73430d87e2a",
+  "b4": "6be25f3eb937d1e826fd",
+  "b5": "19eda2b521803f2d051f",
+  "b6": "6319f34c526ddd668a47"
+ },
+ "ownVoiceKeys": {
+  "h1": "4acad5d013fb7afa005d",
+  "h2": "546a5931c9560e55f65c",
+  "h3": "a849e31a033c4f7e0f9d",
+  "h4": "774cc124f08831852dc8",
+  "h5": "19e8223bdcd60768b8b7",
+  "b1": "448d63b6a1f3d9461ea2",
+  "b2": "f4a1d061ae64da97b1f5",
+  "b3": "fb3ecd66b73430d87e2a",
+  "b4": "6be25f3eb937d1e826fd",
+  "b5": "19eda2b521803f2d051f",
+  "b6": "6319f34c526ddd668a47"
+ },
+ "lipsyncKeys": {
+  "h1": "56fb0de1da80c012fa54",
+  "h2": "791d73042bd05c706788",
+  "h3": "e575f37366c58d9f370e",
+  "h4": "3f4cffc04244ba150853",
+  "h5": "e2b6c9e99fab49294192",
+  "b6": "2246eef31d3c69664986"
+ },
+ "stillKey": null,
+ "have": [
+  "19eda2b521803f2d051f",
+  "1a0829ba577e412c6385",
+  "2246eef31d3c69664986",
+  "2754df9c40edec8acaed",
+  "32722880a0220cadfb03",
+  "448d63b6a1f3d9461ea2",
+  "4acad5d013fb7afa005d",
+  "56fb0de1da80c012fa54",
+  "595b4da319328e8af3d5",
+  "5fcadd65984b37e68e41",
+  "6319f34c526ddd668a47",
+  "68332f1c56698abb1085",
+  "692075f4a0b0bc4fe0ae",
+  "6be25f3eb937d1e826fd",
+  "7c259eb9634b7399d4cf",
+  "f4a1d061ae64da97b1f5",
+  "fb3ecd66b73430d87e2a"
+ ]
+}

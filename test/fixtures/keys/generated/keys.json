@@ -1,0 +1,101 @@
+{
+ "jobs": [
+  {
+   "kind": "still",
+   "id": "still",
+   "key": "19f1b145fe1dc894bb10"
+  },
+  {
+   "kind": "voice",
+   "id": "h1",
+   "key": "ea3c5ee4e01d48fcfe09"
+  },
+  {
+   "kind": "voice",
+   "id": "h2",
+   "key": "e4cef419d912d6b24441"
+  },
+  {
+   "kind": "voice",
+   "id": "h3",
+   "key": "ab992270723729072d60"
+  },
+  {
+   "kind": "voice",
+   "id": "h4",
+   "key": "25ff1fa6ff94270c0dc3"
+  },
+  {
+   "kind": "voice",
+   "id": "h5",
+   "key": "ea3c5ee4e01d48fcfe09"
+  },
+  {
+   "kind": "voice",
+   "id": "b1",
+   "key": "8c7872b9427b3a34abba"
+  },
+  {
+   "kind": "voice",
+   "id": "b2",
+   "key": "2ef2bade99f29e434cc8"
+  },
+  {
+   "kind": "voice",
+   "id": "b3",
+   "key": "ad7f50ea8ae9e2e4e83c"
+  },
+  {
+   "kind": "voice",
+   "id": "b4",
+   "key": "2ab254851a7f81e91743"
+  },
+  {
+   "kind": "voice",
+   "id": "b5",
+   "key": "6f359d9f0844bce4e3c6"
+  },
+  {
+   "kind": "music",
+   "id": "music",
+   "key": "1d3125b26d06919897c2"
+  }
+ ],
+ "voiceKeys": {
+  "h1": "ea3c5ee4e01d48fcfe09",
+  "h2": "e4cef419d912d6b24441",
+  "h3": "ab992270723729072d60",
+  "h4": "25ff1fa6ff94270c0dc3",
+  "h5": "ea3c5ee4e01d48fcfe09",
+  "b1": "8c7872b9427b3a34abba",
+  "b2": "2ef2bade99f29e434cc8",
+  "b3": "ad7f50ea8ae9e2e4e83c",
+  "b4": "2ab254851a7f81e91743",
+  "b5": "6f359d9f0844bce4e3c6"
+ },
+ "ownVoiceKeys": {},
+ "lipsyncKeys": {
+  "h1": "58228dd3bde4cd774f9b",
+  "h2": "316b4ba17734863607bb",
+  "h3": "44aa6292015cca4e2199",
+  "h4": "182090f7fd9a627e299a"
+ },
+ "stillKey": "19f1b145fe1dc894bb10",
+ "have": [
+  "182090f7fd9a627e299a",
+  "19f1b145fe1dc894bb10",
+  "1d3125b26d06919897c2",
+  "25ff1fa6ff94270c0dc3",
+  "2ab254851a7f81e91743",
+  "2ef2bade99f29e434cc8",
+  "316b4ba17734863607bb",
+  "44aa6292015cca4e2199",
+  "58228dd3bde4cd774f9b",
+  "6f359d9f0844bce4e3c6",
+  "8c7872b9427b3a34abba",
+  "ab992270723729072d60",
+  "ad7f50ea8ae9e2e4e83c",
+  "e4cef419d912d6b24441",
+  "ea3c5ee4e01d48fcfe09"
+ ]
+}

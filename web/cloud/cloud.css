@@ -1,0 +1,181 @@
+/* The pages the server gives by itself, before there is a panel to show: signing in, not on the list, something that went
+   wrong. The panel's own stylesheet does the rest. The highlighter keeps its one meaning here: the next thing to do. */
+
+.door {
+  display: flex;
+  flex-direction: column;
+  max-width: 640px;
+  min-height: 100vh;
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding: 40px 28px 64px;
+}
+
+.door .brand {
+  padding: 0;
+  /* The words sit a little above the middle, and the name stays at the top. */
+  margin-bottom: auto;
+}
+
+.door h1 {
+  margin-top: 56px;
+  font: 700 clamp(32px, 6.4vw, 46px) / 1.06 var(--display);
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.door-line {
+  max-width: 54ch;
+  margin-top: 16px;
+  color: var(--ink-2);
+  font-size: 17px;
+  text-wrap: pretty;
+}
+
+.door-line strong {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+/* A name that is not cut at its hyphen. */
+.whole {
+  white-space: nowrap;
+}
+
+.door .actions {
+  margin-top: 28px;
+}
+
+.door-next {
+  display: grid;
+  gap: 16px;
+  justify-items: start;
+  margin-top: 32px;
+  padding: 24px;
+  border-radius: 14px;
+  background: var(--signal);
+  color: var(--on-signal);
+}
+
+.door-next p {
+  max-width: 52ch;
+  font-size: 14px;
+  text-wrap: pretty;
+}
+
+.door .btn {
+  height: 46px;
+  padding: 0 20px;
+  font-size: 16px;
+}
+
+/* On the highlighter the button is ink in both themes: paper and ink change places in the dark one, the highlighter does not. */
+.door-next .btn.primary {
+  border-color: var(--on-signal);
+  background: var(--on-signal);
+  color: #f5f4ef;
+}
+
+.door-next :focus-visible {
+  outline-color: var(--on-signal);
+}
+
+/* What just happened, above everything else. With nothing to say it takes no room. */
+.door-note {
+  margin-top: 40px;
+  padding-left: 14px;
+  border-left: 3px solid var(--ink);
+  font-weight: 600;
+}
+
+.door-note:empty {
+  display: none;
+}
+
+.door-note + h1 {
+  margin-top: 28px;
+}
+
+.door-note:empty + h1 {
+  margin-top: 56px;
+}
+
+/* The way to the landing. A server that has none says no address, and then there is no link. */
+.door-site {
+  margin-top: 24px;
+  font-weight: 600;
+}
+
+.door-site a[href=''] {
+  display: none;
+}
+
+/* What only a few are here for: under the next thing to do, and quieter than it. */
+.door-back {
+  display: grid;
+  gap: 12px;
+  margin-top: 44px;
+}
+
+.door-back h2 {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.door-back p {
+  max-width: 54ch;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.door-back .door-note {
+  margin-top: 4px;
+  color: var(--ink);
+}
+
+.door-ask {
+  display: flex;
+  gap: 10px;
+}
+
+.door-ask input {
+  flex: 1;
+  min-width: 0;
+  height: 46px;
+  font-size: 16px;
+}
+
+/* As much room under the words as over them, and a little more. */
+.door::after {
+  content: '';
+  margin-top: auto;
+  padding-bottom: 9vh;
+}
+
+@media (max-width: 520px) {
+  .door {
+    padding: 24px 20px 40px;
+  }
+
+  .door h1,
+  .door-note:empty + h1 {
+    margin-top: 40px;
+  }
+
+  .door-next {
+    padding: 18px;
+  }
+
+  .door .btn {
+    width: 100%;
+  }
+
+  .door-ask {
+    flex-direction: column;
+  }
+
+  .door-ask input {
+    flex: none;
+  }
+}

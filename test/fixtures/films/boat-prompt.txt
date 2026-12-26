@@ -1,0 +1,28 @@
+Create a believable live-action vertical phone recording. @Video1 controls camera, timing, blocking, positions and framing only, not facial expression, faces or style. Replace all block geometry with one photoreal person in a real place, with realistic anatomy, hands and movement. One continuous shot, no cuts. Handheld, like a private video between two friends, not an ad.
+
+The man: a fictional adult. American man aged 33, ordinary friendly face, relaxed brow, tousled dark brown curls, light stubble, one pair of black sunglasses pushed up on his head, plain faded teal T-shirt hanging over loose knee-length navy swim shorts, barefoot. From the first frame he is already reclining on a cream sun pad, back against a cream cushion, legs stretched out in front of him below the frame, arms resting down at his sides, hands empty.
+Natural matte skin with pores, no beauty filter. The same person, face, hair and clothes from the first frame to the last. The only person in the picture.
+
+His friend, only heard from behind the lens and never seen: American man of the same age, filming with his phone.
+
+Solid teak deck of a small white day boat, orange and cream striped towel under him; the sea starts beyond the thin steel rail behind him. Calm turquoise cove in Mallorca, pale limestone cliffs with low green pines on the left. Soft late-morning sun, subtle exposure shifts, light breeze in his hair, slow boat sway.
+
+Natural conversational US English, spontaneous, brisk everyday pace, precise lip sync, no announcer voice. Exact dialogue, no additions, each line starts the moment the previous one ends. Two clearly different voices: the man, a low, dry baritone; his friend, a brighter, higher, lighter male voice. Whoever is not talking keeps their mouth closed and listens. Voices up front over a quiet, constant lap of water. No music, no captions or graphics. Any phone or computer screen shows plain soft light, with no readable text, logos or interface.
+
+0s Opens on head and shoulders of the man.
+0-2.8s The man: "I deleted every social media app from my phone." Said like something he is secretly proud of, eyebrows slightly up.
+2.9-4.8s The camera moves smoothly to a tight close-up of the man.
+2.9-5.3s The man: "And I still manage twelve social media accounts." Deadpan.
+5.4-6.4s The man only listens, mouth closed, chin lifting a little, enjoying it.
+5.4-6.4s His friend, off camera: "Wait… how?" Baffled, right away.
+6.5-7.9s The camera moves smoothly to head and shoulders of the man.
+6.6-9s The man: "I connected ChatGPT to Upload-Post." As if it were the most obvious thing in the world.
+9.1-12.5s The man: "I can post, reply to comments, check my DMs and analytics." Quick and light, like a list of chores he no longer has.
+12.6-14.7s His friend, off camera: "So what do you do with all that free time?" Curious.
+14.4-15.4s The man's own left hand comes up at the right of the frame, pinches the edge of the sunglasses and slides that same pair down from his hair onto his eyes.
+15.4-15.9s The man: "This." Flat and final, the moment the glasses are on.
+15.8-17.4s The camera moves smoothly to a wide shot, the man seen whole.
+15.8-17.4s His hand drops, his back sinks the last few inches into the cushion: the exact same man, legs already stretched out along the striped towel, bare feet, doing absolutely nothing. His friend gives one short soft laugh, off camera.
+17.4-19s Hair and water keep moving, calm turquoise bay, one small sailboat far away, only the quiet water.
+
+After the last line nobody talks: the picture goes on, quiet and natural, to 19s.

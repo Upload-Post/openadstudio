@@ -1,0 +1,201 @@
+{
+  "version": 1,
+  "generated_at": "2026-12-08T20:30:00Z",
+  "test": {
+    "pattern_id": "agent-stops-at-draft",
+    "statement": "A screen recording of Claude answering a plain-English question about your Instagram results through Upload-Post converts better than the same message as a static image, the format both rivals use on Meta.",
+    "metric": "Cost per signup at equal spend, video against image"
+  },
+  "modelled_on": {
+    "ad_id": "zenpost-meta-02",
+    "source_url": "https://www.facebook.com/ads/library/?id=1000000000000001",
+    "keep": "Names Claude, promises a new ability from one connection, shows it, closes on a free start.",
+    "change": "A real recording of one ability working on real numbers, not a picture listing many.",
+    "steps": [
+      {
+        "ours": [
+          "opening",
+          2
+        ],
+        "note": "We also show the one address being added."
+      },
+      {
+        "ours": [
+          3,
+          4
+        ],
+        "note": "One ability shown working, not a list of many."
+      },
+      {
+        "ours": [
+          6
+        ],
+        "note": "Free with no card; the technical term is left out."
+      }
+    ]
+  },
+  "concept": "A real recording of Claude, connected to Upload-Post with one URL, being asked in plain English which Instagram post did best and answering with the account's real numbers. The footage on hand shows Claude reading results, not publishing, so this is the honest version to run first while the publishing recording is made.",
+  "language": "en",
+  "voice": {
+    "name": "Chris",
+    "why": "Casual and down to earth, like a developer showing a colleague something that works, which suits agent builders better than a creator pitch.",
+    "own": true
+  },
+  "presenter": {
+    "look": "A man in his early 30s with short dark hair, a trimmed beard and a plain charcoal crew-neck t-shirt, the kind of person who builds automations after work. He sits at a wooden desk in a home office with a softly blurred bookshelf and a green plant behind him. Warm late-afternoon daylight comes from a window on one side.",
+    "close": true,
+    "model": "sync-2",
+    "clip": "clip03e563878cc15b0b"
+  },
+  "music": {
+    "prompt": "Mellow lo-fi electronic instrumental at about 95 BPM with warm electric piano chords, soft brushed drums and a round sub bass, steady from the first second with no lead melody and no drops."
+  },
+  "hooks": [
+    {
+      "id": "h1",
+      "say": "Ask Claude which of your Instagram posts did best.",
+      "show": "Ask Claude which post did best",
+      "lead": "b1"
+    },
+    {
+      "id": "h2",
+      "say": "Your best Instagram post, found by Claude in one question.",
+      "show": "Your best post, in one question",
+      "lead": "b1"
+    },
+    {
+      "id": "h3",
+      "say": "Claude can now read your Instagram results.",
+      "show": "Claude reads your Instagram results",
+      "lead": "b1"
+    },
+    {
+      "id": "h4",
+      "say": "Stop digging through Instagram insights. Ask Claude instead.",
+      "show": "Skip the insights tab. Ask Claude.",
+      "lead": "b1"
+    },
+    {
+      "id": "h5",
+      "say": "Claude drafts your posts. Now it sees how they did.",
+      "show": "Claude sees how your posts did",
+      "lead": "b1"
+    }
+  ],
+  "hook_visual": {
+    "kind": "presenter"
+  },
+  "beats": [
+    {
+      "role": "result",
+      "say": "It answers with your real numbers.",
+      "show": "1,922 views, 41 saves",
+      "visual": {
+        "kind": "footage",
+        "file": "claude-instagram-demo.mp4",
+        "from": 27.5,
+        "to": 30,
+        "focus": {
+          "x": 0.088,
+          "y": 0.425,
+          "w": 0.36,
+          "h": 0.533
+        }
+      }
+    },
+    {
+      "role": "setup",
+      "say": "Add Upload-Post to Claude with one URL.",
+      "show": "One URL",
+      "visual": {
+        "kind": "footage",
+        "file": "claude-instagram-demo.mp4",
+        "from": 6.5,
+        "to": 10,
+        "focus": {
+          "x": 0.2,
+          "y": 0.17,
+          "w": 0.36,
+          "h": 0.533
+        }
+      }
+    },
+    {
+      "role": "how",
+      "say": "Ask it in plain English.",
+      "show": "Plain English",
+      "visual": {
+        "kind": "footage",
+        "file": "claude-instagram-demo.mp4",
+        "from": 16.5,
+        "to": 18.4,
+        "focus": {
+          "x": 0.135,
+          "y": 0.407,
+          "w": 0.4,
+          "h": 0.593
+        }
+      }
+    },
+    {
+      "role": "result",
+      "say": "Claude names your best post: views, saves, shares, and why it worked.",
+      "show": "Your real numbers",
+      "visual": {
+        "kind": "footage",
+        "file": "claude-instagram-demo.mp4",
+        "from": 23.6,
+        "to": 30,
+        "focus": {
+          "x": 0.085,
+          "y": 0.34,
+          "w": 0.42,
+          "h": 0.622
+        }
+      }
+    },
+    {
+      "role": "proof",
+      "say": "A reviewer had it working within 5 minutes.",
+      "show": null,
+      "visual": {
+        "kind": "proof",
+        "quote": "it was working within 5 minutes.",
+        "by": "OSCAR, review on upload-post.com, Sep 2026"
+      }
+    },
+    {
+      "role": "offer",
+      "say": "Ask Claude about your own posts. Start free.",
+      "show": null,
+      "visual": {
+        "kind": "card",
+        "title": "Upload-Post",
+        "line": "Start free, no card",
+        "url": "upload-post.com",
+        "logo": "upload-post-logo.png"
+      }
+    }
+  ],
+  "caption": "Connect Claude to Upload-Post with one URL and ask which of your posts did best, answered from your real numbers. Start free, no card. #ClaudeAI #MCP #automation",
+  "landing_url": "https://www.upload-post.com/mcp/",
+  "call_to_action": "SIGN_UP",
+  "needs": [
+    "Record the publishing version this test was written for: type \"Post this clip to Reels, TikTok and Shorts tomorrow at 6pm\" into Claude or ChatGPT, show the approval step, then the three scheduled posts or the post live on each network.",
+    "Record without the captions that are burned into the top of the current video, with the browser zoomed to 125 or 150 percent, so the chat text stays readable on a phone.",
+    "Use a brand or test profile with English post titles, so a US viewer does not see a personal handle and Spanish reel names in the answer.",
+    "Collect one review from a named customer on an independent site such as G2, Trustpilot or Product Hunt that mentions Claude or an AI agent, since every review on file sits on your own reviews page.",
+    "Record the same request in ChatGPT, to test which assistant's name pulls more signups."
+  ],
+  "notes": [
+    "The footage shows Claude reading Instagram results, not publishing, so compare this video against a static image that carries the same message about results, not the publishing one.",
+    "The recording shows the founder's personal profile name and Spanish reel titles; confirm you are happy to show them in a US ad.",
+    "The review quote was checked against your reviews page today: OSCAR, Sep 2026, wrote it about getting Instagram, TikTok and YouTube publishing working, not about Claude, though the same review says he found Upload-Post on Claude. Confirm you are comfortable using it here.",
+    "The fifth opening assumes the viewer already drafts posts with Claude; the video does not show drafting, so drop it if you want every word shown on screen.",
+    "Your site says analytics and the Claude connection are included in every plan; confirm that asking Claude for results works on the Free plan, since the ad closes on starting free.",
+    "The Free plan has 10 uploads a month and 2 profiles and does not include TikTok; the ad says none of this because it does not show publishing, but the landing page should.",
+    "The recording has its own captions at the top of the screen; every shot is framed below them, so check the final cut shows none.",
+    "The presenter and the voice chosen for the earlier version of this plan were kept; the five openings are new, so each needs a new take.",
+    "Check the voice says \"Upload-Post\" as two plain words and does not spell it out."
+  ]
+}

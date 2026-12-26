@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="darkreader-lock" />
+    <title>OpenAdStudio: get your ads back</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/cloud/cloud.css" />
+    <script src="/theme.js"></script>
+  </head>
+  <body>
+    <main class="door">
+      <p class="brand"><span class="logo" aria-hidden="true"><i></i></span><strong>OpenAdStudio</strong></p>
+      <h1>Did you change your email at <span class="whole">Upload-Post</span>?</h1>
+      <p class="door-line">You are in as <strong>{{email}}</strong>, with nothing here yet. Write the email you had before, and your ads come back.</p>
+      <form class="door-back" method="post" action="{{action}}">
+        <p class="door-note" role="status">{{note}}</p>
+        <input type="hidden" name="token" value="{{token}}" />
+        <div class="door-ask">
+          <input type="text" inputmode="email" name="before" aria-label="The email you had before" placeholder="you@example.com" maxlength="320" autocomplete="off" autocapitalize="none" spellcheck="false" required />
+          <button class="btn">Get them back</button>
+        </div>
+      </form>
+      <p class="door-site"><a href="{{next}}">Go back</a></p>
+    </main>
+  </body>
+</html>

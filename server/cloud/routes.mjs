@@ -1,0 +1,392 @@
+// What the panel of one person answers besides, in the web version (docs/web.md): the gateway's own calls, the helper's,
+// what waits for the person's agent, and what is done with nobody there. And what it does not answer: whatever only makes
+// sense on somebody's own computer, and, to an agent, whatever is done on the dashboard.
+//
+// Used by index.mjs and nowhere else. The local panel never gets here.
+import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { ROOT, cloud, home, readJson, readSettings, updateSettings, writeJson } from '../config.mjs';
+import { uploadPostWho } from '../connections.mjs';
+import { kept, lateAt, linkTo, sweepLate } from '../files.mjs';
+import { filmThere, mayRunThere, numbersThere, recordsThere, refreshThere, resultsThere } from '../elsewhere.mjs';
+import { ownVideoFile, readAccount, readLaunch, refresh, standingOf } from '../launch.mjs';
+import { OAUTH, falOAuth, uploadPostOAuth } from '../oauth.mjs';
+import { fetchResults, readResults } from '../results.mjs';
+import { busyRun } from '../runs.mjs';
+import { tokenMatches } from '../security.mjs';
+import { FILMING, isActed, sketchKey } from '../script.mjs';
+import * as studio from '../studio.mjs';
+import { UserError, listBusinesses, workspaceDir } from '../workspace.mjs';
+import { LEAST_HELPER, Over, askFor, checkFor, describeJob, dropRequest, isBySite, jobNow, jobOf, placesFor, requestsOf, sayFor, sendFor, sendingNow } from './jobs.mjs';
+
+const MINUTE = 60_000;
+const HOUR = 3_600_000;
+const now = () => new Date().toISOString();
+
+// ---------------------------------------------------------------- what is not here
+
+/** What only a computer of one's own does: free drafts cut by the server, their own recordings and voice, folders, a brain to choose, keys to paste. */
+const ELSEWHERE = [
+  /^(?:POST) \/api\/(?:drafts|watch|brand\/read)$/,
+  /^(?:PUT|POST|DELETE) \/api\/ads\/[^/]+\/video$/,
+  /^(?:PUT|DELETE) \/api\/footage\//,
+  /^[A-Z]+ \/api\/plan\//,
+  /^[A-Z]+ \/api\/local-voice$/,
+  /^POST \/api\/folders\//,
+  /^PUT \/api\/settings\/engine$/,
+  /^PUT \/api\/connections\/fal$/,
+  /^(?:PUT|DELETE) \/api\/connections\/upload-post$/,
+];
+export const notHere = (method, pathname) => ELSEWHERE.some((one) => one.test(`${method} ${pathname}`));
+
+/** What an agent may do by itself: nothing here pays, publishes, turns an ad on or says yes. */
+const AGENTS = [
+  /^GET \/api\//,
+  /^POST \/api\/runs(?:\/[a-z0-9-]{6,40}\/cancel)?$/,
+  /^POST \/api\/asks$/,
+  /^POST \/api\/launch\/ad\/off$/,
+  /^PUT \/api\/results\/signups$/,
+  /^(?:PUT \/api\/conversion|POST \/api\/conversion\/(?:installed|check|pixel))$/,
+  /^(?:POST \/api\/workspace\/competitors|PATCH \/api\/workspace\/competitors\/[a-z0-9-]{1,60})$/,
+  /^POST \/api\/businesses(?:\/open)?$/,
+  /^PUT \/api\/workspace\/inputs$/,
+];
+export const agentMay = (method, pathname) => AGENTS.some((one) => one.test(`${method} ${pathname}`));
+export const ON_THE_DASHBOARD = 'That is done on the dashboard, by them.';
+
+/** An answer as text, with no path of this server in it. */
+export function scrubbed(text) {
+  const places = [ROOT, home()].flatMap((path) => [path, real(path)]).filter((path, index, all) => path && path.length > 1 && all.indexOf(path) === index).sort((one, other) => other.length - one.length);
+  return places.reduce((left, path) => left.split(JSON.stringify(path).slice(1, -1)).join(''), text);
+}
+const real = (path) => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Where the videos of a scene or an ad can be seen, by address, for an agent that has no disk in common with this server.
+ * Which of them are of the scene as it is now, whoever tells of it knows (agent.mjs lookAt).
+ */
+export async function linksOf(what, id) {
+  if (!id) return {};
+  const files = what === 'scene' ? { video: studio.videoFile(id), free_sketch: studio.draftFile(id, 'mp4') ?? drawingOf(id) } : what === 'ad' ? { video: filmThere(id, 'mp4') ?? ownVideoFile(id, 'mp4') ?? studio.videoFile(id) } : {};
+  const links = await Promise.all(Object.entries(files).map(async ([key, file]) => [key, file ? await linkTo(file, { steady: 600 }) : null]));
+  return Object.fromEntries(links.filter(([, link]) => link));
+}
+
+/** The sketch itself of a scene, for one whose draft never came. */
+function drawingOf(id) {
+  const plan = studio.readPlan()?.plan;
+  const hook = isActed(plan) ? plan.hooks.find((one) => one.id === id) : null;
+  const file = hook ? join(workspaceDir(), 'creative', 'sketch', `${sketchKey(hook)}.mp4`) : null;
+  return file && kept(file) ? file : null;
+}
+
+/**
+ * What is another video now than the one on the page when the person said yes to put it on TikTok, in words, or null.
+ * `seen`: the hash of each one as the page had it, by its scene.
+ */
+export function unseen(options, seen) {
+  if (!seen || typeof seen !== 'object') return null;
+  const hooks = options.add ? [options.add.hook] : Array.isArray(options.launch?.hooks) ? options.launch.hooks : [];
+  const other = hooks.find((hook) => typeof seen[hook] === 'string' && kept(studio.videoFile(hook) ?? '')?.sha256 !== seen[hook]);
+  return other ? `The video of ${other} was made again since you opened this page. Look at it first.` : null;
+}
+
+// ---------------------------------------------------------------- what is known of the outside
+
+/** `cloud.json` in the person's folder: the agents the gateway says are connected, what the helper said of its computer, and when what is due was last tried. */
+const outsideFile = () => join(home(), 'cloud.json');
+const outside = () => readJson(outsideFile(), {}) ?? {};
+const learn = (change) => writeJson(outsideFile(), { ...outside(), ...change });
+
+const short = (value, most) => (typeof value === 'string' ? value.replace(/[\u0000-\u001f]/g, '').slice(0, most) : null);
+const stamp = (value) => (Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null);
+
+/** What the page's state has only in the web version. */
+export function cloudState() {
+  const { agents = [], helper = null } = outside();
+  return { cloud: { url: cloud().url, email: readSettings().upload_post?.email ?? null, storage: process.env.OPENADSTUDIO_STORAGE === 'r2' ? 'r2' : 'disk', agents, helper, least_helper: LEAST_HELPER }, requests: requestsOf() };
+}
+
+/** `0.2.0; macOS; ffmpeg 9.1; whisper yes; chrome no`, as the helper says of its computer with every call. */
+function readHelper(header) {
+  const [version, system, ...parts] = String(header ?? '').slice(0, 300).split(';').map((part) => part.trim());
+  if (!/^\d+\.\d+\.\d+/.test(version ?? '')) return null;
+  const has = Object.fromEntries(parts.map((part) => part.split(/\s+/, 2)));
+  const ffmpeg = short(has.ffmpeg, 40);
+  return { seen_at: now(), version: version.slice(0, 40), system: short(system, 40) || null, ffmpeg: ffmpeg && ffmpeg !== 'none' ? ffmpeg : null, whisper: has.whisper === 'yes', chrome: has.chrome === 'yes' };
+}
+
+function noteHelper(header) {
+  const helper = readHelper(header);
+  const before = outside().helper;
+  if (!helper) return;
+  const same = before && ['version', 'system', 'ffmpeg', 'whisper', 'chrome'].every((key) => before[key] === helper[key]);
+  if (!same || Date.now() - Date.parse(before.seen_at) > MINUTE) learn({ helper });
+}
+
+// ---------------------------------------------------------------- what is done with nobody there
+
+const folders = () => {
+  const dir = join(home(), 'workspaces');
+  return existsSync(dir) ? readdirSync(dir).filter((name) => /^[a-z0-9-]{1,40}$/.test(name)) : [];
+};
+
+/** Whether fal has a film that nobody brought yet: made or being made, or made and written down with its address. */
+function filmsOut(ws) {
+  const dir = join(workspaceDir(ws), 'creative', 'assets');
+  const here = (key) => Boolean(kept(join(dir, `take-${key}.mp4`)));
+  const jobs = readJson(join(dir, 'attempts.json'))?.jobs ?? {};
+  if (Object.entries(jobs).some(([key, job]) => job?.endpoint_id === FILMING.endpoint && !here(key))) return true;
+  return existsSync(dir) && readdirSync(dir).some((name) => /^take-[0-9a-f]+\.json$/.test(name) && typeof readJson(join(dir, name))?.url === 'string' && !here(name.slice('take-'.length, -'.json'.length)));
+}
+
+const ON = new Set(['running', 'scheduled', 'review']);
+const adsOn = (launch) => Object.values(launch?.ads ?? {}).some((ad) => ad?.id && ON.has(standingOf(launch, ad)));
+
+/** When the ads of a business have to be read again with nobody looking: 6 hours after the last time, and an hour after a try that failed. */
+function numbersDue(ws) {
+  const launch = readLaunch(ws);
+  if (!adsOn(launch)) return null;
+  const last = readResults(ws);
+  const read = Date.parse((last?.launch_id === launch.id ? last.fetched_at : null) ?? launch.live_since ?? '') || Date.now();
+  const tried = Date.parse(outside().tried?.[ws] ?? '') || 0;
+  return Math.max(read + 6 * HOUR, tried + HOUR);
+}
+
+/** The same for its ads on each of the other networks: `[{ network, at }]`. */
+const thereDue = (ws) => recordsThere(ws).filter(mayRunThere).map((record) => ({
+  network: record.network,
+  at: Math.max((Date.parse(resultsThere(record.network, ws)?.fetched_at ?? record.live_since ?? '') || Date.now()) + 6 * HOUR, (Date.parse(outside().tried?.[`${ws}/${record.network}`] ?? '') || 0) + HOUR),
+}));
+
+/** When this process wants to be woken if it sleeps, or null. */
+export function wakeAt() {
+  const times = folders().flatMap((ws) => [numbersDue(ws), ...thereDue(ws).map(({ at }) => at)]).filter(Boolean);
+  if (falOAuth.connected() && folders().some(filmsOut)) {
+    const { since, tried } = outside().films ?? {};
+    // A film takes minutes. One fal has not given in an hour is looked for now and then.
+    times.push((Date.parse(tried ?? '') || Date.now()) + (Date.now() - (Date.parse(since ?? '') || Date.now()) < HOUR ? 5 * MINUTE : HOUR));
+  }
+  // Somebody's agent may be at work: whether it went quiet has to be looked at by somebody.
+  const job = jobNow();
+  if (job) times.push(Date.parse(job.heard_at) + 35 * MINUTE);
+  // An address of the bucket goes on working for a while after the work is over: what comes to it then is taken away.
+  if (lateAt()) times.push(lateAt());
+  return times.length ? new Date(Math.min(...times)).toISOString() : null;
+}
+
+let bringing = null;
+/** Brings the films fal made and nobody fetched, in every business. It asks fal for nothing new. One at a time, and never beside a filming, which does it itself. */
+export function bringFilms() {
+  if (busyRun()?.task === 'make-creatives' || !falOAuth.connected()) return Promise.resolve([]);
+  // It is over once it says so, and not before it is written down here: with no film out it ends without waiting for anything.
+  bringing ??= bringAll().finally(() => (bringing = null));
+  return bringing;
+}
+
+async function bringAll() {
+  const brought = [];
+  try {
+    const { since } = outside().films ?? {};
+    learn({ films: { since: since ?? now(), tried: now() } });
+    for (const ws of folders().filter(filmsOut)) brought.push(...((await studio.bringTakes(ws)) ?? []));
+  } finally {
+    if (!folders().some(filmsOut)) learn({ films: undefined });
+  }
+  return brought;
+}
+
+/** For whoever is about to film: what is being brought is waited for, or its payment would be written down twice. */
+export async function filmsAreIn({ ms = 60_000 } = {}) {
+  if (!bringing) return;
+  let timer;
+  const late = new Promise((resolve) => (timer = setTimeout(resolve, ms, true)));
+  const slow = await Promise.race([bringing.then(() => false, () => false), late]);
+  clearTimeout(timer);
+  if (slow) throw new UserError('A film that is paid for is on its way here. Try again in a minute.');
+}
+
+/** Somebody opened the page, or their agent asked how things stand: the films that are ready are fetched meanwhile, once a minute at most. */
+export function lookForFilms() {
+  const { tried } = outside().films ?? {};
+  if (bringing || Date.now() - (Date.parse(tried ?? '') || 0) < MINUTE || !falOAuth.connected() || !folders().some(filmsOut)) return;
+  bringFilms().catch((error) => error instanceof UserError || console.error(error));
+}
+
+/** What `wake_at` was for: the films that are ready, and the numbers of the ads that are on. What cannot be done now is tried again later. */
+async function doWhatIsDue() {
+  await sweepLate();
+  const films = await bringFilms().catch((error) => (error instanceof UserError || console.error(error), []));
+  const read = [];
+  for (const ws of folders()) {
+    for (const { network } of thereDue(ws).filter(({ at }) => at <= Date.now())) {
+      learn({ tried: { ...(outside().tried ?? {}), [`${ws}/${network}`]: now() } });
+      try {
+        await refreshThere(network, { ws });
+        await numbersThere(network, { ws });
+        if (!read.includes(ws)) read.push(ws);
+      } catch (error) {
+        if (!(error instanceof UserError)) console.error(error);
+      }
+    }
+    const due = numbersDue(ws);
+    if (due === null || due > Date.now()) continue;
+    learn({ tried: { ...(outside().tried ?? {}), [ws]: now() } });
+    try {
+      await refresh({ ws });
+      await fetchResults({ ws });
+      if (!read.includes(ws)) read.push(ws);
+    } catch (error) {
+      if (!(error instanceof UserError)) console.error(error);
+    }
+  }
+  return { films, read };
+}
+
+/** Whether something is at work that a sleep would cut, besides what index.mjs counts itself. */
+export const atWorkOutside = () => Boolean(busyRun()) || Boolean(bringing) || sendingNow() || Object.values(OAUTH).some((oauth) => oauth.busy());
+/** The same for a process that is told to leave: only what is on its way, never what waits for somebody. */
+export const onItsWay = () => Boolean(bringing) || sendingNow() || Object.values(OAUTH).some((oauth) => oauth.renewing()) || leavingHalfway();
+
+/**
+ * Whether the run in progress has asked something of fal or TikTok whose answer is not written down yet. A film that fal
+ * took is found again at the next start, and is no reason to wait.
+ */
+function leavingHalfway() {
+  const run = busyRun();
+  if (run?.task === 'make-creatives') return Object.keys(readJson(join(workspaceDir(run.workspace), 'creative', 'assets', 'attempts.json'))?.sent ?? {}).length > 0;
+  return ['launch-ads', 'add-ad', 'put-ad'].includes(run?.task) || run?.status === 'starting';
+}
+
+// ---------------------------------------------------------------- the gateway's own calls
+
+/** `/api/private/*`: only with the secret of this start, which nothing but the gateway has. `{ status, value }`. */
+export async function privateRoute(req, pathname, body) {
+  const secret = process.env.OPENADSTUDIO_PRIVATE;
+  if (!secret || !tokenMatches(req.headers['x-openads-private'], secret)) return { status: 404, value: { error: 'Not found.' } };
+  const route = `${req.method} ${pathname.slice('/api/private/'.length)}`;
+  if (route === 'PUT grant') {
+    const { email, plan, grant } = body;
+    if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+$/.test(email)) throw new UserError('Whose sign-in is it?');
+    await uploadPostOAuth.keep(grant);
+    updateSettings({ upload_post: { ...(readSettings().upload_post ?? {}), email, plan: short(plan, 60), checked_at: now() } });
+    // What their account can do on TikTok is read while the page loads: signing in does not wait for it, and they are told before they pay for a film.
+    readAccount().catch((error) => console.error(error));
+    return { status: 200, value: { ok: true, empty: nothingYet() } };
+  }
+  if (route === 'GET who') return whoIsIt();
+  if (route === 'GET empty') return { status: 200, value: { empty: nothingYet() } };
+  if (route === 'PUT agents') {
+    const agents = (Array.isArray(body.agents) ? body.agents : []).slice(0, 50).map((agent) => ({ id: short(agent?.id, 60), name: short(agent?.name, 80) || 'An agent', since: stamp(agent?.since), last: stamp(agent?.last) }));
+    learn({ agents: agents.filter((agent) => agent.id) });
+    return { status: 200, value: { ok: true } };
+  }
+  if (route === 'POST due') return { status: 200, value: await doWhatIsDue() };
+  if (route === 'POST leave') {
+    await Promise.all(Object.values(OAUTH).map((oauth) => oauth.signOut()));
+    updateSettings({ upload_post: null, fal: null });
+    return { status: 200, value: { ok: true } };
+  }
+  return { status: 404, value: { error: 'Not found.' } };
+}
+
+
+/** Whether there is nothing of theirs here yet: no file with something in it, in any business. Opening the page leaves an empty one or two. */
+function nothingYet(dir = join(home(), 'workspaces')) {
+  if (!existsSync(dir)) return true;
+  return readdirSync(dir, { withFileTypes: true }).every((entry) => (entry.isDirectory() ? nothingYet(join(dir, entry.name)) : statSync(join(dir, entry.name)).size === 0));
+}
+
+/** How often Upload-Post is asked whose the sign-in is when nobody signs in. */
+const WHOSE_MS = 6 * HOUR;
+/**
+ * The email they have at Upload-Post now, or null when that was asked not long ago or nobody can say. They may change it
+ * there at any time, and it is what the server knows them by when they come in from another browser.
+ */
+export async function emailNow() {
+  if (!uploadPostOAuth.connected() || Date.now() - Date.parse(readSettings().upload_post?.checked_at) < WHOSE_MS) return null;
+  return (await whoIsIt()).value.email ?? null;
+}
+
+/** Whose the sign-in on file is now, as Upload-Post says it: null when it cannot be used any more, and 503 when nobody knows. */
+async function whoIsIt() {
+  const gone = { status: 200, value: { email: null } };
+  const later = { status: 503, value: { error: 'Upload-Post did not answer. Try again in a minute.' } };
+  /** `least`: a token that is good for that long; more than any lives asks for a new one, which says whether the sign-in itself holds. */
+  const token = (least) => uploadPostOAuth.accessToken({ minValidMs: least });
+  try {
+    const held = await token(MINUTE);
+    if (!held) return gone;
+    const { email, plan } = await uploadPostWho(held).catch(async (error) => {
+      if (error?.status !== 401) throw error;
+      return uploadPostWho(await token(400 * 24 * HOUR));
+    });
+    updateSettings({ upload_post: { ...(readSettings().upload_post ?? {}), email, plan: short(plan, 60), checked_at: now() } });
+    return { status: 200, value: { email } };
+  } catch (error) {
+    return uploadPostOAuth.connected() && error?.status !== 401 ? later : gone;
+  }
+}
+
+// ---------------------------------------------------------------- the helper's calls
+
+/** `/helper/*`, with the ticket of one piece of work. `{ status, value }`. `open(id)` opens a business that was brought, if nothing of another one is being done. */
+export async function helperRoute(req, pathname, readBody, { open } = {}) {
+  const ticket = req.headers['x-openads-ticket'];
+  const route = `${req.method} ${pathname}`;
+  try {
+    if (route === 'POST /helper/say') {
+      const { text } = await readBody();
+      const said = sayFor(ticket, text);
+      noteHelper(req.headers['x-openads-helper']);
+      return { status: 200, value: said };
+    }
+    if (route === 'POST /helper/send') {
+      const body = await readBody();
+      const sent = await sendFor(ticket, body, { open });
+      noteHelper(req.headers['x-openads-helper']);
+      return { status: 200, value: sent };
+    }
+    const job = jobOf(ticket);
+    noteHelper(req.headers['x-openads-helper']);
+    if (route === 'GET /helper/job') return { status: 200, value: await describeJob(job) };
+    if (route === 'POST /helper/uploads') return { status: 200, value: await placesFor(job, (await readBody()).files) };
+    if (route === 'POST /helper/check') return { status: 200, value: checkFor(job, (await readBody()).plan) };
+    return { status: 404, value: { error: 'Not found.' } };
+  } catch (error) {
+    if (error instanceof Over) return { status: 410, value: { error: error.message } };
+    throw error;
+  }
+}
+
+/**
+ * `POST /api/requests`: what they ask for that is no piece of work with a brief, but something their agent does on their
+ * site with a tool. `DELETE /api/requests/<id>`: what they asked for is let go.
+ */
+export async function requestRoute(method, pathname, readBody) {
+  if (method === 'POST' && pathname === '/api/requests') {
+    const { task } = await readBody();
+    if (!isBySite(task)) throw new UserError('That cannot be asked for.');
+    return { status: 202, value: { request: await askFor(task) } };
+  }
+  const id = /^\/api\/requests\/([0-9a-f]{12})$/.exec(pathname)?.[1];
+  if (method !== 'DELETE' || !id) return null;
+  dropRequest(id);
+  return { status: 200, value: { requests: requestsOf() } };
+}
+
+/** Their agent says the code is on their site: what they had asked for is done. */
+export function codeIsOn() {
+  const done = requestsOf().find((request) => isBySite(request.task));
+  if (done) dropRequest(done.id);
+}
+
+/** The businesses where something the person asked for waits, besides the one that is open: their agent does what waits here first. */
+export const waitingElsewhere = () => listBusinesses().filter((business) => !business.current).flatMap((business) => requestsOf(business.id).map((request) => ({ ...request, business: { id: business.id, name: business.name ?? business.site ?? business.id } })));

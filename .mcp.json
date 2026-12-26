@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "openadstudio": {
+      "type": "stdio",
+      "command": "sh",
+      "args": [
+        "-c",
+        "exec node \"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/bin/openadstudio.mjs\" mcp"
+      ]
+    }
+  }
+}

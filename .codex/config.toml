@@ -1,0 +1,12 @@
+# For whoever opens Codex in this folder: it runs OpenAdStudio for you, through `openadstudio mcp` (server/mcp.mjs).
+# Anywhere else: `node bin/openadstudio.mjs --help` says the command.
+[mcp_servers.openadstudio]
+# Codex starts it where it was opened, which may be a folder inside this one.
+command = "sh"
+args = ["-c", "exec node \"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/bin/openadstudio.mjs\" mcp"]
+# Codex hands a server only a few variables of its own accord. Which data and which port are for OpenAdStudio to know.
+env_vars = ["OPENADSTUDIO_HOME", "OPENADSTUDIO_PORT"]
+startup_timeout_sec = 20
+tool_timeout_sec = 60
+# What costs money is asked by OpenAdStudio itself, with the amount: one question, not two.
+default_tools_approval_mode = "approve"
