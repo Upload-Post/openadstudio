@@ -45,7 +45,7 @@ test('it leaves an address: signed out, one click signs in, and Ctrl+C takes all
   assert.match(first, /href="\/auth\/upload-post[^"]*">Sign in with Upload-Post</);
   // The one click, with nobody chosen on the way.
   const [, href] = /href="(\/auth\/upload-post[^"]*)"/.exec(first);
-  assert.match(await (await browser.go(href)).text(), /<script[^>]* src="\/app\.js"/, 'nothing is asked on the way in');
+  assert.match(await (await browser.go(href)).text(), /<script[^>]* src="\/v-[0-9a-f]{12}\/app\.js"/, 'nothing is asked on the way in');
   await browser.open();
   const { status, body } = await browser.api('GET', '/api/state');
   assert.equal(status, 200);

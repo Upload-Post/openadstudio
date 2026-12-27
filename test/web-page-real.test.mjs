@@ -252,7 +252,7 @@ describe('the whole way, on the page', { skip: noFfmpeg() }, () => {
     assert.equal((await it.page.api('POST', '/auth/sign-out', {})).status, 200);
     // What a browser does with the page that asks them to sign in, at <url>/#yes: it runs its script in that tab.
     const door = await it.page.ask('GET', '/');
-    const [, script] = /<script src="(\/cloud\/return\.js)"><\/script>/.exec(await door.text());
+    const [, script] = /<script src="(\/v-[0-9a-f]{12}\/cloud\/return\.js)"><\/script>/.exec(await door.text());
     assert.match(door.headers.get('content-security-policy'), /script-src 'self'/);
     page.kept.clear();
     runInNewContext(await (await it.page.ask('GET', script)).text(), { location: { hash: '#yes' }, sessionStorage: globalThis.sessionStorage });

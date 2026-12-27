@@ -18,6 +18,7 @@ import { serverKeys, serverSecret } from './keys.mjs';
 import { addressOf, createLimits } from './limits.mjs';
 import { Away, agentsOf, createPeople } from './people.mjs';
 import { createSignIn } from './signin.mjs';
+import { EDITION, dated } from './pages.mjs';
 import { Refused, createTeam, guestHeader, guestMay, refusal } from './team.mjs';
 import { claimFolder, isOpen, openStore, plainEmail, writeWhole } from './store.mjs';
 
@@ -137,8 +138,12 @@ const packed = new Map();
 /**
  * One of the files of web/: the same for everybody, so nobody is woken for it and somebody who is signed out has the look
  * of the page. Answers false when it is none of them. Only plain names, one folder deep: nothing outside web/ can be named.
+ * The pages name them under the edition they are of (pages.mjs). Under another one, which is a page of before or of the
+ * server that takes over from this one, they are given all the same and nobody on the way may keep them.
  */
-function pageFile(req, res, pathname) {
+function pageFile(req, res, address) {
+  const [, edition = EDITION] = /^\/(v-[0-9a-f]{12})(?=\/)/.exec(address) ?? [];
+  const pathname = address.replace(/^\/v-[0-9a-f]{12}(?=\/)/, '');
   const [, name, kind] = /^\/((?:[a-z0-9-]+\/)?[a-z0-9-]+)\.(js|css|svg|jpg|mp4)$/.exec(pathname) ?? [];
   const file = name ? join(ROOT, 'web', `${name}.${kind}`) : null;
   // The addresses of pictures and videos have the same shape as ours: only what is there is ours.
@@ -151,7 +156,7 @@ function pageFile(req, res, pathname) {
   const { size, mtimeMs } = statSync(file);
   const tag = `"${size.toString(36)}-${Math.round(mtimeMs).toString(36)}"`;
   // Asked again at each load, and answered in a word when it is the same: a page is never older than the server.
-  const headers = { ...SECURITY_HEADERS, 'Content-Type': TYPES[kind], 'Cache-Control': 'no-cache', ETag: tag, Vary: 'Accept-Encoding' };
+  const headers = { ...SECURITY_HEADERS, 'Content-Type': TYPES[kind], 'Cache-Control': edition === EDITION ? 'no-cache' : 'no-store', ETag: tag, Vary: 'Accept-Encoding' };
   if (req.headers['if-none-match'] === tag) {
     res.writeHead(304, headers);
     res.end();
@@ -300,7 +305,7 @@ export function createGateway(settings, { print = console.log, times = {}, limit
       for await (const chunk of answer.setEncoding('utf8')) page += chunk;
       delete said['content-length'];
       res.writeHead(answer.statusCode, { ...said, ...forever, 'set-cookie': signIn.renewed(req) });
-      return res.end(page.replace(/(<meta name="openads-token" content=")[^"]*/, `$1${token}`));
+      return res.end(dated(page).replace(/(<meta name="openads-token" content=")[^"]*/, `$1${token}`));
     }
     if (media) res.setTimeout(HALF_READ_MS, () => res.destroy());
     res.writeHead(answer.statusCode, { ...said, ...forever });

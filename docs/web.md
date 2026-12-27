@@ -225,6 +225,10 @@ Upload-Post says no number of an account, only its email, and people change thei
 - **Their process starts**: it says which email Upload-Post gives them now, and their record takes it, when nobody else has it.
 - **Another browser, and nobody could say it before**: they come in as somebody new, and Connections links to `/auth/new` while there is nothing of theirs here. There they write the email they had; it is given back only when the sign-in left there answers the email they came in with, and what had just been made for them goes, only with nothing in it. The words are the same for an email that is not here and for one of somebody else.
 
+### The files of the page
+
+The pages name `app.js`, `styles.css` and the others under `/v-<hash>/`, a hash of all the scripts and styles there are (`pages.mjs` `EDITION`), and the scripts import each other by relative addresses. Cloudflare rewrites our `no-cache` to four hours for the browser, so without it somebody went on with the page of before after an update. The plain addresses answer too.
+
 ### The people somebody lets in
 
 `server/cloud/team.mjs`. Somebody can let others into their ads, under Connections. It is all in the record of whoever the ads are of (`team`): the email, what they may do, and who took it up. The session of a guest and the record of a guest's agent only say whose ads they are on (`at`), and each request looks the list up again, so taking somebody out is one write and holds at once.
