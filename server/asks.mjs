@@ -36,6 +36,8 @@ import { UserError, readInputs, workspaceDir } from './workspace.mjs';
  * settings.
  */
 export const ASK_MS = 30 * 60_000;
+/** What somebody they let in asks for waits a day: they are not there to see it. It is priced again before anything is done, as always. */
+const GUEST_MS = 24 * 3_600_000;
 /** Of the questions that are over, how many are remembered, and for how long, for the agent that asked them. */
 const OVER = { most: 60, ms: 24 * 3_600_000 };
 /** How long an agent waits for a sketch before it is told to come back: Codex stops a tool after 60 seconds. */
@@ -79,7 +81,7 @@ function remember() {
 function ends(ask, answer, words, run = null, { late = false } = {}) {
   if (!cloud()) return;
   over.delete(ask.id);
-  over.set(ask.id, { id: ask.id, what: ask.what, title: ask.title, answer, text: words, run, next: null, at: new Date().toISOString(), ws: ask.ws, by: ask.by, about: ask.about ?? null, late });
+  over.set(ask.id, { id: ask.id, what: ask.what, title: ask.title, answer, text: words, run, next: null, at: new Date().toISOString(), ws: ask.ws, by: ask.by, about: ask.about ?? null, late, ...(ask.day ? { day: true } : {}) });
   for (const [id, item] of over) if (over.size > OVER.most || Date.now() - Date.parse(item.at) > OVER.ms) over.delete(id);
   remember();
 }
@@ -108,7 +110,7 @@ export function askNow(id) {
 export function lastAsk(ws = currentWorkspace()) {
   current();
   const item = [...over.values()].filter((one) => one.ws === ws && !one.next).at(-1);
-  return item ? { what: item.what, title: item.title, answer: item.answer, late: item.late === true, by: item.by, about: item.about } : null;
+  return item ? { what: item.what, title: item.title, answer: item.answer, late: item.late === true, by: item.by, about: item.about, ...(item.day ? { day: true } : {}) } : null;
 }
 
 /** Who is at the other end, in the three words the page uses. The client says its own name; anything else is nobody's. */
@@ -131,7 +133,7 @@ function current() {
     if (Date.parse(ask.expires_at) > Date.now() || ask.acting) continue;
     open.delete(id);
     log(ask.ws, { ...told(ask), answer: 'no answer' });
-    ends(ask, 'gone', 'Nobody answered it in half an hour, so nothing was done.', null, { late: true });
+    ends(ask, 'gone', `Nobody answered it in ${ask.day ? 'a day' : 'half an hour'}, so nothing was done.`, null, { late: true });
   }
   return [...open.values()];
 }
@@ -477,7 +479,7 @@ async function price(spec, ws) {
 /** Which thing a question is about: only one is open for each, whatever its days or its budget. */
 const thingOf = (spec, ws) => `${ws}:${spec.what}:${spec.network ? `${spec.network}:` : ''}${spec.hook ?? spec.hooks?.join(',') ?? ''}`;
 
-function put(spec, priced, { ws, by }) {
+function put(spec, priced, { ws, by, day = false }) {
   const thing = thingOf(spec, ws);
   const before = current().filter((item) => item.thing === thing && !item.acting);
   for (const ask of before) {
@@ -490,7 +492,7 @@ function put(spec, priced, { ws, by }) {
   const now = Date.now();
   // `hooks`: the scenes or ads it is about, which the page of the web version shows beside it.
   const { act: _act, show: _show, hooks, ...words } = priced;
-  const ask = { id: randomBytes(6).toString('hex'), by, ...words, ...(cloud() ? { hooks } : {}), amount: cents(priced.amount), asked_at: new Date(now).toISOString(), expires_at: new Date(now + ASK_MS).toISOString(), spec, ws, thing };
+  const ask = { id: randomBytes(6).toString('hex'), by, ...words, ...(cloud() ? { hooks } : {}), amount: cents(priced.amount), asked_at: new Date(now).toISOString(), expires_at: new Date(now + (day ? GUEST_MS : ASK_MS)).toISOString(), ...(day ? { day } : {}), spec, ws, thing };
   open.set(ask.id, ask);
   log(ws, { ...told(ask), asked: true, line: ask.line });
   remember();
@@ -503,7 +505,7 @@ function put(spec, priced, { ws, by }) {
  * it, or what was done at once when it neither pays nor publishes (`{ run, text }`: a film that only needs its finish,
  * ads prepared paused).
  */
-export async function createAsk(body, { by = 'Your agent', ws = currentWorkspace() } = {}) {
+export async function createAsk(body, { by = 'Your agent', day = false, ws = currentWorkspace() } = {}) {
   const spec = askSpec(body);
   // Before the question, not after the yes.
   if (busyRun() && RUNS.includes(spec.what)) throw new UserError('Wait for the run in progress to finish, then ask for this.');
@@ -522,20 +524,20 @@ export async function createAsk(body, { by = 'Your agent', ws = currentWorkspace
   if (priced.free) return priced.act();
   const files = (priced.show ?? []).filter(Boolean).slice(0, 3);
   // There is no disk in common on the web: what can be seen is an address.
-  return { ask: put(spec, priced, { ws, by }), files: cloud() ? (await Promise.all(files.map((file) => linkTo(file, { steady: 600 })))).filter(Boolean) : files };
+  return { ask: put(spec, priced, { ws, by, day }), files: cloud() ? (await Promise.all(files.map((file) => linkTo(file, { steady: 600 })))).filter(Boolean) : files };
 }
 
 /**
  * The owner's answer. `{ done: true, text, run? }` when it was done; `{ done: false, text, ask? }` when it was not: a no,
  * another number than the one shown, or a price that moved since (`ask` is then the new question).
  */
-export async function answerAsk(id, { approve = false, amount = null, via = 'page' } = {}) {
+export async function answerAsk(id, { approve = false, amount = null, via = 'page', who = null } = {}) {
   const ask = current().find((item) => item.id === id);
   if (!ask) throw new UserError('That question is not open any more: it was answered, its half hour is over, or another took its place. Ask for it again.');
   if (ask.acting) throw new UserError('That was answered already.');
   const end = (answer, more = {}) => {
     open.delete(ask.id);
-    log(ask.ws, { ...told(ask), answer, via, ...more });
+    log(ask.ws, { ...told(ask), answer, via, ...(who ? { who } : {}), ...more });
   };
   if (approve !== true) {
     end('no');
@@ -605,7 +607,7 @@ const why = (error) => (error instanceof UserError ? error.message.slice(0, 300)
 
 /** The same thing as it is now, as a new question. */
 function again(ask, priced) {
-  const asked = put(ask.spec, priced, { ws: ask.ws, by: ask.by });
+  const asked = put(ask.spec, priced, { ws: ask.ws, by: ask.by, day: ask.day === true });
   followedBy(ask.id, asked.id);
   return { done: false, text: `${same(cents(priced.amount), ask.amount) ? 'It changed since you were asked.' : `The amount changed since: it is ${priced.currency ? moneyOf(priced.amount, priced.currency) : priced.amount} now.`} Nothing was done.`, ask: asked };
 }

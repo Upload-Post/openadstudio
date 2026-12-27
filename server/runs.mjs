@@ -127,7 +127,7 @@ const BUSY = 'A run is already in progress. Wait for it to finish or cancel it.'
 const newId = () => `${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
 
 /** `onStart` is called once the run is sure to start, before its task prepares anything (the panel's draft gives way). */
-export async function startRun({ task: taskId, browser = false, options = {}, onStart = null }) {
+export async function startRun({ task: taskId, browser = false, options = {}, who = null, onStart = null }) {
   const task = TASKS[taskId];
   if (!task) throw new UserError('Unknown task.');
   if (active || starting) throw new UserError(BUSY);
@@ -140,7 +140,7 @@ export async function startRun({ task: taskId, browser = false, options = {}, on
     const notReady = await task.ready(workspace, options);
     if (notReady) throw new UserError(notReady);
     onStart?.();
-    return task.worker ? await work(taskId, task, options) : await launch(taskId, task, workspace, browser, options);
+    return task.worker ? await work(taskId, task, options, who) : await launch(taskId, task, workspace, browser, options);
   } finally {
     starting = false;
   }
@@ -151,9 +151,9 @@ export async function startRun({ task: taskId, browser = false, options = {}, on
  * videos. It shares the log, the one-at-a-time rule and the stop button with
  * the brain's runs, so the dashboard shows both the same way.
  */
-async function work(taskId, task, options) {
+async function work(taskId, task, options, who = null) {
   const id = newId();
-  const run = { id, task: taskId, workspace: currentWorkspace(), title: task.title, engine: 'openads', browser: false, status: 'running', started_at: new Date().toISOString(), finished_at: null, summary: null, error: null, cost_usd: null, spend_usd: null, duration_ms: null };
+  const run = { id, task: taskId, ...(who ? { who } : {}), workspace: currentWorkspace(), title: task.title, engine: 'openads', browser: false, status: 'running', started_at: new Date().toISOString(), finished_at: null, summary: null, error: null, cost_usd: null, spend_usd: null, duration_ms: null };
   const controller = new AbortController();
   const state = { run, events: [], child: null, controller, cancelled: false, timedOut: false };
   active = state;

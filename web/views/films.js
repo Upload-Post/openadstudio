@@ -7,7 +7,7 @@
 // opinion, the colour, another start and the earlier videos. The pieces it shares with the plans made before these
 // ones are in create.js, which draws this page.
 
-import { BUSY, SENTENCE, aboutMinutes, adById, agentName, areRunning, asksOf, bestJudged, brain, changePlan, changedScenes, cloud, comingFilms, competitorName, copyText, counted, currentVideos, cutDrafts, doubtOf, failureText, go, h, hostOf, isDrawn, isFilmed, keptText, link, listNames, makeVideos, openFolder, openRun, paidText, plural, polished, price, render, rich, roundFirst, sendChat, signIn, silence, startTask, state, tickedScenes, toAdd, toFilm, toFinish, usd, versionName } from '../core.js';
+import { BUSY, SENTENCE, aboutMinutes, adById, agentName, areRunning, asksOf, bestJudged, brain, changePlan, changedScenes, cloud, comingFilms, competitorName, copyText, counted, currentVideos, cutDrafts, doubtOf, failureText, go, h, hostOf, isDrawn, isFilmed, keptText, link, listNames, makeVideos, openFolder, openRun, paidText, plural, polished, price, render, rich, roundFirst, sendChat, signIn, silence, startTask, state, tickedScenes, toAdd, toFilm, toFinish, usd, versionName, guest, saysYes, whoPays } from '../core.js';
 import { button, sayBox } from '../parts.js';
 import { lacksFor } from './agent.js';
 import { addFailed, offerAsk, offerButton } from './one-ad.js';
@@ -32,7 +32,7 @@ const isHeld = (creative, id) => creative.films?.[id]?.held === true;
 /** What the button does, in its own words: "Film 1 video", "Finish the video", "Film 2 videos and finish 1". */
 function deed(film, finish) {
   if (!film) return finish === 1 ? 'Finish the video' : `Make ${finish} videos`;
-  return `Film ${plural(film, 'video')}${finish ? ` and finish ${finish}` : ''}`;
+  return `${saysYes() ? 'Film' : 'Ask to film'} ${plural(film, 'video')}${finish ? ` and finish ${finish}` : ''}`;
 }
 
 /**
@@ -45,7 +45,7 @@ function filmBill(creative, { busy, due, ticked, about = [], quietly = false }) 
   const { fal, upload_post: up } = state.data.connections;
   // On the web: what keeps their Upload-Post from putting it on TikTok is said where they pay for it, not after.
   const barred = up.barred && ticked.some((hook) => !isFilmed(hook.id)) ? h('p', { class: 'fine film-barred' }, `${up.barred.line} `, link(up.barred.url, up.barred.label, 'link-btn')) : null;
-  const box = (line, action) => h('div', { class: 'guide-pay', role: 'group', 'aria-label': 'The price' }, h('div', { class: 'film-pay' }, h('p', { class: 'fine' }, line), action), barred);
+  const box = (line, action) => h('div', { class: 'guide-pay', role: 'group', 'aria-label': 'The price' }, h('div', { class: 'film-pay' }, h('p', { class: 'fine' }, whoPays(line)), action), barred);
   const tone = quietly ? '' : 'primary';
   if (!ticked.length) return quietly ? null : box('Tick the scene you want below.', button('Film a video', () => {}, { tone, disabled: true }));
   const film = ticked.filter((hook) => !isFilmed(hook.id));
@@ -59,6 +59,7 @@ function filmBill(creative, { busy, due, ticked, about = [], quietly = false }) 
   if (!film.length) return box(`${names(ticked, 'It', 'They')} ${ticked.length === 1 ? 'is' : 'are'} filmed already, so this costs nothing.${listener}`, button(`${deed(0, ticked.length)} · free`, () => makeVideos(0, { hooks }), { tone, disabled: busy, busy: making }));
   // Asked for before and cut off: what is there is brought, and the price is only what it costs if it is not.
   const held = film.every((hook) => isHeld(creative, hook.id));
+  if (!fal.connected && guest()) return box(`Filming needs a fal account, and only ${cloud().email} can connect theirs.`, null);
   if (!fal.connected) return box(`Filming ${names(film, 'it', `these ${film.length}`)} costs ${price(total)}, paid on your own fal account.`, button(fal.expired ? 'Sign in to fal again' : 'Connect fal to film', () => signIn('fal'), { tone, busy: state.busy.has('oauth:fal') }));
   const which = names(film, null, null);
   // Paid for once already: before it is paid again, that is said.

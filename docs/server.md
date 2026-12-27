@@ -88,6 +88,8 @@ claude mcp add --scope user openadstudio-helper -e OPENADSTUDIO_URL=https://ads.
 
 On a server there are only filmed scenes: ads cut from your own video, a presenter and your own voice are of the OpenAdStudio that runs on your computer.
 
+They can let others into their ads under Connections, in **People**. With `OPENADSTUDIO_ALLOW`, somebody invited comes in without being on the list, only to those ads.
+
 Whoever wants to leave has **Delete my account** under Connections. It takes away everything there is of them on the server and in the bucket.
 
 ## Put in what somebody has on their computer

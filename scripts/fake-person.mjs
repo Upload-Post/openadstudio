@@ -57,7 +57,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (route === 'GET /api/private/who') return now.down ? json(503, { error: 'Upload-Post does not answer right now. Try again in a minute.' }) : json(200, { email: now.who === undefined ? (now.email ?? null) : now.who });
     if (route === 'GET /api/private/empty') return json(200, { empty: now.empty === true });
-    if (route === 'PUT /api/private/agents') return write({ agents: body.agents }), json(200, { ok: true });
+    if (route === 'PUT /api/private/agents') return write({ agents: body.agents, guests: body.guests }), json(200, { ok: true });
     if (route === 'POST /api/private/due') return write({ due: now.due + 1, wake_at: now.next_wake ?? null }), json(200, { ok: true });
     if (route === 'POST /api/private/leave') return write({ left: true }), json(200, { ok: true });
     return json(404, { error: 'Not found.' });

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The web version of OpenAdStudio on this computer, to look at it as somebody who comes to its address does (docs/web.md):
 //
-//   node scripts/try-web.mjs [--with <folder>] [--port 47700]
+//   node scripts/try-web.mjs [--with <folder>] [--port 47700] [--two]
 //
 // It starts `openadstudio serve` over the stand-ins of fake-services.mjs, on a folder of its own, and leaves an address to open
 // in a browser: signed out, and one click signs in. Ctrl+C ends what it started, and what was done there goes with it.
@@ -9,6 +9,7 @@
 // --with    the data folder of an OpenAdStudio that runs on a computer, such as a copy of ~/.openadstudio. Its businesses are put into
 //           theirs as `openadstudio import` does, and the made-up TikTok has their ads with the numbers they had. The folder is
 //           only read. For one of a business that does not exist: node scripts/seed.mjs <an empty folder> improve
+// --two     signing in asks who you are, ana or ben, to try what one lets the other do (a private window is another browser)
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -104,7 +105,7 @@ try {
   const port = await placeFor(Number(flag('--port')) || null);
   const url = `http://127.0.0.1:${port}`;
   // Whoever is asked to sign in there says yes by themselves: that is the one click.
-  world = await startServices({ folder: services, auto: WHO });
+  world = await startServices({ folder: services, auto: args.includes('--two') ? null : WHO });
   // They have an ad account on each of the other networks too, with money in it.
   world.person({ id: WHO, x: {}, pinterest: {} });
   const env = { PATH: process.env.PATH, HOME: home, ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}), OPENADSTUDIO_URL: url, OPENADSTUDIO_PORT: String(port), OPENADSTUDIO_DATA: data, ...(process.env.OPENADSTUDIO_SITE ? { OPENADSTUDIO_SITE: process.env.OPENADSTUDIO_SITE } : {}), ...world.env };
@@ -136,7 +137,7 @@ try {
 
   ${url}
 
-Open it and press “Sign in with Upload-Post”: you come in as ${EMAIL}, who does not exist.
+Open it and press “Sign in with Upload-Post”: ${args.includes('--two') ? `choose who you are: ana@example.com has the ads, ben@example.com is somebody to invite. Neither exists.` : `you come in as ${EMAIL}, who does not exist.`}
 
 Made up: Upload-Post and who signs in there, TikTok with its ad account and${theirs ? ' what it answers of the ads (they have the numbers of that folder)' : ' its ads'}, and fal with its prices and its films. Nothing is published there and nothing is paid.
 Real: the server, the pages, ${theirs ? 'the businesses of that folder, ' : ''}and what they fetch of the site of a business and of other people's ads.

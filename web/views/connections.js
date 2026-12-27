@@ -3,9 +3,10 @@
 // In the web version (docs/web.md) they are other three: the Upload-Post one signs in with, the agent on the person's own
 // computer, and fal. No engine, no keys, nothing of the computer the panel runs on.
 
-import { BRAIN_SETUP, SERVICE_NAME, agents, anyOn, checkFal, chooseEngine, cloud, connect, copyText, deleteAccount, disconnect, dropAgent, h, installVoice, isFilms, launchNow, link, nextAction, plural, recheckEngines, render, signIn, signOut, state, words } from '../core.js';
+import { BRAIN_SETUP, SERVICE_NAME, agents, anyOn, checkFal, chooseEngine, cloud, connect, copyText, deleteAccount, disconnect, dropAgent, guest, h, installVoice, isFilms, launchNow, link, nextAction, plural, recheckEngines, render, signIn, signOut, state, words } from '../core.js';
 import { ask, button, pageHead, tag, toggle } from '../parts.js';
 import { hasNothing } from './how.js';
+import { guestConnections, people } from './people.js';
 import { ago, agentLines, copyLines, lackRow, lacks } from './agent.js';
 
 const UPLOAD_POST_APP = 'https://app.upload-post.com';
@@ -408,6 +409,7 @@ function leaving() {
 }
 
 function webConnections() {
+  if (guest()) return guestConnections(agentRows);
   const { upload_post: up, fal } = state.data.connections;
   const needed = nextAction().needs;
   // The one ink button of the page: what the next step waits for, else the first thing to fix.
@@ -429,6 +431,7 @@ function webConnections() {
       fal.connected ? falRow(ink === 'fal') : missingRow('fal', ink === 'fal', false)
     ),
     agents().length ? h('div', { class: 'conn-another' }, opener('agent-lines', more ? 'Hide the lines' : 'Connect another agent'), more ? agentLines() : null) : null,
+    people(),
     leaving() ?? h('p', { class: 'conn-foot' }, state.data.version ? [`v${state.data.version}`, sep()] : null, h('button', { class: 'link-btn', type: 'button', onclick: drop }, 'Delete my account'), hasNothing() ? [sep(), h('a', { href: '/auth/new' }, 'Had your ads under another email?')] : null)
   );
 }

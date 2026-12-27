@@ -48,7 +48,7 @@ async function open({ callPerson, folder = join(scratch, `data-${(count += 1)}`)
   const sessionOf = (req) => {
     const who = /openadstudio=(\w+)/.exec(req.headers.cookie ?? '')?.[1];
     const account = who && store.byEmail(`${who}@example.com`);
-    return account && !account.blocked ? { person: account.id, email: account.email, token: pageOf(who) } : null;
+    return account && !account.blocked ? { person: account.id, email: account.email, token: pageOf(who), on: { person: account.id, email: account.email, guest: null } } : null;
   };
   const door = createDoor({
     url,

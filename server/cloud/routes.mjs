@@ -3,10 +3,10 @@
 // sense on somebody's own computer, and, to an agent, whatever is done on the dashboard.
 //
 // Used by index.mjs and nowhere else. The local panel never gets here.
-import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { ROOT, cloud, home, readJson, readSettings, updateSettings, writeJson } from '../config.mjs';
+import { ROOT, cloud, currentWorkspace, home, readJson, readSettings, updateSettings, writeJson } from '../config.mjs';
 import { uploadPostWho } from '../connections.mjs';
 import { kept, lateAt, linkTo, sweepLate } from '../files.mjs';
 import { filmThere, mayRunThere, numbersThere, recordsThere, refreshThere, resultsThere } from '../elsewhere.mjs';
@@ -18,7 +18,8 @@ import { tokenMatches } from '../security.mjs';
 import { FILMING, isActed, sketchKey } from '../script.mjs';
 import * as studio from '../studio.mjs';
 import { UserError, listBusinesses, workspaceDir } from '../workspace.mjs';
-import { LEAST_HELPER, Over, askFor, checkFor, describeJob, dropRequest, isBySite, jobNow, jobOf, placesFor, requestsOf, sayFor, sendFor, sendingNow } from './jobs.mjs';
+import { guestIn, guestMay, refusal } from './team.mjs';
+import { LEAST_HELPER, Over, askFor, checkFor, describeJob, dropRequest, endOfGuests, isBySite, jobNow, jobOf, placesFor, requestsOf, sayFor, sendFor, sendingNow } from './jobs.mjs';
 
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
@@ -108,10 +109,15 @@ const learn = (change) => writeJson(outsideFile(), { ...outside(), ...change });
 const short = (value, most) => (typeof value === 'string' ? value.replace(/[\u0000-\u001f]/g, '').slice(0, most) : null);
 const stamp = (value) => (Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null);
 
-/** What the page's state has only in the web version. */
-export function cloudState() {
-  const { agents = [], helper = null } = outside();
-  return { cloud: { url: cloud().url, email: readSettings().upload_post?.email ?? null, storage: process.env.OPENADSTUDIO_STORAGE === 'r2' ? 'r2' : 'disk', agents, helper, least_helper: LEAST_HELPER }, requests: requestsOf() };
+/**
+ * What the page's state has only in the web version. `guest`: who is looking when it is not the owner. The agents and the
+ * computer are of whoever looks: somebody else's do not do what they ask for.
+ */
+export function cloudState(guest = null) {
+  const { agents: all = [], helper: ours = null, helpers = {} } = outside();
+  const agents = all.filter((agent) => (agent.who ?? null) === (guest?.id ?? null)).map(({ who: _, ...agent }) => agent);
+  const helper = guest ? (helpers[guest.id] ?? null) : ours;
+  return { cloud: { ...(guest ? { guest: { role: guest.role, email: guest.email } } : { said_yes: yesOfGuests() }), url: cloud().url, email: readSettings().upload_post?.email ?? null, storage: process.env.OPENADSTUDIO_STORAGE === 'r2' ? 'r2' : 'disk', agents, helper, least_helper: LEAST_HELPER }, requests: requestsOf() };
 }
 
 /** `0.2.0; macOS; ffmpeg 9.1; whisper yes; chrome no`, as the helper says of its computer with every call. */
@@ -123,12 +129,13 @@ function readHelper(header) {
   return { seen_at: now(), version: version.slice(0, 40), system: short(system, 40) || null, ffmpeg: ffmpeg && ffmpeg !== 'none' ? ffmpeg : null, whisper: has.whisper === 'yes', chrome: has.chrome === 'yes' };
 }
 
-function noteHelper(header) {
+function noteHelper(header, who = null) {
   const helper = readHelper(header);
-  const before = outside().helper;
+  const { helper: ours, helpers = {} } = outside();
+  const before = who ? helpers[who] : ours;
   if (!helper) return;
   const same = before && ['version', 'system', 'ffmpeg', 'whisper', 'chrome'].every((key) => before[key] === helper[key]);
-  if (!same || Date.now() - Date.parse(before.seen_at) > MINUTE) learn({ helper });
+  if (!same || Date.now() - Date.parse(before.seen_at) > MINUTE) learn(who ? { helpers: { ...helpers, [who]: helper } } : { helper });
 }
 
 // ---------------------------------------------------------------- what is done with nobody there
@@ -284,8 +291,9 @@ export async function privateRoute(req, pathname, body) {
   if (route === 'GET who') return whoIsIt();
   if (route === 'GET empty') return { status: 200, value: { empty: nothingYet() } };
   if (route === 'PUT agents') {
-    const agents = (Array.isArray(body.agents) ? body.agents : []).slice(0, 50).map((agent) => ({ id: short(agent?.id, 60), name: short(agent?.name, 80) || 'An agent', since: stamp(agent?.since), last: stamp(agent?.last) }));
+    const agents = (Array.isArray(body.agents) ? body.agents : []).slice(0, 50).map((agent) => ({ id: short(agent?.id, 60), name: short(agent?.name, 80) || 'An agent', since: stamp(agent?.since), last: stamp(agent?.last), ...(short(agent?.who, 12) ? { who: short(agent.who, 12) } : {}) }));
     learn({ agents: agents.filter((agent) => agent.id) });
+    endOfGuests(Array.isArray(body.guests) ? body.guests : []);
     return { status: 200, value: { ok: true } };
   }
   if (route === 'POST due') return { status: 200, value: await doWhatIsDue() };
@@ -335,7 +343,34 @@ async function whoIsIt() {
   }
 }
 
+// ---------------------------------------------------------------- the people they let in
+
+/** Who asks when it is not the owner: `{ role, id, email }`, as the gateway says. */
+export const guestOf = (req) => (cloud() ? guestIn(req) : null);
+/** What a guest may not do, as it is answered, or null. The gateway looked already: this is the second lock of the same door. */
+export const notForGuest = (guest, method, pathname) => (guest && !pathname.startsWith('/api/private/') && !guestMay(guest.role, method, pathname) ? { error: refusal(guest), guest: true } : null);
+
+const yesFile = (ws) => join(workspaceDir(ws), 'approvals.jsonl');
+/** Writes down what a guest said yes to by themselves on a page: whose money it is has to be able to see it. */
+export const noteYes = (guest, what, more = {}, ws = currentWorkspace()) => guest && appendFileSync(yesFile(ws), `${JSON.stringify({ at: now(), who: guest.email, what, ...more, answer: 'yes', via: 'page' })}\n`, { mode: 0o600 });
+/** The last times a guest said yes on the business that is open, the newest first: `[{ at, who, what, title, amount, currency }]`. */
+function yesOfGuests(ws = currentWorkspace()) {
+  const file = yesFile(ws);
+  if (!existsSync(file)) return [];
+  const lines = readFileSync(file, 'utf8').trim().split('\n').slice(-400).flatMap((line) => {
+    try {
+      return [JSON.parse(line)];
+    } catch {
+      return [];
+    }
+  });
+  return lines.filter((one) => one.who && one.answer === 'yes').slice(-5).reverse().map(({ at, who, what, title = null, amount = null, currency = null }) => ({ at, who, what, title, amount, currency }));
+}
+
 // ---------------------------------------------------------------- the helper's calls
+
+/** Whose agent has a ticket, by the id of a guest; null for the owner's. */
+const whoOf = (ticket) => jobOf(ticket, { again: true }).who ?? null;
 
 /** `/helper/*`, with the ticket of one piece of work. `{ status, value }`. `open(id)` opens a business that was brought, if nothing of another one is being done. */
 export async function helperRoute(req, pathname, readBody, { open } = {}) {
@@ -345,17 +380,17 @@ export async function helperRoute(req, pathname, readBody, { open } = {}) {
     if (route === 'POST /helper/say') {
       const { text } = await readBody();
       const said = sayFor(ticket, text);
-      noteHelper(req.headers['x-openads-helper']);
+      noteHelper(req.headers['x-openads-helper'], whoOf(ticket));
       return { status: 200, value: said };
     }
     if (route === 'POST /helper/send') {
       const body = await readBody();
       const sent = await sendFor(ticket, body, { open });
-      noteHelper(req.headers['x-openads-helper']);
+      noteHelper(req.headers['x-openads-helper'], whoOf(ticket));
       return { status: 200, value: sent };
     }
     const job = jobOf(ticket);
-    noteHelper(req.headers['x-openads-helper']);
+    noteHelper(req.headers['x-openads-helper'], job.who ?? null);
     if (route === 'GET /helper/job') return { status: 200, value: await describeJob(job) };
     if (route === 'POST /helper/uploads') return { status: 200, value: await placesFor(job, (await readBody()).files) };
     if (route === 'POST /helper/check') return { status: 200, value: checkFor(job, (await readBody()).plan) };

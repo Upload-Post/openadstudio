@@ -2,7 +2,7 @@
 // on this page. The agent gives its address, /#yes, and here is what it is about: the video or its free sketch, what it
 // may cost at most, and the two answers. The bar on top of every other page asks the same in one line.
 
-import { adName, agentName, cloud, fmtTime, go, h, money, state } from '../core.js';
+import { adName, agentName, cloud, fmtDay, fmtTime, go, h, money, saysYes, state, whoPays } from '../core.js';
 import { answersTo, button, playVideo } from '../parts.js';
 import { shownOf } from './create.js';
 import { adVideo } from './launch.js';
@@ -68,9 +68,9 @@ function question(item, answers, first) {
       h(first ? 'h1' : 'h2', { class: 'yes-title' }, `${item.title}?`),
       // What it costs is said first, as Create says it; the most it may cost is what the yes is to.
       !costs ? null : item.about > 0 ? h('p', { class: 'yes-amount' }, h('span', null, 'About'), h('strong', null, money(item.about, item.currency)), h('span', null, `never more than ${money(item.amount, item.currency)}`)) : h('p', { class: 'yes-amount' }, h('strong', null, money(item.amount, item.currency, true)), h('span', null, 'at most')),
-      h('div', { class: 'yes-line' }, [...String(item.line ?? '').split('\n'), item.note].filter(Boolean).map((fact) => h('p', null, fact))),
+      h('div', { class: 'yes-line' }, [...whoPays(String(item.line ?? '')).split('\n'), item.note].filter(Boolean).map((fact) => h('p', null, fact))),
       answers,
-      item.expires_at ? h('p', { class: 'fine' }, `It waits until ${fmtTime(item.expires_at)}. Nothing happens without your yes.`) : null
+      item.expires_at ? h('p', { class: 'fine' }, `It waits until ${item.day ? `${fmtDay(item.expires_at)}, ` : ''}${fmtTime(item.expires_at)}. ${saysYes() ? 'Nothing happens without your yes.' : 'Nothing happens without it.'}`) : null
     )
   );
 }
@@ -91,7 +91,7 @@ function answered() {
       'section',
       { class: 'yes-none' },
       h('h1', { class: 'next-title' }, 'This question is over'),
-      h('p', { class: 'body-lg next-line' }, `It waited half an hour for you: ${last.title}${last.about > 0 ? `, about ${money(last.about, 'USD')}` : ''}. Nothing was done and nothing was paid. Tell ${last.by === 'Your agent' ? 'your agent' : last.by} to ask you again.`),
+      h('p', { class: 'body-lg next-line' }, `It waited ${last.day ? 'a day' : 'half an hour'} for you: ${last.title}${last.about > 0 ? `, about ${money(last.about, 'USD')}` : ''}. Nothing was done and nothing was paid. Tell ${last.by === 'Your agent' ? 'your agent' : last.by} to ask you again.`),
       h('div', { class: 'actions' }, button(label, () => go(view), { tone: 'primary' }))
     );
   }

@@ -17,7 +17,7 @@ const good = { 'business.json': JSON.stringify(BUSINESS), 'business.md': '# Cano
 test('the page has what is only in the web version, and no path of the server', async () => {
   const { status, body, text } = await it.page.api('GET', '/api/state');
   assert.equal(status, 200);
-  assert.deepEqual({ ...body.cloud, agents: null }, { url: it.url, email: 'ana@example.com', storage: 'disk', agents: null, helper: null, least_helper: '0.1.0' });
+  assert.deepEqual({ ...body.cloud, agents: null }, { url: it.url, email: 'ana@example.com', storage: 'disk', agents: null, helper: null, least_helper: '0.1.0', said_yes: [] });
   assert.deepEqual(body.requests, []);
   assert.equal(body.connections.upload_post.connected, true);
   assert.deepEqual([body.connections.engines, body.connections.engine], [[], null]);

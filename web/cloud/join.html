@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="darkreader-lock" />
+    <title>OpenAdStudio: you are invited</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/cloud/cloud.css" />
+    <script src="/theme.js"></script>
+  </head>
+  <body>
+    <main class="door">
+      <p class="brand"><span class="logo" aria-hidden="true"><i></i></span><strong>OpenAdStudio</strong></p>
+      <h1>You are invited to their ads.</h1>
+      <p class="door-line"><strong>{{owner}}</strong> wants you in. {{can}}</p>
+      <form class="door-next" method="post" action="{{action}}">
+        <input type="hidden" name="token" value="{{token}}" />
+        <button class="btn primary">See their ads</button>
+        <p>They will see your email. You can leave whenever you want, under Connections.</p>
+      </form>
+    </main>
+  </body>
+</html>

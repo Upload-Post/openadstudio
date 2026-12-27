@@ -92,7 +92,7 @@ Keys derived from the master with HKDF-SHA256, 32 bytes, empty salt, `info` =
 | Part | Files |
 | --- | --- |
 | **files** | `server/storage.mjs`, `server/files.mjs` (new); `server/studio.mjs`, `server/shoot.mjs`, `server/launch.mjs`, `server/uploadpost.mjs`, `server/fal.mjs`, `server/judge.mjs`, `server/watch.mjs`, `server/ours.mjs`, `server/theirs.mjs`, `server/results.mjs`, `server/posters.mjs`, `server/footage.mjs`, `server/brand.mjs`, `server/media.mjs`, `server/chrome.mjs`, `server/check.mjs`, `server/cards.mjs` |
-| **gateway** | `server/cloud/gateway.mjs`, `store.mjs`, `people.mjs`, `signin.mjs`, `limits.mjs`, `person.mjs`, `keys.mjs`, `pages.mjs` (the pages of `web/cloud/` and their policy); `import.mjs` (a whole folder put in by whoever runs the server); `bin/openadstudio.mjs`; `web/cloud/*`; `Dockerfile`, `.dockerignore`; `scripts/fake-services.mjs`, `scripts/fake-person.mjs` (a person's process that does as a test tells it), `scripts/try-web.mjs` (all of it on one computer, to look at) |
+| **gateway** | `server/cloud/gateway.mjs`, `store.mjs`, `people.mjs`, `signin.mjs`, `limits.mjs`, `person.mjs`, `team.mjs` (the people somebody lets in), `keys.mjs`, `pages.mjs` (the pages of `web/cloud/` and their policy); `import.mjs` (a whole folder put in by whoever runs the server); `bin/openadstudio.mjs`; `web/cloud/*`; `Dockerfile`, `.dockerignore`; `scripts/fake-services.mjs`, `scripts/fake-person.mjs` (a person's process that does as a test tells it), `scripts/try-web.mjs` (all of it on one computer, to look at) |
 | **door** | `server/cloud/agent-auth.mjs`, `server/cloud/mcp-http.mjs`; `server/mcp.mjs` |
 | **panel** | `server/config.mjs`, `server/security.mjs`, `server/index.mjs`, `server/runs.mjs`, `server/tasks.mjs`, `server/asks.mjs`, `server/agent.mjs`, `server/chat.mjs`, `server/oauth.mjs`, `server/connections.mjs`, `server/mcp-client.mjs`, `server/workspace.mjs`, `server/panel.mjs`, `server/instance.mjs`, `server/engines/*`; `server/cloud/jobs.mjs`, `server/cloud/routes.mjs` and `server/cloud/bring.mjs` (new: the work of an agent, the routes only the web version has, and a business that comes from their computer); `server/currency.mjs`, `server/site.mjs` and `server/held.mjs` (new, for both versions: what an amount means in a currency, whether two addresses are one business, and files another program holds) |
 | **helper** | `server/helper/*` (new); `server/brought.mjs` (new: what of a business goes to the web, one list for both sides); `agent/*` (the texts), only where the web version needs other words |
@@ -224,6 +224,24 @@ Upload-Post says no number of an account, only its email, and people change thei
 - **Their browser is still signed in here**: whoever comes back with an email that nobody has, or that has nothing under it, is the person of that session when their sign-in answers this new email.
 - **Their process starts**: it says which email Upload-Post gives them now, and their record takes it, when nobody else has it.
 - **Another browser, and nobody could say it before**: they come in as somebody new, and Connections links to `/auth/new` while there is nothing of theirs here. There they write the email they had; it is given back only when the sign-in left there answers the email they came in with, and what had just been made for them goes, only with nothing in it. The words are the same for an email that is not here and for one of somebody else.
+
+### The people somebody lets in
+
+`server/cloud/team.mjs`. Somebody can let others into their ads, under Connections. It is all in the record of whoever the ads are of (`team`): the email, what they may do, and who took it up. The session of a guest and the record of a guest's agent only say whose ads they are on (`at`), and each request looks the list up again, so taking somebody out is one write and holds at once.
+
+| Role | What they may do |
+| --- | --- |
+| `see` | Read everything, and read the numbers of the networks again. |
+| `run` | That, the work that costs nothing, and turning ads off. What pays or publishes is a question to the owner, which waits a day instead of half an hour. |
+| `approve` | That, and saying yes. It is paid with the owner's accounts, and `approvals.jsonl` keeps who said it (`who`). |
+
+- `guestMay` is the list of what each may ask for. **A new route is closed to guests until it is written there.** Where accounts are connected, the account itself and the list of people are of the owner alone.
+- It is looked at twice: in the gateway, before anything is passed on, and in the owner's process (`x-openads-guest`, which only the gateway writes). What depends on the body, a task that pays, is looked at in the process.
+- The link (`/join/<token>`) lasts a week, works once and opens only for the invited email, which Upload-Post says. Only a hash of it is kept. A `GET` never takes it up: that is the button of our own page.
+- The page's token is another one for each person whose ads a browser is on, so a page left open on some ads never changes others.
+- With `OPENADSTUDIO_ALLOW`, whoever is on the list may let in somebody who is not. These see the ads they were invited to and have none of their own.
+- A guest's agent works on the ads its person was on when it was connected, and never says yes, whatever its person may do. When a guest is taken out, or may only look from then on, what their agent was doing ends.
+- A signed address of a video goes on working until its own end, up to an hour, also for somebody who was just taken out.
 
 ## Agents sign in
 

@@ -86,6 +86,7 @@ import {
   watchVideo,
   WITHOUT_ADS,
   withoutAds,
+  whoPays,
 } from '../core.js';
 import { ask, button, field, foldRow, locked, nextCard, openOver, openingLine, pageHead, sayBox, swatch } from '../parts.js';
 import { lacksFor } from './agent.js';
@@ -791,7 +792,7 @@ function bill(plan, creative, { busy, due, chosen }) {
         busy && chosen.length
           ? h('p', { class: 'fine' }, BUSY)
           : chosen.length && !free
-            ? h('p', { class: 'fine' }, sameForAll ? 'One version costs the same: the paid pieces are in all of them. ' : null, `Paid on your fal account when you press the button, never more than ${usd(capFor(total))}. `, lines.length ? quiet(open ? 'Hide what is in the price' : 'What is in the price', flip('create-price'), { 'aria-expanded': String(open) }) : null)
+            ? h('p', { class: 'fine' }, sameForAll ? 'One version costs the same: the paid pieces are in all of them. ' : null, whoPays(`Paid on your fal account when you press the button, never more than ${usd(capFor(total))}. `), lines.length ? quiet(open ? 'Hide what is in the price' : 'What is in the price', flip('create-price'), { 'aria-expanded': String(open) }) : null)
             : null
       ),
       pay

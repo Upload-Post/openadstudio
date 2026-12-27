@@ -1,6 +1,6 @@
 // OpenAdStudio dashboard: the frame around the views, and the start-up.
 
-import { SERVICE_NAME, STEPS, VIEWS, adSteps, addBusiness, anyOn, businessNow, cloud, connectedCount, fmtTimecode, freshenFal, go, h, isHome, keepTyped, launchNow, loadRun, lookAgain, nextAction, openBusiness, refresh, schedulePoll, setRenderer, setTheme, signInAgain, signOut, state, stepStatus, steps, takeReturnView, takeTyped, toast, tooNew } from './core.js';
+import { SERVICE_NAME, STEPS, VIEWS, adSteps, addBusiness, anyOn, businessNow, cloud, connectedCount, fmtTimecode, freshenFal, go, guest, h, isHome, keepTyped, launchNow, loadPeople, loadRun, lookAgain, nextAction, openBusiness, refresh, saysYes, schedulePoll, setRenderer, setTheme, signInAgain, signOut, state, stepStatus, steps, takeReturnView, takeTyped, toast, tooNew } from './core.js';
 import { askBar, button, runBar } from './parts.js';
 import { activity } from './views/activity.js';
 import { ads } from './views/ads.js';
@@ -13,6 +13,7 @@ import { home } from './views/home.js';
 import { how } from './views/how.js';
 import { improve } from './views/improve.js';
 import { launch } from './views/launch.js';
+import { guestBar, looking, whose } from './views/people.js';
 import { yes } from './views/yes.js';
 
 const root = document.getElementById('app');
@@ -175,7 +176,10 @@ function businesses() {
 
 /** On the web, whose account this is and the way out of it. */
 const signedIn = () =>
-  h('p', { class: 'rail-who' }, h('span', { class: 'rail-email', title: cloud().email }, cloud().email), h('button', { class: 'link-btn', type: 'button', disabled: state.busy.has('sign-out'), onclick: signOut }, 'Sign out'));
+  h('p', { class: 'rail-who' }, h('span', { class: 'rail-email', title: guest()?.email ?? cloud().email }, guest()?.email ?? cloud().email), h('button', { class: 'link-btn', type: 'button', disabled: state.busy.has('sign-out'), onclick: signOut }, 'Sign out'));
+
+/** Whether this person was let in to look and nothing else: they have one page, with nothing to press. */
+const onlyLooks = () => guest()?.role === 'see';
 
 function rail(action) {
   const theme = document.documentElement.dataset.theme;
@@ -190,15 +194,15 @@ function rail(action) {
   return h(
     'aside',
     { class: 'rail' },
-    h('div', { class: 'rail-top' }, h('div', { class: 'brand' }, mark(), h('strong', null, 'OpenAdStudio')), businesses()),
-    h(
+    h('div', { class: 'rail-top' }, h('div', { class: 'brand' }, mark(), h('strong', null, 'OpenAdStudio')), cloud() ? whose() : null, onlyLooks() ? null : businesses()),
+    onlyLooks() ? h('nav', { class: 'rail-steps', 'aria-label': 'Pages' }, railItem('home', 'Their ads'), railItem('connections', 'Connections')) : h(
       'nav',
       { class: 'rail-steps', 'aria-label': 'Steps' },
       railItem('home', 'Home'),
       h('div', { class: 'rail-sec' }, h('span', { class: 'rail-head' }, 'Research'), all.slice(0, 3).map(item)),
       h('div', { class: 'rail-sec' }, h('span', { class: 'rail-head' }, 'Your ad'), all.slice(3).map(item))
     ),
-    h(
+    onlyLooks() ? null : h(
       'nav',
       { class: 'rail-setup', 'aria-label': 'Setup' },
       railItem('connections', 'Connections', {
@@ -215,8 +219,8 @@ function rail(action) {
 function setTitle(action) {
   const word = action.tone === 'live' ? 'Live' : action.tone === 'failed' ? 'Failed' : 'Next';
   // On the web an agent's question is answered here and nowhere else.
-  const asked = cloud() ? state.data.asks?.[0] : null;
-  const title = `${asked ? `Your yes: ${asked.title}?` : `${word}: ${action.title}`} · OpenAdStudio`;
+  const asked = cloud() && saysYes() ? state.data.asks?.[0] : null;
+  const title = onlyLooks() ? 'Their ads · OpenAdStudio' : `${asked ? `Your yes: ${asked.title}?` : `${word}: ${action.title}`} · OpenAdStudio`;
   if (document.title !== title) document.title = title;
 }
 
@@ -225,7 +229,7 @@ function shell() {
   const action = nextAction();
   setTitle(action);
   // On Home the card is the run; everywhere else the bar says it.
-  return h('div', { class: cloud() ? 'shell online' : 'shell', 'data-view': state.view }, rail(action), h('main', { class: 'main' }, state.view === 'yes' ? null : askBar(), active && !isHome() ? runBar(active) : null, (VIEW[state.view] ?? home)()));
+  return h('div', { class: cloud() ? 'shell online' : 'shell', 'data-view': state.view }, rail(action), h('main', { class: 'main' }, state.view === 'yes' || onlyLooks() ? null : askBar(), cloud() ? guestBar() : null, active && !isHome() && !onlyLooks() ? runBar(active) : null, onlyLooks() ? (state.view === 'connections' ? connections : looking)() : (VIEW[state.view] ?? home)()));
 }
 
 // The local panel answers at this computer's own address and nowhere else (server/security.mjs).
@@ -363,6 +367,7 @@ async function start() {
       takeTyped();
     }
     if (state.viewRun) await loadRun(state.viewRun);
+    await loadPeople();
     freshenFal();
   } catch {
     // `state.problem` says what to show

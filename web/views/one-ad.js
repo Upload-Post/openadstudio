@@ -3,7 +3,7 @@
 // button says the most it may cost, and pressing it draws the question in its place with that amount on the yes. The
 // amounts are the server's (server/launch.mjs offerOn, offerAdd) and what is approved is exactly the one shown.
 
-import { BUSY, adName, adNow, addAd, failureText, fmtEnd, h, keptText, madeOf, netOf, plural, render, sharesWith, state, turnOnAd } from '../core.js';
+import { BUSY, adName, adNow, addAd, failureText, fmtEnd, h, keptText, madeOf, netOf, plural, render, sharesWith, state, turnOnAd, yesOr } from '../core.js';
 import { ask, button, money } from '../parts.js';
 
 /** What it would cost now, or null when it cannot be done. `kind`: 'add' a video, 'on' again, or 'more' days. */
@@ -50,7 +50,7 @@ export function offerAsk(where, only = null) {
       : `${netOf(hook)?.name ?? 'TikTok'} can spend up to ${most(offer)}${kind === 'more' ? ' more' : ''} from ${account}: ${money(offer.daily, offer.currency, true)} a day${offer.ends_at ? ` until ${fmtEnd(offer.ends_at, made?.account?.timezone)}` : ''}. Turn it off any time.`,
     // What a new ad will say, and the page it opens: an agent's question says them too.
     note: kind === 'add' && offer.text ? `It says “${offer.text}”${offer.page ? ` and opens ${offer.page.replace(/^https?:\/\/(www\.)?/, '').replace(/[?#].*$/, '').replace(/\/$/, '')}` : ''}.` : null,
-    yes: beside ? 'Yes, turn it on' : `Yes, spend up to ${most(offer)}`,
+    yes: yesOr(beside ? 'Yes, turn it on' : `Yes, spend up to ${most(offer)}`),
     onYes: () => (kind === 'add' ? addAd(offer) : turnOnAd(offer)),
     onNo: () => {
       state.forms.ad_ask = null;

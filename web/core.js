@@ -366,6 +366,21 @@ export const businessNow = () => state.data?.businesses?.find((item) => item.cur
  */
 export const cloud = () => state.data?.cloud ?? null;
 const seenAt = (agent) => Date.parse(agent.last ?? agent.since ?? '') || 0;
+/** On the ads of somebody else, who is looking and what they may do: `{ role, email }`, `role` see, run or approve. Null on one's own. */
+export const guest = () => cloud()?.guest ?? null;
+/** Whether this person says yes to what costs money: the owner, or somebody they let do it. */
+export const saysYes = () => !guest() || guest().role === 'approve';
+/** The button of a yes, for whoever is looking: somebody who may not say it asks for it. */
+export const yesOr = (label) => (saysYes() ? label : 'Ask for their yes');
+/** A line about whose money it is, for whoever is looking: on the ads of somebody else it is never their own. */
+export function whoPays(line) {
+  if (!guest() || typeof line !== 'string') return line;
+  return line.replace(/when you press (?:it|the button)/g, saysYes() ? '$&' : 'once they say yes').replace(/\byour (?:own )?(fal|ad) account/g, 'their $1 account');
+}
+/** Who is in these ads, whose ads this browser may be on, and who one is (server/cloud/team.mjs). */
+export async function loadPeople() {
+  if (cloud()) state.people = await api('GET', '/auth/people').catch(() => state.people ?? null);
+}
 /** The agents connected to the web version, the one heard of last first. */
 export const agents = () => [...(cloud()?.agents ?? [])].sort((one, other) => seenAt(other) - seenAt(one));
 /** The agent this person works with, by its name: 'Claude Code', 'Codex'. */
@@ -470,6 +485,8 @@ export async function api(method, path, body, { again = false } = {}) {
     state.problem = 'signed-out';
     throw new Error('You are signed out. What you typed is kept.');
   }
+  // What a guest may not do is not a page that is out of date.
+  if (response.status === 403 && data?.guest) throw new Error(data.error);
   if (response.status === 403) {
     if (cloud() && !again && (await renewToken())) return api(method, path, body, { again: true });
     state.problem = 'restarted';
@@ -530,7 +547,8 @@ export async function refresh({ engines = false, quietly = false } = {}) {
   missing = cloud() ? 'casting' : 'yes';
   if (state.view === missing) state.view = viewOf(missing);
   // Until its first agent is there the page shows how to connect it, and stays there while the last of it is done (views/agent.js).
-  if (cloud() && !agents().length) state.forms.linking = true;
+  // Somebody let in looks around without one.
+  if (cloud() && !guest() && !agents().length) state.forms.linking = true;
   const inputs = state.data.workspace.inputs;
   for (const key of ['url', 'market', 'language', 'notes']) {
     if (state.forms[key] === undefined) state.forms[key] = inputs?.[key] ?? { market: 'United States', language: 'English' }[key] ?? '';
@@ -558,7 +576,7 @@ export async function loadRun(id) {
  * Whether something is about to change from outside a page of the web version, so it looks every few seconds: the agent
  * is being connected or asks for a yes, what was asked waits for it to begin, or a film for it to finish.
  */
-const expecting = () => Boolean(cloud()) && (state.view === 'yes' || Boolean(state.forms.linking) || !agents().length || Boolean(requested()) || toFinish().length > 0);
+const expecting = () => Boolean(cloud()) && (state.view === 'yes' || Boolean(state.forms.linking) || (!guest() && !agents().length) || Boolean(requested()) || toFinish().length > 0);
 
 let lookedAt = 0;
 /**
@@ -1555,7 +1573,7 @@ function agentFirst() {
   const now = request && agents().length && justAsked(request);
   const ads = now ? null : adsFirst();
   if (ads) return ads;
-  if (!agents().length) return agentAction();
+  if (!agents().length && !guest()) return agentAction();
   return request ? requestAction(request) : null;
 }
 
@@ -1997,7 +2015,30 @@ export function nextAction() {
 
 // ---------------------------------------------------------------- actions
 
+/** What pays or publishes, as it is asked of the owner by somebody who may not say yes: what server/asks.mjs takes. Null for what costs nothing. */
+function askedOf(task, extra) {
+  if (saysYes()) return null;
+  if (task === 'make-creatives') return { what: 'film', hooks: extra.hooks ?? tickedScenes().map((hook) => hook.id ?? hook) };
+  if (task === 'add-ad') return { what: 'add_ad', hook: extra.add.hook, days: extra.add.days, daily: extra.add.daily };
+  if (task === 'put-ad') return { what: 'add_ad', network: extra.put.network, hook: extra.put.hook, days: extra.put.days, daily: extra.put.daily, ...extra.put.given };
+  if (task === 'launch-ads') return { what: 'publish', launch: { scenes: extra.launch.hooks, profile: extra.launch.profile, days: extra.launch.days, daily_budget: extra.launch.daily_budget, landing_url: extra.launch.landing_url, ad_text: extra.launch.ad_text, countries: extra.launch.countries, public_posts: extra.launch.mode === 'post', goal: extra.launch.goal === 'signups' ? 'results' : 'clicks' } };
+  return null;
+}
+/** Asks the owner for a yes. It waits on their dashboard for a day; what turns out to cost nothing is done at once. */
+export const askOwner = (key, spec) =>
+  act(key, async () => {
+    const { ask, text } = await api('POST', '/api/asks', spec);
+    state.forms.ad_ask = null;
+    state.forms.launch_confirm = null;
+    await refresh();
+    toast(ask ? `Asked. It waits for the yes of ${cloud().email}.` : (text ?? 'Done.'));
+    schedulePoll();
+    window.scrollTo(0, 0);
+  });
+
 export function startTask(task, extra = {}) {
+  const spec = askedOf(task, extra);
+  if (spec) return askOwner(`run:${task}`, spec);
   return act(`run:${task}`, async () => {
     if (task === 'research-business') {
       const { url, market, language, notes } = state.forms;
@@ -2350,7 +2391,7 @@ const launchCall = (key, path, body, done) =>
   });
 
 /** Lets the ads spend. `approved` is the ceiling the user has just read. */
-export const turnOnAds = (approved) => launchCall('start', '/api/launch/start', { approved, ...launchHere() }, 'Ads on.');
+export const turnOnAds = (approved) => !saysYes() ? askOwner('launch:start', { what: 'turn_on_all' }) : launchCall('start', '/api/launch/start', { approved, ...launchHere() }, 'Ads on.');
 export const pauseAds = () => launchCall('pause', '/api/launch/pause', null, 'Ads paused.');
 /**
  * Takes the answer about one ad, or some. Refused (its price changed, say), what the page shows is asked again before the
@@ -2372,7 +2413,7 @@ const adCall = (key, path, body, done) =>
 /** Turns ads off at once, and nothing else: it only saves money, so nothing is asked. */
 export const turnOffAds = (hooks) => adCall(`off:${hooks.join()}`, '/api/launch/ad/off', { hooks }, `${listNames(hooks.map(adName))} ${hooks.length === 1 ? 'is' : 'are'} off.`);
 /** Turns one ad on, or gives it more days. `offer` is what the owner has just read: its amount and its end are what is approved. */
-export const turnOnAd = ({ hook, days, amount: approved, ends_at }) => adCall(`on:${hook}`, '/api/launch/ad/on', { hook, days, approved, ends_at, ...(netOf(hook) ? { launch: madeOf(hook)?.id } : launchHere()) }, isOn(hook) ? `${adName(hook)} has ${plural(days, 'more day', 'more days')}.` : `${adName(hook)} is on.`);
+export const turnOnAd = ({ hook, days, amount: approved, ends_at }) => !saysYes() ? askOwner(`on:${hook}`, { what: 'turn_on', hook, ...(days ? { days } : {}) }) : adCall(`on:${hook}`, '/api/launch/ad/on', { hook, days, approved, ends_at, ...(netOf(hook) ? { launch: madeOf(hook)?.id } : launchHere()) }, isOn(hook) ? `${adName(hook)} has ${plural(days, 'more day', 'more days')}.` : `${adName(hook)} is on.`);
 /** Puts a video that is made beside the ads, with the amount the owner has just approved: a run, which the run bar follows. */
 export const addAd = ({ hook, days, daily, amount: approved, text, page }) => {
   state.forms.ad_ask = null;
@@ -2530,6 +2571,34 @@ export const deleteAccount = () =>
     location.assign('/');
   });
 
+/** Goes to the ads of somebody else, or back to one's own (`id` null). The page starts again there. */
+export const seeAds = (id) =>
+  act('see', async () => {
+    await api('POST', '/auth/see', { id });
+    location.assign('/');
+  });
+/** Leaves the ads of somebody for good. */
+export const leaveAds = (id) =>
+  act('see', async () => {
+    await api('DELETE', `/auth/see/${encodeURIComponent(id)}`);
+    location.assign('/');
+  });
+/** Lets somebody in: the link to send them stays on the page until another one is made. */
+export const invitePerson = (email, role) =>
+  act('invite', async () => {
+    state.people = await api('POST', '/auth/people', { email, role });
+    state.forms.invite_email = '';
+    state.forms.invite_made = { email: email.trim(), link: state.people.made.link };
+  });
+export const changePerson = (person, role) => act(`person:${person.id}`, async () => void (state.people = await api('PATCH', `/auth/people/${person.id}`, { role })));
+export const dropPerson = (person) =>
+  act(`person:${person.id}`, async () => {
+    state.people = await api('DELETE', `/auth/people/${person.id}`);
+    state.forms.person_out = null;
+    if (state.forms.invite_made?.email === person.email) state.forms.invite_made = null;
+    toast(person.joined ? `${person.email} is out.` : 'The invitation is taken back.');
+  });
+
 /** Disconnects one agent from the web version: what it holds to come in stops working. */
 export const dropAgent = (agent) =>
   act(`agent:${agent.id}`, async () => {
@@ -2540,6 +2609,7 @@ export const dropAgent = (agent) =>
 /** Sends this tab to the service's consent screen; it comes back to /oauth/<service>/callback. */
 export const signIn = (service) =>
   act(`oauth:${service}`, async () => {
+    if (guest()) throw new Error(`Only ${cloud().email} can connect that.`);
     // On the web, signing in with Upload-Post is how one comes in.
     if (cloud() && service === 'upload-post') return signInAgain();
     const { url } = await api('POST', `/api/connections/${service}/oauth`);
@@ -2574,7 +2644,7 @@ export const checkFal = () =>
 /** Credit changes outside this dashboard, so what fal said is asked again when Connections is opened and the answer is over a minute old. */
 export function freshenFal() {
   const fal = state.data?.connections?.fal;
-  if (state.view !== 'connections' || !fal?.connected || state.busy.has('check:fal')) return;
+  if (guest() || state.view !== 'connections' || !fal?.connected || state.busy.has('check:fal')) return;
   const age = Date.now() - (Date.parse(fal.checked_at ?? '') || 0);
   if (age > 60_000) checkFal();
 }

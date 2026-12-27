@@ -53,6 +53,16 @@ You can also start from a video of yours: Claude cuts it into an ad with voice, 
 
 OpenAdStudio can hold more than one business. The name at the top of the left bar is the one that is open: press it to see the others and open one, or choose **Add a business** and give its website. Each business has its own research, brand, recordings, ads, chat, payments record and launch; nothing is shared between them except your sign-ins (Claude, fal, Upload-Post). One is open at a time, and OpenAdStudio waits for a run or a draft in progress to finish before it changes to another.
 
+## Working with other people
+
+On the web version you can let others into your ads. Under **Connections**, in **People**, write the email they have at Upload-Post, choose what they can do and send them the link:
+
+- **Look**: they see the ads, the videos and the numbers, and change nothing.
+- **Manage**: they also write scenes and turn ads off, by themselves or with their own Claude Code or Codex. What costs money waits for your yes.
+- **Approve**: they also say yes to what costs money. It is paid with your accounts, and you see who said it.
+
+They sign in with an Upload-Post account of their own; a free one is enough. If they have ads too, they change between theirs and yours at the top of the left bar. They never touch your accounts nor invite anybody, and you can take them out whenever you want. They see all of your businesses' ads, one at a time: the one that is open.
+
 ## Where your data lives
 
 Everything is in `~/.openadstudio`, or in the folder `OPENADSTUDIO_HOME` names. It was called OpenAds before, and where there is a `~/.openads` from then it goes on in that one:

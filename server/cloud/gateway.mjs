@@ -18,6 +18,7 @@ import { serverKeys, serverSecret } from './keys.mjs';
 import { addressOf, createLimits } from './limits.mjs';
 import { Away, agentsOf, createPeople } from './people.mjs';
 import { createSignIn } from './signin.mjs';
+import { Refused, createTeam, guestHeader, guestMay, refusal } from './team.mjs';
 import { claimFolder, isOpen, openStore, plainEmail, writeWhole } from './store.mjs';
 
 const LOOPBACK = ['localhost', '127.0.0.1', '[::1]'];
@@ -173,7 +174,7 @@ function pageFile(req, res, pathname) {
 
 /** The words our addresses are made of. Any other one is somebody's (the name of a file, of a scene, of an ad) and is not written down. */
 const ROUTE_WORDS = new Set(
-  `api auth upload-post callback new sign-out account oauth fal client.json authorize token register revoke agents mcp helper job say uploads check send files state panel agent status look asks businesses open
+  `api auth join people see upload-post callback new sign-out account oauth fal client.json authorize token register revoke agents mcp helper job say uploads check send files state panel agent status look asks businesses open
   footage ads video brand read color logo drafts watch launch options connect pixel audience pause ad on off start refresh reset results signups plan presenter-photo presenter-clip voice-sample local-voice
   voice-sample-file folders videos connections settings engine workspace inputs competitors runs cancel requests posters creative piece face draft conversion installed healthz .well-known oauth-protected-resource oauth-authorization-server
   private grant who due leave`.split(/\s+/)
@@ -222,18 +223,32 @@ export function createGateway(settings, { print = console.log, times = {}, limit
   if (mark && mark !== keys.mark) throw new Error(`This is not the secret ${data} was kept with. Put the old one back (OPENADSTUDIO_SECRET, or server.key in that folder). To go on with this one, take "key" out of server.json: everybody has to sign in again.`);
   own.write({ key: keys.mark, started_at: own.read().started_at ?? new Date().toISOString() });
 
-  const store = openStore(data, { changed: (account, before) => JSON.stringify(agentsOf(account)) !== JSON.stringify(agentsOf(before)) && people.agentsChanged(account.id) });
+  const store = openStore(data, { changed: tellWhoWorks });
   const limits = createLimits(ownLimits ? { limits: ownLimits } : {});
   const allowed = (email) => !allow.length || allow.includes(email);
-  /** Whether a person may still come in: whoever runs the server can take somebody off the list, or block them. */
-  const open = (account) => isOpen(account) && allowed(account.email);
-  const people = createPeople({ data, url, keys, store, limits, env, say, open, ...(program ? { program } : {}), ...(settings.most ? { most: settings.most } : {}), times: { ...(settings.sleepAfter ? { sleep: settings.sleepAfter, look: Math.min(30_000, Math.max(200, settings.sleepAfter / 4)) } : {}), ...times } });
-  const signIn = createSignIn({ url, own, clientId: settings.clientId, store, people, keys, allowed, open, erase, say });
+  const team = createTeam({ url, store, keys, allowed, isOpen, say });
+  /** Whether a person may still come in: whoever runs the server can take somebody off the list, or block them. Off the list, somebody invited comes in to the ads they were invited to. */
+  const open = (account) => isOpen(account) && (allowed(account.email) || team.isGuest(account));
+  /** What somebody's process knows of who works there: their own agents, the ones of the people they let in, and who these are. */
+  const told = (account) => {
+    const guests = account.id ? team.guestsOf(account) : [];
+    const mine = (of, who) => agentsOf({ agents: (store.get(of)?.agents ?? []).filter((agent) => (agent.at ?? of) === account.id) }).map((agent) => (who ? { ...agent, who } : agent));
+    return { agents: [...mine(account.id, null), ...guests.flatMap(({ id }) => mine(id, id))], guests };
+  };
+  /** Somebody's record changed: whoever has their agents at work, or lets them in, hears of it. */
+  function tellWhoWorks(account, before) {
+    const of = (one) => JSON.stringify([agentsOf(one), team.guestsOf(one)]);
+    if (of(account) === of(before)) return;
+    const places = [...account.agents, ...before.agents].map((agent) => agent.at).filter(Boolean);
+    for (const id of new Set([account.id, ...places])) people.agentsChanged(id);
+  }
+  const people = createPeople({ data, url, keys, store, limits, env, say, open, told, ...(program ? { program } : {}), ...(settings.most ? { most: settings.most } : {}), times: { ...(settings.sleepAfter ? { sleep: settings.sleepAfter, look: Math.min(30_000, Math.max(200, settings.sleepAfter / 4)) } : {}), ...times } });
+  const signIn = createSignIn({ url, own, clientId: settings.clientId, store, people, keys, allowed: (email) => allowed(email) || team.isGuest({ email }), open, seen: team.seen, erase, say });
   const { sessionOf } = signIn;
   const log = (req, person) => (req.person = person);
 
   /** Where the agents come in: their sign-in and `/mcp`. */
-  const door = createDoor({ url, store, keys, sessionOf, signInFirst: signIn.signInFirst, callPerson: people.callPerson, log });
+  const door = createDoor({ url, store, keys, sessionOf, on: team.on, signInFirst: signIn.signInFirst, callPerson: people.callPerson, log });
 
   const host = new URL(url).host;
   const forever = url.startsWith('https:') ? { 'strict-transport-security': 'max-age=31536000' } : {};
@@ -250,8 +265,8 @@ export function createGateway(settings, { print = console.log, times = {}, limit
       : json(res, status, { error: message }, { 'Retry-After': wait });
 
   /** Passes a request on and its answer back. `token`: the page's own, put in the page in place of the process's. `media`: a picture or a video, which may stop being read halfway. */
-  async function pass(req, res, person, address, { goes = GOES, token = null, media = false } = {}) {
-    const headers = pick(req.headers, goes);
+  async function pass(req, res, person, address, { goes = GOES, token = null, media = false, guest = null } = {}) {
+    const headers = { ...pick(req.headers, goes), ...guestHeader(guest) };
     let body = null;
     if (!['GET', 'HEAD'].includes(req.method)) {
       const length = Number(req.headers['content-length']);
@@ -264,6 +279,9 @@ export function createGateway(settings, { print = console.log, times = {}, limit
       } else body = await bodyOf(req);
       // It may have taken its time to get here, and whoever sent it may be gone since: nothing is started for nobody.
       if (!open(store.get(person))) return goes === HELPER_GOES ? ticketOver(res) : signedOut(res);
+      // The same for a guest who was taken out, or may do less, since.
+      const now = guest ? sessionOf(req)?.on : null;
+      if (guest && (now?.person !== person || now.guest?.role !== guest.role)) return notOfThis(res);
     }
     // Nobody is left to hear the answer, so it stops being waited for. What was being changed goes on by itself.
     const gone = new AbortController();
@@ -290,12 +308,14 @@ export function createGateway(settings, { print = console.log, times = {}, limit
     await pipeline(answer, res).catch(() => {});
   }
 
+  const notOfThis = (res) => json(res, 403, { error: 'This page is not of the account that is signed in now. Load it again.' });
+
   /** What only somebody signed in may ask, with the page's token. Answers the session, or null when it has said no. */
   function ofThePage(req, res) {
     const session = sessionOf(req);
     if (!session) return signedOut(res), null;
     log(req, session.person);
-    if (!tokenMatches(req.headers['x-openads-token'], session.token)) return json(res, 403, { error: 'This page is not of the account that is signed in now. Load it again.' }), null;
+    if (!tokenMatches(req.headers['x-openads-token'], session.token)) return notOfThis(res), null;
     const wait = limits.take(req.method === 'GET' ? 'read' : 'change', session.person);
     return wait ? (tooMany(res, wait), null) : session;
   }
@@ -338,6 +358,7 @@ export function createGateway(settings, { print = console.log, times = {}, limit
         writeWhole(goneFile(id), { until: new Date(Date.now() + (times.gone ?? GONE_MS)).toISOString() });
       }
       store.remove(id);
+      team.forget(id);
     };
     if (!erasing.has(id)) erasing.set(id, work().finally(() => erasing.delete(id)));
     return erasing.get(id);
@@ -374,6 +395,55 @@ export function createGateway(settings, { print = console.log, times = {}, limit
   const tidying = setInterval(tidy, times.tidy ?? TIDY_MS);
   tidying.unref();
   tidy();
+
+  /**
+   * `GET /auth/people`: who is in, and whose ads this browser may be on. `POST` invites, `PATCH /auth/people/<id>` changes
+   * what somebody may do and `DELETE` takes them out: only on one's own ads. `POST /auth/see` goes to the ads of another, or
+   * back, and `DELETE /auth/see/<id>` leaves them.
+   */
+  async function whoIsIn(req, res, session, pathname) {
+    const { method } = req;
+    const me = store.get(session.person);
+    const mine = !session.on?.guest && team.isOwner(me);
+    const answer = (more = {}) => json(res, 200, { me: me.email, own: team.isOwner(me), on: session.on?.guest ? session.on.person : null, places: team.placesOf(me.id), people: mine ? team.listed(me) : [], ...more });
+    const id = /^\/auth\/(?:people|see)\/([0-9a-f]{12})$/.exec(pathname)?.[1] ?? null;
+    if (method === 'GET' && pathname === '/auth/people') return answer();
+    let body = {};
+    try {
+      const text = String(await bodyOf(req));
+      body = (text ? JSON.parse(text) : null) ?? {};
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      return json(res, 400, { error: 'That is not JSON.' });
+    }
+    try {
+      if (method === 'POST' && pathname === '/auth/see') {
+        const at = body.id === null ? null : String(body.id ?? '');
+        if (!team.on(me, at)) throw new Refused(at ? 'You are not in those ads any more.' : 'You have no ads of your own here.', 404);
+        signIn.move(req, at);
+        return json(res, 200, { ok: true });
+      }
+      if (method === 'DELETE' && id && pathname.startsWith('/auth/see/')) {
+        if (team.takeOut(id, (one) => one.person === me.id)) await people.tellNow(id);
+        return json(res, 200, { ok: true });
+      }
+      if (!mine) return json(res, 403, { error: 'Only whoever these ads are of invites people.', guest: true });
+      if (method === 'POST' && pathname === '/auth/people') return answer({ made: team.invite(me, body) });
+      if (method === 'PATCH' && id && pathname.startsWith('/auth/people/')) {
+        team.setRole(me, id, body.role);
+        await people.tellNow(me.id);
+        return answer();
+      }
+      if (method === 'DELETE' && id && pathname.startsWith('/auth/people/')) {
+        if (team.takeOut(me.id, (one) => one.id === id)) await people.tellNow(me.id);
+        return answer();
+      }
+    } catch (error) {
+      if (error instanceof Refused) return json(res, error.status, { error: error.message });
+      throw error;
+    }
+    return json(res, 404, { error: 'Not found.' });
+  }
 
   let health = { at: 0, good: false };
   /** Whether this server can do its work: its folder can be written. Looked at every ten seconds at most. */
@@ -435,7 +505,26 @@ export function createGateway(settings, { print = console.log, times = {}, limit
     if (method === 'POST' && pathname === '/auth/sign-out') return ofThePage(req, res) && json(res, 200, { ok: true }, { 'Set-Cookie': signIn.signOut(req) });
     if (method === 'DELETE' && pathname === '/auth/account') {
       const session = ofThePage(req, res);
+      // From the ads of somebody else nobody deletes their own by mistake.
+      if (session?.on?.guest) return json(res, 409, { error: 'Go back to your own ads first.' });
       return session && forget(req, res, session);
+    }
+
+    // ---- the people somebody lets into their ads, and whose ads a browser is on
+    const token = /^\/join\/([\w-]{1,100})$/.exec(pathname)?.[1];
+    if (token && ['GET', 'POST'].includes(method)) {
+      const wait = limits.take('sign_in', from);
+      if (wait) return signIn.problem(res, 429, 'Too many tries', `Try again in ${Math.ceil(wait / 60)} minutes.`, { label: 'Back', href: '/', headers: { 'Retry-After': wait } });
+      const session = sessionOf(req);
+      if (!session) return signIn.signInFirst(req, res, address);
+      log(req, session.person);
+      const posted = method === 'POST' ? new URLSearchParams(String(await bodyOf(req))) : null;
+      if (posted && (origin !== url || !tokenMatches(posted.get('token'), session.token))) return signIn.problem(res, 403, 'This page is not good any more', 'Open the link of the invitation again.', { label: 'Open it again', href: pathname });
+      return team.joinPage(req, res, token, { session, posted, move: (at) => signIn.move(req, at) });
+    }
+    if (pathname === '/auth/people' || pathname.startsWith('/auth/people/') || pathname === '/auth/see' || pathname.startsWith('/auth/see/')) {
+      const session = ofThePage(req, res);
+      return session && whoIsIn(req, res, session, pathname);
     }
 
     // ---- the agents, by their token
@@ -479,7 +568,11 @@ export function createGateway(settings, { print = console.log, times = {}, limit
     if (pathname.startsWith('/api/')) {
       if (pathname === '/api/private' || pathname.startsWith('/api/private/')) return json(res, 404, { error: 'Not found.' });
       const session = ofThePage(req, res);
-      return session && pass(req, res, session.person, address);
+      if (!session) return undefined;
+      const { on } = session;
+      if (!on) return signedOut(res);
+      if (on.guest && !guestMay(on.guest.role, method, pathname)) return json(res, 403, { error: refusal(on.guest), guest: true });
+      return pass(req, res, on.person, address, { guest: on.guest });
     }
     if (!reading) return json(res, 404, { error: 'Not found.' });
     const session = sessionOf(req);
@@ -487,7 +580,12 @@ export function createGateway(settings, { print = console.log, times = {}, limit
     log(req, session.person);
     const wait = limits.take(pathname === '/' ? 'read' : 'media', session.person);
     if (wait) return tooMany(res, wait);
-    return pass(req, res, session.person, address, { token: session.token, media: pathname !== '/' });
+    const { on } = session;
+    // Whoever was only invited has nothing here until they open their link, and nothing any more once they were taken out.
+    if (!on) return pathname === '/' ? signIn.problem(res, 403, 'Nothing is open for you yet', `You are in as ${session.email}. Open the link of your invitation. If it does not work any more, ask for another one.`, { label: 'Sign in with another account' }) : words(res, 403, 'OpenAdStudio is not open for this account.');
+    // Where fal is connected is of whoever pays it.
+    if (on.guest && pathname.startsWith('/oauth/')) return words(res, 403, refusal(on.guest));
+    return pass(req, res, on.person, address, { token: session.token, media: pathname !== '/', guest: on.guest });
   }
 
   /** Answers a request that something went wrong with. */

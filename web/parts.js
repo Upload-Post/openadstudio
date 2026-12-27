@@ -35,9 +35,11 @@ import {
   plural,
   render,
   rich,
+  saysYes,
   startTask,
   state,
   usd,
+  whoPays,
 } from './core.js';
 
 // These live in core.js now, where nextAction() needs them. The views that have not moved yet still ask for them here.
@@ -388,6 +390,8 @@ export function answersTo(asks) {
   places = asks.map((item, at) => (places[at]?.id === item.id ? places[at] : { id: item.id, since: performance.now() }));
   const answering = (item) => state.busy.has(`ask:${item.id}`);
   const answer = (item, approve, { since }) => (event) => wasRead(event, since, 1000) && answerAsk(item, approve);
+  // Of somebody let in who may not say yes, a question only waits.
+  if (!saysYes()) return asks.map(() => h('span', { class: 'waits' }, `Waiting for the yes of ${cloud().email}`));
   return asks.map((item, at) =>
     h(
       'span',
@@ -408,12 +412,12 @@ export function askBar() {
   if (!asks.length) return null;
   return h(
     'section',
-    { class: 'askbar', 'aria-label': 'Waiting for your yes', role: 'status' },
+    { class: 'askbar', 'aria-label': saysYes() ? 'Waiting for your yes' : 'Waiting for their yes', role: 'status' },
     asks.map((item, at) =>
       h(
         'div',
         { class: 'askbar-in' },
-        h('p', { class: 'askbar-text' }, h('span', { class: 'askbar-by' }, `${item.by} asks`), h('strong', null, `${item.title}?`), h('span', null, [item.line, item.note].filter(Boolean).join('\n'))),
+        h('p', { class: 'askbar-text' }, h('span', { class: 'askbar-by' }, `${item.by} asks`), h('strong', null, `${item.title}?`), h('span', null, whoPays([item.line, item.note].filter(Boolean).join('\n')))),
         // On the web it has a page of its own, with the video it is about.
         cloud() ? h('button', { class: 'link-btn', type: 'button', onclick: () => go('yes') }, 'See it large') : null,
         answers[at]

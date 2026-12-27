@@ -65,7 +65,7 @@ function fieldsOf(params) {
 const later = (ms) => new Date(Date.now() + ms).toISOString();
 const isOver = (at) => !(Date.parse(at) > Date.now());
 
-export function createDoor({ url, store, keys, sessionOf, signInFirst, callPerson, log = () => {}, waitMs }) {
+export function createDoor({ url, store, keys, sessionOf, on = (account) => ({ person: account.id, email: account.email, guest: null }), signInFirst, callPerson, log = () => {}, waitMs }) {
   const { origin } = new URL(url);
   const resource = `${url}/mcp`;
   const hashOf = (token) => keys.hash('agent', token);
@@ -116,6 +116,14 @@ export function createDoor({ url, store, keys, sessionOf, signInFirst, callPerso
     return found;
   }
 
+  /** On whose ads the agent of a token works, and as who: `{ person, agent, guest }`. One of a guest who was taken out is nobody's. */
+  function workerOf(token) {
+    const found = agentOf(token);
+    if (!found?.agent.at) return found && { ...found, guest: null };
+    const there = on(store.get(found.person), found.agent.at);
+    return there && { person: there.person, agent: found.agent, guest: there.guest };
+  }
+
   // ---------------------------------------------------------------- the tokens
 
   const secret = (bytes) => bytes.toString('base64url');
@@ -153,10 +161,10 @@ export function createDoor({ url, store, keys, sessionOf, signInFirst, callPerso
   /** The codes given and not yet over, by their hash. In memory: one lost to a restart is asked for again. */
   const codes = new Map();
 
-  function newCode(person, { client, client_id, redirect_uri, code_challenge }) {
+  function newCode(person, at, { client, client_id, redirect_uri, code_challenge }) {
     for (const [hash, code] of codes) if (code.ends <= Date.now() || codes.size > 5000) codes.delete(hash);
     const code = `oac_${secret(randomBytes(32))}`;
-    codes.set(hashOf(code), { person, client, client_id, redirect_uri, code_challenge, ends: Date.now() + CODE_MS, used: false, agent: null });
+    codes.set(hashOf(code), { person, at, client, client_id, redirect_uri, code_challenge, ends: Date.now() + CODE_MS, used: false, agent: null });
     return code;
   }
 
@@ -172,13 +180,14 @@ export function createDoor({ url, store, keys, sessionOf, signInFirst, callPerso
     // One try, right or wrong.
     given.used = true;
     if (client_id !== given.client_id || redirect_uri !== given.redirect_uri || !proves(code_verifier, given.code_challenge)) return DEAD;
-    if (!isOpen(store.get(given.person))) return DEAD;
+    if (!isOpen(store.get(given.person)) || (given.at && !on(store.get(given.person), given.at))) return DEAD;
     const id = randomBytes(6).toString('hex');
     const pair = { access: newAccess(randomBytes(32)), refresh: newRefresh(id, randomBytes(10)) };
     const agent = {
       id,
       client: given.client.kind,
       name: given.client.name,
+      ...(given.at ? { at: given.at } : {}),
       access: hashOf(pair.access),
       access_ends: later(ACCESS_MS),
       access_before: null,
@@ -312,7 +321,7 @@ export function createDoor({ url, store, keys, sessionOf, signInFirst, callPerso
       <p class="door-line">You signed in again after it was opened. Nothing was connected. Start again from your agent.</p>`,
     });
 
-  function consentPage(res, asked, { email, token }) {
+  function consentPage(res, asked, { email, token, guest = null }) {
     const known = asked.client.kind !== 'other';
     const { name } = asked.client;
     const back = new URL(asked.redirect_uri);
@@ -324,9 +333,9 @@ export function createDoor({ url, store, keys, sessionOf, signInFirst, callPerso
       body: `      <h1>${known ? `Connect ${name}?` : 'Connect this program?'}</h1>
       <p class="door-line">${known ? `${name}, on this computer,` : 'A program on this computer'} wants to work on the ads of <strong>${escaped(email)}</strong>.${known ? '' : ' OpenAdStudio does not know which one it is.'}</p>
       <h2>It can</h2>
-      <p>Read your ads and their numbers, write scenes, bring the finished videos, turn ads off, and ask you for a yes.</p>
+      <p>${guest?.role === 'see' ? 'Read these ads and their numbers.' : guest ? 'Read these ads and their numbers, write scenes, bring the finished videos, turn ads off, and ask for a yes.' : 'Read your ads and their numbers, write scenes, bring the finished videos, turn ads off, and ask you for a yes.'}</p>
       <h2>It cannot</h2>
-      <p>Pay, publish or turn an ad on. That is always a click of yours here.</p>
+      <p>${guest ? 'Pay, publish or turn an ad on. That is always a click on the dashboard, of whoever may say yes.' : 'Pay, publish or turn an ad on. That is always a click of yours here.'}</p>
       <form class="door-next" method="post" action="/oauth/authorize">
         ${hidden}
         <p>Connect it only if you have just asked for this yourself${known ? ` in ${name}` : ''}. If somebody sent you here, or asks you for the address you end up at, say no.</p>
@@ -350,11 +359,12 @@ export function createDoor({ url, store, keys, sessionOf, signInFirst, callPerso
     if (asked.error) return goBack(res, asked, asked.error);
     if (!session) return signInFirst(req, res, at);
     log(req, session.person);
-    if (!answering) return consentPage(res, asked, session);
+    if (!session.on) return signInFirst(req, res, at);
+    if (!answering) return consentPage(res, asked, { email: session.on.email, token: session.token, guest: session.on.guest });
     // Only our own page, open in that same browser, can say it.
     if (req.headers.origin !== origin || !same(params.get('token'), session.token)) return oldPage(res);
     if (params.get('answer') !== 'yes') return goBack(res, asked, refused('access_denied', 'You said no, so nothing was connected.'));
-    return goBack(res, asked, { code: newCode(session.person, asked) });
+    return goBack(res, asked, { code: newCode(session.person, session.on.guest ? session.on.person : null, asked) });
   }
 
   // ---------------------------------------------------------------- what the programs call by themselves
@@ -392,12 +402,13 @@ export function createDoor({ url, store, keys, sessionOf, signInFirst, callPerso
     log(req, session.person);
     if (req.headers.origin !== origin || !same(req.headers['x-openads-token'], session.token)) return sendJson(res, 403, { error: 'This page is not good any more. Reload it.' });
     const account = drop(session.person, id);
-    return sendJson(res, 200, { agents: (account?.agents ?? []).map(({ id: one, name, since, last_at: last }) => ({ id: one, name, since, last })) });
+    const at = session.on?.person ?? session.person;
+    return sendJson(res, 200, { agents: (account?.agents ?? []).filter((agent) => (agent.at ?? session.person) === at).map(({ id: one, name, since, last_at: last }) => ({ id: one, name, since, last })) });
   }
 
   // ---------------------------------------------------------------- the routes
 
-  const mcp = createMcp({ url, agentOf, callPerson, log, waitMs });
+  const mcp = createMcp({ url, agentOf: workerOf, callPerson, log, waitMs });
   const document = (body) => (_req, res) => sendJson(res, 200, body);
   const ROUTES = {
     '/mcp': { any: mcp.handle },

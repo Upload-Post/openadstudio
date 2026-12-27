@@ -142,10 +142,10 @@ const engineOf = (name) => (/codex|chatgpt|openai/i.test(name ?? '') ? 'codex' :
  * Begins a piece of work for the agent that asked: `{ run, ticket }`. `asked`: what the person asked for on the page, with
  * their words and choices, which is not waiting any more from then on. The ticket is told this once and never kept.
  */
-export async function beginJob({ task: taskId = null, options = {}, agent = null, asked = false, onStart = null }) {
+export async function beginJob({ task: taskId = null, options = {}, agent = null, who = null, asked = false, onStart = null }) {
   const ws = currentWorkspace();
   const request = asked ? readRequest(ws) : null;
-  if (!request && begunBefore({ task: taskId, options, agent, asked })) return goOn(jobNow(), agent);
+  if (!request && begunBefore({ task: taskId, options, agent, who, asked })) return goOn(jobNow(), agent);
   const open = request ? null : jobNow();
   if (open) {
     const { title } = taskOf(open.task);
@@ -177,7 +177,7 @@ export async function beginJob({ task: taskId = null, options = {}, agent = null
     undo,
     prepare: async (runId) => {
       const held = (await task.cloud.before?.(given)) ?? {};
-      job = { run: runId, task: id, business: ws, options: id === 'finish-creatives' ? held : given, given, ticket: sha(ticket), begun_at: now(), heard_at: now(), ends_at: new Date(Date.now() + LIMITS.ticket).toISOString(), engine, held, wrote: [], refused: 0, request, ended: null };
+      job = { run: runId, ...(who ? { who } : {}), task: id, business: ws, options: id === 'finish-creatives' ? held : given, given, ticket: sha(ticket), begun_at: now(), heard_at: now(), ends_at: new Date(Date.now() + LIMITS.ticket).toISOString(), engine, held, wrote: [], refused: 0, request, ended: null };
       try {
         saveJob(job);
       } catch (error) {
@@ -197,10 +197,10 @@ export async function beginJob({ task: taskId = null, options = {}, agent = null
  * ended halfway. Only for the same program: another one may be at it right now. With `asked` it is whatever is in progress,
  * as status names it.
  */
-function begunBefore({ task, options, agent, asked }) {
+function begunBefore({ task, options, agent, who, asked }) {
   const job = jobNow();
   const run = job ? getRun(job.run)?.run : null;
-  if (run?.status !== 'running' || job.sending || job.stopping || (run.agent ?? null) !== agent) return null;
+  if (run?.status !== 'running' || job.sending || job.stopping || (run.agent ?? null) !== agent || (job.who ?? null) !== who) return null;
   if (asked) return !task || task === job.task ? job : null;
   const given = job.given ?? job.options;
   const same = ([name, value]) => (name === 'message' ? value?.text === given.message?.text : JSON.stringify(value) === JSON.stringify(given[name]));
@@ -276,6 +276,14 @@ export function jobOf(ticket, { again = false } = {}) {
 
 /** What is told of the job the person's agent is on now, for the page and the agent's status: null with none. */
 export const jobNow = () => [...jobs.values()].find((job) => !job.ended) ?? null;
+
+/** Ends what the agent of a guest was doing here once they may not any more: their ticket would go on working for hours. `guests`: who is in, `{ id, role }`. */
+export function endOfGuests(guests) {
+  const job = jobNow();
+  if (!job?.who || guests.some(({ id, role }) => id === job.who && role !== 'see')) return;
+  if (job.sending) job.stopping = 'page';
+  else stopJob(job, 'page');
+}
 
 /** What somebody pressing Stop, here or in another window of the agent, does to the run: at once, or when what is being read now has been put in its place. */
 function undo(run, { by }) {

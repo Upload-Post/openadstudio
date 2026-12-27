@@ -60,7 +60,7 @@ function tryAgain(run) {
 function detailsOf(run) {
   // A run of OpenAdStudio's own costs what it paid fal, said beside it ('Spent on fal'); usage at API prices is the brain's.
   const usage = Number.isFinite(run.cost_usd) && !own(run) ? `Usage ${usd(run.cost_usd)} at API prices` : null;
-  const by = own(run) ? 'Run by OpenAdStudio' : `Run by ${run.agent ?? engineName(run.engine)}${run.browser ? ' in your Chrome' : ''}`;
+  const by = own(run) ? (run.who ? `Approved by ${run.who}` : 'Run by OpenAdStudio') : `Run by ${run.agent ?? engineName(run.engine)}${run.browser ? ' in your Chrome' : ''}`;
   const raw = run.status === 'failed' && (run.detail || run.error) ? h('pre', { class: 'raw' }, run.detail ?? run.error) : null;
   return h('div', { class: 'act-details' }, h('p', { class: 'fine' }, joined([by, usage])), raw);
 }

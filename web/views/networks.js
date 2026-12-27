@@ -5,7 +5,7 @@
 // Every amount, date and word comes from the server. What was changed here is sent there, and what comes back is what the
 // question shows and the yes approves, with its seal: the server refuses it when anything of it is another by then.
 
-import { BUSY, act, adName, adNow, adState, api, connectThere, failureText, fmtEnd, fmtTime, h, isOn, link, loadNetworks, pauseThere, plural, putThere, readNetwork, render, state, turnOffAds } from '../core.js';
+import { BUSY, act, adName, adNow, adState, api, connectThere, failureText, fmtEnd, fmtTime, h, isOn, link, loadNetworks, pauseThere, plural, putThere, readNetwork, render, state, turnOffAds, yesOr } from '../core.js';
 import { ask, button, field, money, playVideo } from '../parts.js';
 import { offerAsk, offerButton } from './one-ad.js';
 
@@ -106,7 +106,7 @@ function question(net, asked) {
       x ? null : 'Pinterest marks it as made with AI, and may take some minutes over the film.',
       Number.isFinite(asked.left) ? `The account has ${cash(asked.left)} left, and stops there.` : null,
     ].filter(Boolean).join(' '),
-    yes: `Yes, spend up to ${cash(asked.amount)}`,
+    yes: yesOr(`Yes, spend up to ${cash(asked.amount)}`),
     onYes: () => {
       form.asked = null;
       return putThere(asked);

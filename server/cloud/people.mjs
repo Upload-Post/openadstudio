@@ -72,8 +72,8 @@ const token = () => randomBytes(32).toString('hex');
 /** What the page and the person see of the agents that are connected: never what lets them in. */
 export const agentsOf = (account) => (account.agents ?? []).map(({ id, name, since, last_at }) => ({ id, name, since, last: last_at ?? null }));
 
-/** `open(account)`: whether that person may still come in. `say(line)`: the server's log. `program`: what runs for each, for tests. */
-export function createPeople({ data, url, keys, store, limits, env = process.env, times = {}, most = roomFor(), program = PROGRAM, say = () => {}, open = isOpen }) {
+/** `open(account)`: whether that person may still come in. `say(line)`: the server's log. `told(account)`: what their process is told of who works there. `program`: what runs for each, for tests. */
+export function createPeople({ data, url, keys, store, limits, env = process.env, times = {}, most = roomFor(), program = PROGRAM, say = () => {}, open = isOpen, told = (account) => ({ agents: agentsOf(account) }) }) {
   const wait = { ...TIMES, ...times };
   mkdirSync(join(data, 'people'), { recursive: true, mode: 0o700 });
   const people = realpathSync(join(data, 'people'));
@@ -427,7 +427,7 @@ export function createPeople({ data, url, keys, store, limits, env = process.env
   }, wait.look);
   clock.unref();
 
-  const tellAgents = (one) => errand(one, 'PUT', '/api/private/agents', { agents: agentsOf(store.get(one.id) ?? {}) }).catch(() => null);
+  const tellAgents = (one) => errand(one, 'PUT', '/api/private/agents', told(store.get(one.id) ?? {})).catch(() => null);
 
   return {
     folderOf,
@@ -438,6 +438,14 @@ export function createPeople({ data, url, keys, store, limits, env = process.env
     agentsChanged(id) {
       const one = here.get(id);
       if (one?.awake && !one.leaving) tellAgents(one);
+    },
+    /** The same, waited for: whoever was taken out has nothing going on there when this answers. A process that does not say so is ended, and hears it when it starts. */
+    async tellNow(id) {
+      const one = here.get(id);
+      if (!one || one.leaving) return;
+      await one.ready.catch(() => {});
+      if (one.over || one.leaving) return;
+      if ((await tellAgents(one))?.status !== 200) await leave(one);
     },
     /** Who is awake, for whoever runs the server and for the tests. */
     awake: () => [...here.values()].filter((one) => one.awake && !one.leaving).map(({ id, child, open, last, socket }) => ({ id, pid: child.pid, open, last, socket })),

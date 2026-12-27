@@ -11676,3 +11676,179 @@ ul.lab-list {
   }
 }
 /* === end: how === */
+
+/* ---------------------------------------------------------------- the people somebody lets into their ads */
+
+.people {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  max-width: 920px;
+  margin-top: 44px;
+}
+
+.people h2,
+.look-net h2 {
+  font: 650 22px/1.2 var(--display);
+  letter-spacing: -0.01em;
+}
+
+/* In a line and not in columns: a password manager puts something of its own beside the box, and that would take one. */
+.people-new {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  width: 100%;
+  max-width: 620px;
+}
+
+.people-new input {
+  flex: 1 1 240px;
+  width: auto;
+  min-width: 0;
+}
+
+.people-new select {
+  flex: 0 0 140px;
+  width: 140px;
+}
+
+.people-new .btn {
+  height: 40px;
+}
+
+.people-link {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  width: 100%;
+  max-width: 620px;
+  padding: 18px 20px;
+  border: 1px solid var(--ink);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.people-link .cmd {
+  max-width: 100%;
+}
+
+.people-link code {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.people-all {
+  width: 100%;
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.person {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 140px 90px;
+  gap: 10px 20px;
+  align-items: center;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.person > .ask {
+  grid-column: 1 / -1;
+}
+
+.person-who {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.person-who strong {
+  overflow-wrap: anywhere;
+}
+
+.people-yes ul {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.people-note {
+  max-width: 60ch;
+  margin-top: 16px;
+}
+
+.guestbar {
+  margin-top: 20px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--sunk);
+  font-size: 14.5px;
+  overflow-wrap: anywhere;
+}
+
+.rail-whose {
+  display: grid;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.look-net {
+  display: grid;
+  gap: 14px;
+  margin-top: 32px;
+}
+
+.look-ads {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 24px;
+}
+
+.look-ads li {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.look-ads li > div:only-child {
+  grid-column: 1 / -1;
+}
+
+.look-ads p {
+  font-variant-numeric: tabular-nums;
+}
+
+.look-video {
+  width: 96px;
+  border-radius: 10px;
+}
+
+.look-name {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+@media (max-width: 640px) {
+  .person {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .people-new input {
+    flex-basis: 100%;
+  }
+
+  .person-who {
+    grid-column: 1 / -1;
+  }
+}
+
+/* On the bar of a question the small grey of the page would not be read. */
+.waits {
+  font-size: 14px;
+  font-weight: 600;
+}

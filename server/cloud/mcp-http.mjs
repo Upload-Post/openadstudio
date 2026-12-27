@@ -7,6 +7,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 
 import { VERSION } from '../config.mjs';
+import { guestHeader } from './team.mjs';
 import { Told, VERSIONS, addOpenAds, answerOf, toolbox } from '../mcp.mjs';
 
 /** The most a message may be. */
@@ -117,7 +118,7 @@ const failure = (id, code, message, data) => ({ jsonrpc: '2.0', id, error: { cod
 const trouble = (error) => console.error(`mcp: ${error?.name ?? 'Error'}\n${String(error?.stack ?? '').split('\n').filter((line) => /^\s+at /.test(line)).slice(0, 6).join('\n')}`);
 
 /**
- * The handler of `/mcp`. `agentOf(token)` answers `{ person, agent }` of a token that is good now, or null;
+ * The handler of `/mcp`. `agentOf(token)` answers `{ person, agent, guest }` of a token that is good now, or null: whose ads, and as who when they are not its own person's;
  * `callPerson(person, method, path, body, { headers, signal })` asks that person's process; `log(req, person)` says whose
  * request it is.
  */
@@ -139,10 +140,10 @@ export function createMcp({ url, agentOf, callPerson, log = () => {}, waitMs }) 
   const memoryOf = ({ agent }, session) => kept(kept(memories, agent.id, REMEMBERED, () => new Map()), session, TALKS, () => ({}));
 
   /** How the tools ask this person's process, always as the agent and never with anything the agent sent about itself. */
-  const asking = ({ person, agent }) => async (method, path, body, { signal = null, headers = {} } = {}) => {
+  const asking = ({ person, agent, guest = null }) => async (method, path, body, { signal = null, headers = {} } = {}) => {
     let answer;
     try {
-      answer = await callPerson(person, method, path, body, { signal, headers: { ...headers, 'x-openads-by': 'agent', 'x-openads-agent': agent.name } });
+      answer = await callPerson(person, method, path, body, { signal, headers: { ...headers, 'x-openads-by': 'agent', 'x-openads-agent': agent.name, ...guestHeader(guest) } });
     } catch (error) {
       if (signal?.aborted) throw error;
       // Whatever changes something may be done by now: said to have failed, it would be done twice.

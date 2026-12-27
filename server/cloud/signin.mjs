@@ -52,9 +52,9 @@ const cookieOf = (req, name) => cookiesOf(req).find(([key]) => key === name)?.[1
  * `own`: what the server keeps for itself (server.json), `read()` and `write(patch)`. `clientId`: the client at Upload-Post
  * to sign in with, when there is one. `allowed(email)`: whether that person may come in; `open(account)`: whether one who
  * did still may. `erase(id)`: deletes all that is kept of somebody, their record last, and answers when it is done.
- * `say(line)`: the server's log.
+ * `seen(account, at)`: on whose ads somebody is (team.mjs). `say(line)`: the server's log.
  */
-export function createSignIn({ url, own, clientId = null, store, people, keys, allowed = () => true, open: mayCome = isOpen, erase, say = () => {}, now = Date.now }) {
+export function createSignIn({ url, own, clientId = null, store, people, keys, allowed = () => true, open: mayCome = isOpen, seen = () => null, erase, say = () => {}, now = Date.now }) {
   const secure = url.startsWith('https:');
   // "__Host-": a browser takes it only over https, for this very host, and lets no other one of its domain write it.
   const name = secure ? '__Host-openadstudio' : 'openadstudio';
@@ -72,8 +72,9 @@ export function createSignIn({ url, own, clientId = null, store, people, keys, a
     res.end();
   };
 
-  /** Where somebody goes once they are in: the dashboard, or the question of an agent that was waiting for it. Never outside. */
+  /** Where somebody goes once they are in: the dashboard, an invitation, or the question of an agent that was waiting for it. Never outside. */
   function nextOf(text) {
+    if (/^\/join\/[\w-]{43}$/.test(text ?? '')) return text;
     if (typeof text !== 'string' || !text.startsWith('/oauth/authorize?') || !URL.canParse(text, url)) return '/';
     const next = new URL(text, url);
     const path = `${next.pathname}${next.search}`;
@@ -84,10 +85,13 @@ export function createSignIn({ url, own, clientId = null, store, people, keys, a
 
   // ---------------------------------------------------------------- the browser
 
-  /** The page's own token: worked out from the cookie, so it outlives every restart, and what is kept of the cookie does not give it. */
-  const pageToken = (value) => keys.hash('session', `page ${value}`);
+  /**
+   * The page's own token: worked out from the cookie, so it outlives every restart, and what is kept of the cookie does not
+   * give it. It is another one on the ads of somebody else, so a page left open on some ads never changes others.
+   */
+  const pageToken = (value, at) => keys.hash('session', at ? `page ${value} on ${at}` : `page ${value}`);
 
-  /** Who a request comes from, by its cookie: `{ person, email, token }`, or null. */
+  /** Who a request comes from, by its cookie: `{ person, email, token, on }`, or null. `on`: whose ads they are on, `{ person, email, guest }`, null when there are none for them. */
   function sessionOf(req) {
     const value = cookieOf(req, name);
     if (!/^[\w-]{43}$/.test(value ?? '')) return null;
@@ -104,7 +108,20 @@ export function createSignIn({ url, own, clientId = null, store, people, keys, a
         next.sessions.find((one) => one.hash === hash).last_at = at;
       });
     }
-    return { person: account.id, email: account.email, token: pageToken(value) };
+    const on = seen(account, session.at ?? null);
+    return { person: account.id, email: account.email, token: pageToken(value, on?.guest ? on.person : null), on };
+  }
+
+  /** This browser is on the ads of `at` from now on, or on their own again. */
+  function move(req, at = null) {
+    const hash = keys.hash('session', cookieOf(req, name) ?? '');
+    const account = store.bySession(hash);
+    if (!account) return;
+    store.change(account.id, (next) => {
+      const session = next.sessions.find((one) => one.hash === hash);
+      delete session.at;
+      if (at && at !== account.id) session.at = at;
+    });
   }
 
   const end = (id, hash) => store.change(id, (next) => (next.sessions = next.sessions.filter((one) => one.hash !== hash)));
@@ -315,13 +332,14 @@ export function createSignIn({ url, own, clientId = null, store, people, keys, a
 
   return {
     sessionOf,
+    move,
     signInPage,
     problem,
     begin,
     finish,
     first,
     /** The page to sign in, for whoever asked for something of a person without being anybody yet, and back to it after. */
-    signInFirst: (req, res, address) => signInPage(res, { next: nextOf(`${address.pathname}${address.search}`), note: address.pathname === '/oauth/authorize' ? 'Your agent wants to use OpenAdStudio. Sign in first, and then say yes or no to it.' : '' }),
+    signInFirst: (req, res, address) => signInPage(res, { next: nextOf(`${address.pathname}${address.search}`), note: address.pathname.startsWith('/join/') ? 'You are invited to the ads of somebody. Sign in with the email they invited, and you will see them.' : address.pathname === '/oauth/authorize' ? 'Your agent wants to use OpenAdStudio. Sign in first, and then say yes or no to it.' : '' }),
     /** The same cookie for another 90 days, given with every page that is opened. */
     renewed: (req) => cookie(name, cookieOf(req, name), SESSION_MS / 1000),
     signOut(req) {

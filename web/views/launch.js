@@ -7,7 +7,7 @@
 // Once the ads exist the page is the campaign itself, all of it in view (the owner asked for that: nothing
 // folded under 'Details'): where it stands and what it may spend, each version with its video, the terms.
 
-import { BLOCKED, BUSY, adById, adNow, anyOn, askForCode, capital, checkAds, checkHeard, cloud, codeIsOn, competitorName, connectAds, copyText, counted, createAudience, createPixel, failureText, fmtDay, fmtEnd, fmtTime, go, h, hears, hostOf, isFilms, isLive, keptText, launchNow, link, loadLaunchOptions, lockFor, nextAction, openRun, pauseAds, plural, postsOf, prepareAds, refreshSoon, render, requested, resetLaunch, saveWanted, signIn, spentOf, state, turnOnAds, mostOf, optionsAreOld, perDay, adState, isOn, isOver, lastDay, testDays, toAdd, videosInTest, wanted } from '../core.js';
+import { BLOCKED, BUSY, adById, adNow, anyOn, askForCode, capital, checkAds, checkHeard, cloud, codeIsOn, competitorName, connectAds, copyText, counted, createAudience, createPixel, failureText, fmtDay, fmtEnd, fmtTime, go, h, hears, hostOf, isFilms, isLive, keptText, launchNow, link, loadLaunchOptions, lockFor, nextAction, openRun, pauseAds, plural, postsOf, prepareAds, refreshSoon, render, requested, resetLaunch, saveWanted, signIn, spentOf, state, turnOnAds, mostOf, optionsAreOld, perDay, adState, isOn, isOver, lastDay, testDays, toAdd, videosInTest, wanted, yesOr } from '../core.js';
 import { ask, button, foldRow, locked, money, nextCard, pageHead, playVideo, tag } from '../parts.js';
 import { askedBox } from './create.js';
 import { networksOnLaunch } from './networks.js';
@@ -755,7 +755,7 @@ function formCard(data, options, ready, made, base) {
             title: `Publish ${plural(toPost, 'video')} on ${handleOf(profile)}?`,
             line: 'Public posts, labelled AI-generated. The ads are set up paused: nothing is spent yet.',
             note: beside,
-            yes: `Yes, publish ${plural(toPost, 'video')}`,
+            yes: yesOr(`Yes, publish ${plural(toPost, 'video')}`),
             onYes: () => prepareAds(settings),
             onNo: back,
             busy: state.busy.has('run:launch-ads'),
@@ -766,7 +766,7 @@ function formCard(data, options, ready, made, base) {
             line: posting
               ? 'The videos are already on TikTok. Nothing is published again, nothing is spent.'
               : `The ${count === 1 ? 'video goes to your ad account only and runs as an ad' : 'videos go to your ad account only and run as ads'} of ${handleOf(profile)}. Nothing appears on your profile, nothing is spent yet.${count === 1 ? label.replace('they are', 'it is') : label}${untried}`,
-            yes: count === 1 ? 'Yes, set it up' : 'Yes, set them up',
+            yes: yesOr(count === 1 ? 'Yes, set it up' : 'Yes, set them up'),
             onYes: () => prepareAds(settings),
             onNo: back,
             busy: state.busy.has('run:launch-ads'),
@@ -1067,7 +1067,7 @@ function adsBody(data, made, base, { earlier = false } = {}) {
         ? ask({
             title: 'Turn the ads on?',
             line: `TikTok can spend up to ${money(all.amount, currency, true)} from ${account?.name ?? 'your ad account'}${apart ? ` in all; the last one ends ${fmtEnd(all.ends_at)}` : `: ${money(all.daily ?? perDay(made), currency, true)} a day${all.ends_at || ends ? ` until ${all.ends_at ? fmtEnd(all.ends_at) : ends}` : ''}`}. Pause any time.`,
-            yes: `Yes, spend up to ${money(all.amount, currency, true)}`,
+            yes: yesOr(`Yes, spend up to ${money(all.amount, currency, true)}`),
             onYes: () => turnOnAds(all.amount),
             onNo: () => {
               state.forms.launch_confirm = null;
