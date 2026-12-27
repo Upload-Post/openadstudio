@@ -5,7 +5,7 @@
 // Turning an ad off acts at once, because it only saves money. Anything that may spend asks first, with the most it
 // may cost (one-ad.js).
 
-import { BLOCKED, SENTENCE, act, countedAs, readNetwork, aboutMinutes, adNow, adState, adsCall, agentName, anyOn, api, brain, broughtBy, capital, cloud, counted, dearOf, dueVersions, eachOf, failureText, fmtDay, fmtEnd, fmtTime, follow, go, goWithNew, h, hasBrain, howMany, isFilms, isOn, isOver, justAsked, link, listNames, lockFor, plural, render, requested, saveMost, saveSignups, silence, startTask, state, tooEarly, turnOffAds, adName, wanted, withStop } from '../core.js';
+import { BLOCKED, SENTENCE, act, countedAs, readNetwork, aboutMinutes, adNow, adState, adsCall, agentName, anyOn, api, brain, broughtBy, capital, cloud, counted, dearOf, dueVersions, eachOf, failureText, fmtDay, fmtEnd, fmtTime, follow, go, goWithNew, h, hasBrain, howMany, isFilms, isOn, isOver, justAsked, link, listNames, lockFor, plural, render, requested, runAgain, saveMost, saveSignups, silence, startTask, state, tooEarly, turnOffAds, adName, wanted, withStop } from '../core.js';
 import { button, locked, money, pageHead, playVideo, sayBox, tag } from '../parts.js';
 import { askedBox, guideBox, writeScenes } from './create.js';
 import { adVideo, land, mostField, mostTyped } from './launch.js';
@@ -120,7 +120,7 @@ const NUMBERS = ['none', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 
 const adsManager = (made) => `https://ads.tiktok.com/i18n/perf/campaign?aadvid=${encodeURIComponent(made.account?.id ?? '')}`;
 
 /** What cannot wait for the agent: an account with no money, ads that waste it, and what only the owner can say or do. */
-const FIRST = ['broke', 'off', 'more', 'launch', 'count', 'some', 'add'];
+const FIRST = ['broke', 'off', 'more', 'again', 'launch', 'count', 'some', 'add'];
 /**
  * On the web, what was asked for here and the agent has not begun, when it is what this page has to say: a review just
  * asked for, or that or new scenes while the ads need nothing. Null otherwise.
@@ -199,6 +199,15 @@ function guide(box, call, made) {
     const over = adNow(more.hook)?.standing === 'over';
     const head = more.kind === 'more' ? `${name} is your ad, and it ends ${ends}.` : on.length ? `${name} is your ad, and it is ${over ? 'over' : 'off'}.` : over ? `Your ads are over. ${name} was the best.` : `Your ads are off. ${name} was the best.`;
     return say(head, [each, add ? null : filmed, addFailed()], offerButton(more.kind, more.hook, 'box'), [add ? offerButton('add', add, 'box', null) : finishing && quiet(...finishing), learn]);
+  }
+  if (call.is === 'again') {
+    const back = adName(call.again);
+    return say(
+      `Your ads are ${isOver(made) ? 'over' : 'off'}. ${stays ? `${name} was the best.` : ''}`.trim(),
+      [each, `These ads look for ${many}, and you want ${wanted().many} now. A new campaign looks for them with the same video. Nothing is spent until you turn it on.`],
+      button(`Run ${back} again for ${wanted().many}…`, () => runAgain(call.again), { tone: 'primary', disabled: Boolean(active), busy: state.busy.has('launch:reset') }),
+      [learn]
+    );
   }
   if (call.is === 'count') return say(`Which ad brings ${many}?`, ['TikTok does not count them for these ads. Type yours below, and I say which to keep.'], saveButton(results, 'primary'));
   if (call.is === 'some') return say(howMany(call.uncounted), [`TikTok does not count them for ${call.uncounted.length === 1 ? 'it' : 'them'}. Type yours below, and I say whether to keep ${call.uncounted.length === 1 ? 'it' : 'them'}.`], saveButton(results, 'primary'));

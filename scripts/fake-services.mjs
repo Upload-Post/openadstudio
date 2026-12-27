@@ -343,7 +343,7 @@ function broughtBy(who, ad) {
 }
 
 const shownAd = (who, ad) => ({
-  ...(ad.smart ? { smart_plus_ad_id: ad.ad_id, creative_list: ad.creatives.map((creative) => ({ smart_plus_creative_id: creative.id, creative_info: creative.info })) } : { ad_id: ad.ad_id, landing_page_url: ad.url, tracking_pixel_id: ad.pixel_id ?? '0', ...ad.said }),
+  ...(ad.smart ? { smart_plus_ad_id: ad.ad_id, ...(ad.texts?.length ? { ad_text_list: ad.texts.map((text) => ({ ad_text: text })) } : {}), creative_list: ad.creatives.map((creative) => ({ smart_plus_creative_id: creative.id, creative_info: creative.info })) } : { ad_id: ad.ad_id, landing_page_url: ad.url, tracking_pixel_id: ad.pixel_id ?? '0', ...ad.said }),
   ad_name: ad.name,
   adgroup_id: ad.adgroup_id,
   campaign_id: ad.campaign_id,
@@ -500,7 +500,7 @@ function adsActions(who, take, base) {
         list(info?.image_info).forEach((image) => inLibrary(image.web_uri, 'image'));
         return { id: world.next(), info };
       });
-      return { smart_plus_ad_id: newAd({ adgroup_id: params.adgroup_id, name: params.ad_name, smart: true, url: params.landing_page_url_list?.[0]?.landing_page_url, creatives }) };
+      return { smart_plus_ad_id: newAd({ adgroup_id: params.adgroup_id, name: params.ad_name, smart: true, url: params.landing_page_url_list?.[0]?.landing_page_url, texts: list(params.ad_text_list).map((item) => item.ad_text), creatives }) };
     },
     smart_plus_list_campaigns: ({ params }) => ({ campaigns: wanted(params.filtering ?? {}, [...world.campaigns.values()].filter((item) => item.smart)).map(shownCampaign) }),
     smart_plus_list_adgroups: ({ params }) => ({ adgroups: wanted(params.filtering ?? {}, [...world.adgroups.values()].filter((item) => item.smart)).map(shownGroup) }),
@@ -1194,7 +1194,11 @@ export async function startServices({ port = 0, folder = null, auto = null, film
           if (on) for (const one of [ads.campaigns.get(campaign), ads.adgroups.get(group)]) one.on = true;
           const row = results?.launch_id === launch.id ? (results.rows ?? []).find((one) => one.hook === hook) : null;
           const had = row ? { ...row, results: row.signups_tiktok ?? row.signups ?? 0 } : null;
-          ads.ads.set(String(ad.id), { ad_id: String(ad.id), campaign_id: campaign, adgroup_id: group, name: ad.name ?? hook, smart, url: ad.url, on, hours: 0, since: null, had, denied: ad.state === 'rejected', said: {}, creatives: [{ id: ads.next(), info: {} }] });
+          // Its video and its cover are in the library of their ad account, as far as the launch says which they are.
+          const { video_id: film, image_id: cover } = launch.creatives?.[hook] ?? {};
+          for (const [id, kind] of [[film, 'video'], [cover, 'image']]) if (id) ads.library.set(id, { kind, name: hook });
+          const info = film && cover ? { video_info: { video_id: film }, image_info: [{ web_uri: cover }], ...(ad.ai_label ? { aigc_disclosure_type: 'SELF_DISCLOSURE' } : {}) } : {};
+          ads.ads.set(String(ad.id), { ad_id: String(ad.id), campaign_id: campaign, adgroup_id: group, name: ad.name ?? hook, smart, url: ad.url, on, hours: 0, since: null, had, denied: ad.state === 'rejected', said: {}, texts: smart && (ad.text ?? launch.settings.ad_text) ? [ad.text ?? launch.settings.ad_text] : [], creatives: [{ id: ads.next(), info }] });
         }
       }
       count(who);

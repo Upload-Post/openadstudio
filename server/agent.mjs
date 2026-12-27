@@ -2,7 +2,7 @@ import { existsSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { KINDS, countedBy, countedIn, howMany, kindOf } from './conversions.mjs';
-import { accountDay, barredFromAds, isButtonsRefused, isNotHeard, maybePublic } from './launch.mjs';
+import { accountDay, barredFromAds, isButtonsRefused, isNotHeard, launchable, maybePublic, pageOf } from './launch.mjs';
 import { AD_NETWORKS, networkOfAd } from './networks.mjs';
 import { UserError, workspaceDir } from './workspace.mjs';
 
@@ -63,20 +63,13 @@ export function nameOf(state, hook) {
   const plan = state.creative?.plan;
   const index = plan?.hooks.findIndex((item) => item.id === hook) ?? -1;
   const place = made?.settings?.hooks?.indexOf(hook) ?? -1;
-  return short(ad?.label || row?.label || (ad && place >= 0 ? `Version ${place + 1}` : null) || (index >= 0 ? (plan.kind === 'acted' && plan.hooks[index].name) || `Version ${index + 1}` : hook), 60);
+  const before = state.launch?.ran?.find((video) => video.hook === hook);
+  return short(ad?.label || row?.label || (ad && place >= 0 ? `Version ${place + 1}` : null) || (index >= 0 ? (plan.kind === 'acted' && plan.hooks[index].name) || `Version ${index + 1}` : before?.show) || hook, 60);
 }
 
 const COUNTRY = new Intl.DisplayNames(['en'], { type: 'region', fallback: 'code' });
 /** Countries by their names: two letters mean nothing in a question about money. */
 export const countriesSaid = (codes) => listed((codes ?? []).map((code) => COUNTRY.of(code)));
-
-/** The page an ad sends people to, without what OpenAdStudio adds to tell its visits apart (launch.mjs taggedUrl). */
-export function pageOf(url) {
-  if (!URL.canParse(url ?? '')) return null;
-  const page = new URL(url);
-  for (const key of [...page.searchParams.keys()]) if (key.startsWith('utm_')) page.searchParams.delete(key);
-  return page.href;
-}
 
 /** Who sees an ad, what it says beside the video and where it sends them, as far as it is on file. */
 export function whereOf(made, hook) {
@@ -369,7 +362,12 @@ function adsNext(state, late = false) {
   const more = decision?.more;
   const running = ON.includes(ads[more]?.standing);
   const best = made.network ? `the best ad on ${where}` : 'the best ad';
-  const offer = more && !refused(state, 'turn_on', more) ? (running ? ads[more]?.more : ads[more]?.on) : null;
+  // A campaign goes on looking for what it was made to look for: with something else to look for since, more days there
+  // would bring more of the same, and the best ad goes into a new one once no ad is on.
+  const { one: was, many: brought } = adsCount(state);
+  const other = !made.network && forResults(state) && kindOf(state.conversion) !== adsCount(state) ? kindOf(state.conversion) : null;
+  if (other && launchable(launch, [more]).some((video) => video.hook === more) && !Object.values(ads).some((ad) => [...ON, 'broke'].includes(ad.standing))) return { say: `${name(more)} is ${best}, at ${money(decision.each)} a ${was}, and it is ${ads[more]?.standing === 'over' ? 'over' : 'off'}. Its campaign only looks for ${brought}, and they want ${other.many} now. Offer the owner a new one that looks for them with the same video, words and page, and ask how much a day and for how many days. It is made paused: nothing is spent`, call: call('launch', { scenes: [more], ...forResults(state) }) };
+  const offer = more && !other && !refused(state, 'turn_on', more) ? (running ? ads[more]?.more : ads[more]?.on) : null;
   if (offer) return { say: `${name(more)} is ${best}, at ${money(decision.each)} a ${adsCount(state).one}, and it is ${running ? 'about to end' : ads[more].standing === 'over' ? 'over' : 'off'}. Offer the owner ${offer.days ? plural(offer.days, 'more day') : 'to turn it on again'}, up to ${moneyOf(offer.amount, offer.currency)}. This asks them for the yes`, call: call('turn_on', { ad: more, ...(offer.days ? { days: offer.days } : {}) }) };
   if (!late) return null;
   const add = (launch.waiting ?? []).find((hook) => launch.add?.[hook] && !refused(state, 'add_ad', hook));
@@ -585,7 +583,9 @@ export function nextFor(state) {
   const last = runs.find((run) => run.task === 'plan-creatives' || run.task === 'make-creatives');
   const halted = last?.task === 'make-creatives' && ['failed', 'cancelled'].includes(last.status) && (!isFilms(plan) || !asked.length || due.some((hook) => asked.includes(hook.id)));
 
-  if (!plan || !current.length || (due.length && !made && halted)) {
+  // An ad that goes again is no video of the plan: it is finished and turned on before the next one is made.
+  const again = Boolean(made?.again?.length && !made.live_since);
+  if (!again && (!plan || !current.length || (due.length && !made && halted))) {
     if (web && !plan && cannotCut(state)) return noFfmpeg('The next step writes the scenes and draws a free sketch of each');
     if (!web && !creative.tools?.ok) return { say: `Videos need ffmpeg, which is not here: ${short(creative.tools?.problem ?? 'install it', 160).replace(/[.\s]+$/, '')}. The owner installs it (on a Mac, brew install ffmpeg). Then look again`, call: call('status') };
     if (!plan && without) {
@@ -1038,14 +1038,21 @@ const leftOutOf = ({ audience_name }) => new RegExp(`^(${audience_name}|Paid) ·
  * Checked field by field where it is used (launch.mjs normalizeSettings); here only the fields it may say are read.
  */
 export function launchSettings(state, given = {}) {
-  const { launch: made, stale, videos, plan, limits } = state.launch;
+  const { launch: made, stale, videos, ran = [], plan, limits } = state.launch;
   const { options } = state;
   const saved = made?.settings ?? null;
   const hooks = videos.map((video) => video.hook);
   // Said and wrong is refused, never left out: what is left would go out as if it were all that was asked.
-  const odd = Array.isArray(given.scenes) ? given.scenes.filter((hook) => !hooks.includes(hook)).map((hook) => short(hook, 48)) : [];
-  if (odd.length) throw new UserError(`${listed(odd)} ${odd.length === 1 ? 'is not a finished video' : 'are not finished videos'} of the scenes as they are now. ${hooks.length ? `There is: ${hooks.join(', ')}.` : 'There is none yet.'}`);
-  const mine = saved && !stale ? saved.hooks.filter((hook) => hooks.includes(hook)) : [];
+  const known = launchable(state.launch, given.scenes).map((video) => video.hook);
+  const odd = Array.isArray(given.scenes) ? given.scenes.filter((hook) => !known.includes(hook)).map((hook) => short(hook, 48)) : [];
+  if (odd.length) throw new UserError(`${listed(odd)} ${odd.length === 1 ? 'is not a finished video' : 'are not finished videos'} of the scenes as they are now. ${hooks.length ? `There is: ${hooks.join(', ')}.` : 'There is none yet.'}${ran.length ? ` These ran before and can run again: ${ran.slice(0, 12).map((video) => video.hook).join(', ')}.` : ''}`);
+  // One that ran goes with the words and the page it ran with, when it goes alone, and is not shown to who it was not. Of
+  // one the plan still has, the launch on file says the rest.
+  const alone = given.scenes?.length === 1 ? given.scenes[0] : null;
+  const own = ran.find((video) => video.hook === alone) ?? null;
+  const left = own?.left_out ?? (made?.live_since && made.ads[alone] ? saved.excluded_ids : null) ?? [];
+  // A launch that goes on is of the videos it was made for, also of an ad that ran and is in no plan.
+  const mine = saved && !stale ? saved.hooks.filter((hook) => hooks.includes(hook) || made.again?.includes(hook)) : [];
   const accounts = options.accounts ?? [];
   const account = accounts.find((item) => item.id === saved?.advertiser_id) ?? accounts.find((item) => item.default) ?? accounts[0] ?? null;
   const sameAccount = Boolean(saved && account && saved.advertiser_id === account.id);
@@ -1092,14 +1099,14 @@ export function launchSettings(state, given = {}) {
     daily_budget: given.daily_budget ?? (sameAccount || !account ? saved?.daily_budget : null) ?? account?.limits?.daily ?? limits.daily ?? limits.minDaily,
     days: given.days ?? saved?.days ?? limits.days,
     // The text and the page of a plan are not those of the next one.
-    landing_url: given.landing_url ?? (stale ? null : saved?.landing_url) ?? plan?.landing_url ?? null,
+    landing_url: given.landing_url ?? own?.page ?? (stale ? null : saved?.landing_url) ?? plan?.landing_url ?? null,
     mode: post ? 'post' : 'ad',
     goal: signups ? 'signups' : 'clicks',
-    ...(post ? {} : { ad_text: given.ad_text ?? (stale ? null : saved?.ad_text) ?? plan?.ad_text ?? '' }),
+    ...(post ? {} : { ad_text: given.ad_text ?? own?.text ?? (stale ? null : saved?.ad_text) ?? plan?.ad_text ?? '' }),
     pixel_id: pixel?.id ?? null,
     audience_ids: signups ? [] : (saved?.audience_ids ?? []),
     interest_ids: signups ? [] : (saved?.interest_ids ?? []),
-    excluded_ids: signups ? ((countedBy(made) === counts ? saved?.excluded_ids : null) ?? (options.audiences ?? []).filter((item) => !item.alike && item.ready && leftOutOf(counts).test(item.name)).map((item) => item.id)) : [],
+    excluded_ids: signups ? ((countedBy(made) === counts && !own ? saved?.excluded_ids : null) ?? (options.audiences ?? []).filter((item) => !item.alike && item.ready && (left.includes(item.id) || leftOutOf(counts).test(item.name))).map((item) => item.id)) : [],
     languages: saved ? (saved.languages ?? []) : language ? [language] : [],
   };
 }

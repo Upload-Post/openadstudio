@@ -371,3 +371,132 @@ test('a review sends new scenes to film, and the next plan reads them whole', as
   assert.match(told, /Two sisters in a parked car\. First line: “You posted that from here\?”/);
   assert.match(told, /Two people talking hold\./);
 });
+
+// ---------------------------------------------------------------- an ad that ran, once more
+
+const SIGNED_UP = '710000000000000077';
+const people = { audiences: () => ({ audiences: [{ audience_id: SIGNED_UP, name: 'Signed up · slotly.example', cover_num: 5000, is_valid: true, is_expired: false }] }) };
+const past = () => new Date(Date.now() - 3_600_000).toISOString();
+/** The quiet phone ran, never shown to who had signed up, and its days are over. The plan is another one since. */
+async function ranAndOver(more = {}) {
+  await go({ ...SIGNUPS, excluded_ids: [SIGNED_UP] }, people);
+  const made = launch.readLaunch();
+  writeJson(inLaunch('launch.json'), { ...made, status: 'live', live_since: past(), adgroup: { ...made.adgroup, ends_at: past() }, ads: { quiet: { ...made.ads.quiet, state: 'ended', ends_at: past(), ...more } } });
+  rmSync(out(), { recursive: true, force: true });
+  savePlan(GARAGE);
+  film('garage', 3);
+  return made;
+}
+const again = async () => (await launch.launchState()).ran;
+
+test('an ad that ran is offered apart from the videos of the plan, with its words, its page and who never saw it', async () => {
+  await ranAndOver({ text: 'What it said there.' });
+  const now = await launch.launchState();
+  assert.deepEqual(now.videos.map((video) => video.hook), ['garage']);
+  assert.deepEqual(now.ran, [{ hook: 'quiet', ran: true, kind: 'acted', show: 'The quiet phone', say: QUIET.lines[0].say, text: 'What it said there.', page: 'https://slotly.example/', left_out: [SIGNED_UP] }]);
+  // Nobody named it: a launch of the plan's videos is one of the plan's videos.
+  const { made } = await go(SIGNUPS);
+  assert.deepEqual([made.settings.hooks, made.again], [['garage'], undefined]);
+  assert.deepEqual((await again()).map((video) => video.hook), ['quiet'], 'put away with its launch, it can still run');
+});
+
+test('it goes into a campaign of its own exactly as it ran: nothing is uploaded, and TikTok is told again it is made with AI', async () => {
+  const before = await ranAndOver();
+  const { made, sent } = await go({ ...SIGNUPS, hooks: ['quiet'], excluded_ids: [SIGNED_UP], ad_text: 'The phone stopped ringing.' }, { ...people, upload_video: () => ({ video_id: 'v-2' }) });
+  assert.notEqual(made.id, before.id);
+  assert.deepEqual([made.status, made.settings.hooks, made.again, Object.keys(made.ads)], ['paused', ['quiet'], ['quiet'], ['quiet']]);
+  assert.deepEqual([sent('upload_video').length, sent('upload_image').length], [0, 0]);
+  const [ad] = sent('smart_plus_create_ad');
+  const { video_info: shown, image_info: cover, aigc_disclosure_type: label } = ad.params.creative_list[0].creative_info;
+  assert.deepEqual([shown.video_id, cover[0].web_uri, label, ad.params.ad_text_list[0].ad_text], ['v-1', 'cover-1', 'SELF_DISCLOSURE', 'The phone stopped ringing.']);
+  assert.deepEqual(sent('smart_plus_create_adgroup')[0].params.targeting_spec.excluded_audience_ids, [SIGNED_UP]);
+  // The campaign has the name of the ad, not of what is being planned now.
+  assert.equal(sent('smart_plus_create_campaign')[0].params.campaign_name, `OpenAdStudio · The quiet phone · ${made.id}`);
+  assert.deepEqual([made.ads.quiet.label, made.ads.quiet.say], ['The quiet phone', QUIET.lines[0].say]);
+  assert.deepEqual(readFileSync(inLaunch('videos', 'quiet.mp4')), Buffer.alloc(4096, 7), 'the copy it ran with is still the one there is');
+  assert.equal(readJson(inLaunch('history', `${before.id}.json`)).ads.quiet.id, before.ads.quiet.id);
+
+  // It is not history for having no video of the plan, and the video of the plan can go beside it.
+  const now = await launch.launchState();
+  assert.deepEqual([now.stale, now.videos.map((video) => video.hook)], [false, ['garage']]);
+  assert.equal(await TASKS['launch-ads'].ready(null, { launch: { ...SIGNUPS, hooks: ['quiet'] } }), null);
+});
+
+test('in another ad account it is uploaded there, from the copy that was kept', async () => {
+  await ranAndOver();
+  const B = '7000000000000000002';
+  const other = { accounts: () => ({ accounts: ['7000000000000000001', B].map((id, at) => ({ advertiser_id: id, name: `Ads ${at + 1}`, currency: 'EUR', default: !at, reauth_required: false, profiles: ['slotly'] })) }), upload_video: () => ({ video_id: 'v-2' }), upload_image: () => ({ image_id: 'cover-2' }) };
+  const { made, sent } = await go({ ...SIGNUPS, hooks: ['quiet'], advertiser_id: B }, other);
+  assert.deepEqual([made.account.id, sent('upload_video').length, sent('upload_image').length], [B, 1, 1]);
+  assert.equal(sent('smart_plus_create_ad')[0].params.creative_list[0].creative_info.video_info.video_id, 'v-2');
+});
+
+test('with no video of the plan at all it still goes, when it is named', async () => {
+  await ranAndOver();
+  rmSync(out(), { recursive: true, force: true });
+  await assert.rejects(go(SIGNUPS), /Make the videos first\./);
+  assert.equal(await TASKS['launch-ads'].ready(null, { launch: SIGNUPS }), 'Make the videos first.');
+  assert.deepEqual((await go({ ...SIGNUPS, hooks: ['quiet'] }, people)).made.settings.hooks, ['quiet']);
+});
+
+test('one that stopped halfway goes on with it, without naming it again', async () => {
+  await ranAndOver();
+  const refused = { smart_plus_create_ad: () => { throw refuse(400, { code: 'tiktok_ads_error', message: 'Not today' }); } };
+  await assert.rejects(go({ ...SIGNUPS, hooks: ['quiet'] }, refused), /Not today/);
+  const { id, campaign } = launch.readLaunch();
+  const { made, sent } = await go(SIGNUPS);
+  assert.deepEqual([made.id, made.campaign.id, made.settings.hooks, made.again], [id, campaign.id, ['quiet'], ['quiet']]);
+  assert.equal(sent('smart_plus_create_campaign').length, 0);
+});
+
+test('one TikTok turned down, one with another video since, and one nobody can tell are not offered', async () => {
+  await ranAndOver({ state: 'rejected' });
+  assert.deepEqual(await again(), []);
+  await assert.rejects(go({ ...SIGNUPS, hooks: ['quiet'] }), /Choose at least one version to advertise\./);
+
+  rmSync(inLaunch(), { recursive: true, force: true });
+  savePlan(QUIET);
+  film('quiet');
+  await ranAndOver({ label: null, say: null });
+  assert.deepEqual(await again(), []);
+
+  // The same name ran twice, with another video each time: there is one copy, the last one's.
+  rmSync(inLaunch(), { recursive: true, force: true });
+  savePlan(QUIET);
+  film('quiet');
+  await ranAndOver();
+  savePlan({ ...QUIET, place: 'A beach at night.' }, GARAGE);
+  film('quiet', 9);
+  const { made } = await go({ ...SIGNUPS, hooks: ['quiet'] });
+  assert.deepEqual([made.again, made.videos.quiet], [undefined, studio.madeVideos().find((video) => video.hook === 'quiet').version_hash]);
+  rmSync(out('quiet.mp4'));
+  rmSync(out('quiet.json'));
+  savePlan(GARAGE);
+  assert.deepEqual(await again(), [], 'the copy is of the one that never ran');
+});
+
+test('it never becomes a public post', async () => {
+  await ranAndOver();
+  const seen = [];
+  await assert.rejects(go({ ...PLAIN, mode: 'post', hooks: ['quiet'] }, {}, seen), /An ad that ran before can run again only as an ad, not as a post\./);
+  assert.deepEqual(seen.filter((item) => /create|upload/.test(`${item.tool} ${item.action}`)), []);
+});
+
+test('of an ad made in TikTok Ads Manager, what it runs with is written down when it is read, and nothing of one made here', async () => {
+  const { made } = await go(SIGNUPS);
+  const answer = (row) => ({ smart_plus_list_ads: () => ({ ads: [{ smart_plus_ad_id: made.ads.quiet.id, operation_status: 'ENABLE', secondary_status: 'AD_STATUS_DELIVERY_OK', ...row }] }) });
+  const read = (row) => launch.refresh({ fetchImpl: uploadPost([], answer(row)) });
+  const creative = (video_id, web_uri) => ({ creative_info: { aigc_disclosure_type: 'SELF_DISCLOSURE', video_info: { video_id }, image_info: [{ web_uri }] } });
+  let now = await read({ ad_text_list: [{ ad_text: 'The phone stopped ringing.' }], creative_list: [creative('v-9', 'cover-9')] });
+  assert.deepEqual(['text' in now.ads.quiet, now.creatives.quiet.video_id], [false, 'v-1']);
+
+  // Put there by hand, OpenAdStudio knew only its name and its page.
+  const { ai_label: _, ...bare } = now.ads.quiet;
+  writeJson(inLaunch('launch.json'), { ...now, creatives: {}, videos: {}, ads: { quiet: { ...bare, own_video: true } } });
+  now = await read({ ad_text_list: [{ ad_text: 'Its own words.' }], creative_list: [creative('v-9', 'cover-9')] });
+  assert.deepEqual([now.ads.quiet.text, now.ads.quiet.ai_label, now.creatives.quiet], ['Its own words.', true, { video: `ad-${now.ads.quiet.id}`, video_id: 'v-9', image_id: 'cover-9' }]);
+  // With several of a thing TikTok does not say which one it shows, and neither is one taken for it.
+  writeJson(inLaunch('launch.json'), { ...now, creatives: {}, ads: { quiet: { ...bare, own_video: true } } });
+  now = await read({ ad_text_list: [{ ad_text: 'One.' }, { ad_text: 'Two.' }], creative_list: [creative('v-9', 'cover-9'), creative('v-8', 'cover-8')] });
+  assert.deepEqual(['text' in now.ads.quiet, now.creatives.quiet], [false, undefined]);
+});

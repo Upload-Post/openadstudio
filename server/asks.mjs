@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { called, countriesSaid, filmPlan, lastDayOf, launchSettings, maybeOut, moneyOf, nameOf, pageOf, short, whereOf } from './agent.mjs';
+import { called, countriesSaid, filmPlan, lastDayOf, launchSettings, maybeOut, moneyOf, nameOf, short, whereOf } from './agent.mjs';
 import { filmsAreIn } from './cloud/routes.mjs';
 import { cloud, currentWorkspace, getSecret, home, readJson, readSettings, writeJson } from './config.mjs';
 import { countedBy, kindOf } from './conversions.mjs';
@@ -327,12 +327,12 @@ async function price(spec, ws) {
   }
 
   if (spec.what === 'publish') {
-    if (!launch.videos.length) throw new UserError('There is no finished video of the scenes as they are now. Make one first.');
+    if (!ads.launchable(launch, spec.launch.scenes ?? made?.again).length) throw new UserError('There is no finished video of the scenes as they are now. Make one first.');
     // What would be refused once it starts is refused here, before anybody is asked for a yes.
     const settle = (conversion) => {
       const wanted = launchSettings({ ...state, options, conversion, cloud: cloud(), workspace: { inputs: readInputs(ws) } }, spec.launch);
       const currency = options.accounts?.find((item) => item.id === wanted.advertiser_id)?.currency;
-      const { settings, problems } = ads.normalizeSettings(wanted, { videos: launch.videos, plan: launch.plan, currency, counts: kindOf(conversion) });
+      const { settings, problems } = ads.normalizeSettings(wanted, { videos: ads.launchable(launch, wanted.hooks), plan: launch.plan, currency, counts: kindOf(conversion) });
       if (problems.length) throw new UserError(problems[0]);
       return { wanted, currency, settings, counts: kindOf(conversion) };
     };
@@ -436,7 +436,7 @@ async function price(spec, ws) {
     const offer = ads.offerAdd({ launch: made, hook: spec.hook, ...(spec.days ? { days: spec.days } : {}), ...(spec.daily ? { daily: spec.daily } : {}) });
     // It says what the plan of its video says now or, made already by a try that stopped halfway, what it was made with (launch.mjs addAd).
     const now = launch.add?.[spec.hook];
-    const says = made.ads[spec.hook] && !now ? whereOf(made, spec.hook) : { shown_in: countriesSaid(made.settings.countries), page: pageOf(now?.page ?? made.settings.landing_url), text: now?.text ?? made.settings.ad_text };
+    const says = made.ads[spec.hook] && !now ? whereOf(made, spec.hook) : { shown_in: countriesSaid(made.settings.countries), page: ads.pageOf(now?.page ?? made.settings.landing_url), text: now?.text ?? made.settings.ad_text };
     return {
       what: 'add_ad',
       title: `Add ${name(spec.hook)} to your ads`,

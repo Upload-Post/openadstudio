@@ -2,7 +2,7 @@
 // business of signups that changes to sales while its ads run, TikTok's report refused, and a pixel that never heard one.
 // The panel is the real one, in this process, asked as an agent does; Upload-Post and TikTok are scripts/fake-services.mjs.
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -145,6 +145,9 @@ test('its next campaign looks for sales, once TikTok hears them, and the one bef
 
   world.pixel({ id: 'ana', event: 'Purchase', value: 49.9, currency: 'EUR' });
   assert.match(await tell('conversion', { action: 'check' }), /^TikTok hears each sale: \d+ from the page in 30 days/);
+  // Turned on again the best of them would go on looking for signups: a new one is offered, with that video.
+  const { best } = resultsState().decision;
+  assert.match(await tell('status'), new RegExp(`^NEXT: .* is the best ad, at €[\\d.]+ a signup, and it is off\\. Its campaign only looks for signups, and they want sales now\\. .*nothing is spent\\. Call: launch \\{"scenes":\\["${best}"\\],"goal":"results"\\}$`, 'm'));
   const old = onDisk('launch/launch.json').id;
   assert.match(await done('launch', { goal: 'results' }), /is done\./);
   const made = onDisk('launch/launch.json');
@@ -302,4 +305,84 @@ test('any other ad to keep that costs more than they would pay says so too: the 
   assert.deepEqual([call().rows.two.say, call().rows.two.dear, 'dear' in call().rows.one], ['keep', 25, false], 'the other costs 29');
   setConversion({ most: 29 });
   assert.equal('dear' in call().rows.two, false, 'just what they would pay');
+});
+
+test('the best ad of before goes again by its id, though its scene is in no plan: with its words, its page and whoever never saw it', async () => {
+  await afresh(true);
+  assert.match(await done('launch', { scenes: ['quiet-phone'], ad_text: 'Its own words.', landing_url: `${BOOKINGS.url}calls/` }), /is done\./);
+  const first = atTikTok('quiet-phone');
+  await tell('turn_on', {});
+  world.pass(60);
+  await tell('status');
+  await page('POST', '/api/results/read');
+  await tell('turn_off', { ads: ['quiet-phone'] });
+  // Its scene leaves the plan, with the video that was made of it.
+  const plan = onDisk('creative/plan.json');
+  writeFileSync(join(folder, 'creative/plan.json'), JSON.stringify({ ...plan, hooks: plan.hooks.filter((hook) => hook.id !== 'quiet-phone') }));
+  for (const name of readdirSync(join(folder, 'creative/out'))) if (name.startsWith('quiet-phone')) rmSync(join(folder, 'creative/out', name));
+
+  assert.match((await use('launch', { scenes: ['nobody'] })).text, /^“?nobody”? is not a finished video of the scenes as they are now\. There is: garage\. These ran before and can run again: quiet-phone\.$/);
+  await tell('conversion', { action: 'set', kind: 'purchase', most: 40 });
+  world.pixel({ id: 'ana', event: 'Purchase', value: 49.9, currency: 'EUR' });
+  await tell('conversion', { action: 'check' });
+  assert.match(await tell('status'), /^NEXT: .*Its campaign only looks for signups, and they want sales now\. .*Call: launch \{"scenes":\["quiet-phone"\],"goal":"results"\}$/m);
+
+  const had = theirs().library.length;
+  assert.match(await done('launch', { scenes: ['quiet-phone'], goal: 'results', daily_budget: 40, days: 7 }), /is done\./);
+  const made = onDisk('launch/launch.json');
+  const { ad, group } = atTikTok('quiet-phone');
+  assert.notEqual(ad.campaign_id, first.ad.campaign_id);
+  assert.deepEqual([made.settings.ad_text, made.settings.landing_url, made.settings.hooks, made.again, made.counts], ['Its own words.', `${BOOKINGS.url}calls/`, ['quiet-phone'], ['quiet-phone'], 'purchase']);
+  assert.deepEqual([group.optimization_event, group.budget], ['SHOPPING', 40]);
+  assert.deepEqual(group.targeting_spec.excluded_audience_ids, first.group.targeting_spec.excluded_audience_ids, 'who had signed up is still not shown it');
+  assert.equal(theirs().library.length, had, 'nothing is uploaded again');
+  assert.equal(ad.operation_status, 'DISABLE');
+  assert.match(await tell('status'), /^NEXT: .*turn it on, up to €280\./m);
+});
+
+test('with no video of the plan made, an ad that goes again is finished and turned on before the next one is made', async () => {
+  await tell('turn_off', { ads: ['quiet-phone'] }).catch(() => {});
+  launches.startOver();
+  const plan = onDisk('creative/plan.json');
+  for (const name of readdirSync(join(folder, 'creative/out'))) if (/^[a-z-]+\.(mp4|json|jpg)$/.test(name)) rmSync(join(folder, 'creative/out', name));
+  assert.deepEqual((await launches.launchState()).videos, []);
+  assert.match((await use('launch')).text, /^There is no finished video of the scenes as they are now\. Make one first\.$/);
+
+  world.fault({ service: 'upload-post', where: 'smart_plus_create_ad', kind: 'refuse', status: 400, code: 'tiktok_ads_error', message: 'Not today' });
+  const began = await tell('launch', { scenes: ['quiet-phone'], goal: 'results', daily_budget: 40, days: 7, ad_text: 'Its own words.' });
+  await use('wait', JSON.parse(/Call: wait (\{"run":"[^"]+"\})/.exec(began)[1]));
+  const stopped = onDisk('launch/launch.json');
+  assert.deepEqual([stopped.status, stopped.again, Object.keys(stopped.ads)], ['failed', ['quiet-phone'], []]);
+  assert.equal(plan.hooks.some((hook) => hook.id === 'quiet-phone'), false);
+  world.clear();
+
+  // It goes on with that ad, and nothing of the plan takes its place.
+  assert.match(await tell('status'), /^NEXT: The launch stopped halfway.*Call: launch$/m);
+  assert.match(await done('launch'), /is done\./);
+  const made = onDisk('launch/launch.json');
+  assert.deepEqual([made.id, made.campaign.id, made.settings.hooks, made.settings.ad_text, made.status], [stopped.id, stopped.campaign.id, ['quiet-phone'], 'Its own words.', 'paused']);
+  assert.match(await tell('status'), /^NEXT: 1 ad is ready on TikTok and paused\. .*up to €280\..*Call: turn_on$/m);
+  await tell('turn_on', {});
+  world.pass(1);
+  // Once it runs the next one is written or filmed meanwhile, as ever.
+  assert.doesNotMatch(await tell('status'), /^NEXT: .*stopped halfway/m);
+});
+
+test('the best ad that the plan still has goes into the new campaign without whoever it was never shown to', async () => {
+  await afresh(true);
+  assert.match(await done('launch', { scenes: ['quiet-phone'] }), /is done\./);
+  const left = atTikTok('quiet-phone').group.targeting_spec.excluded_audience_ids;
+  assert.equal(left.length, 1);
+  await tell('turn_on', {});
+  world.pass(60);
+  await page('POST', '/api/results/read');
+  await tell('turn_off', { ads: ['quiet-phone'] });
+  await tell('conversion', { action: 'set', kind: 'purchase', most: 40 });
+  world.pixel({ id: 'ana', event: 'Purchase', value: 49.9, currency: 'EUR' });
+  await tell('conversion', { action: 'check' });
+  assert.match(await tell('status'), /Call: launch \{"scenes":\["quiet-phone"\],"goal":"results"\}$/m);
+  assert.match(await done('launch', { scenes: ['quiet-phone'], goal: 'results' }), /is done\./);
+  const { group } = atTikTok('quiet-phone');
+  assert.deepEqual([group.optimization_event, group.targeting_spec.excluded_audience_ids], ['SHOPPING', left]);
+  assert.equal(onDisk('launch/launch.json').again, undefined, 'it is a video of the plan');
 });

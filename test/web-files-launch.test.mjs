@@ -3,7 +3,7 @@
 // and what an ad runs with is kept. Upload-Post and TikTok are the stand-ins of scripts/fake-services.mjs, which fetch what
 // they are given and say what came.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -197,6 +197,40 @@ test('a video is put beside the ads that run from the store too, and what works 
   await files.dropKept(launch.ownVideoFile('quiet', 'mp4'));
   assert.deepEqual(ours.bestOfOurs()?.file, studio.videoFile('quiet'));
 });
+
+for (const storage of ['disk', 'r2']) {
+  test(`an ad that ran goes again from the copy that is kept, which is the one that was seen on the page (${storage})`, needs, async () => {
+    await ready({ storage });
+    const { unseen } = await import('../server/cloud/routes.mjs');
+    const [pixel] = (await launch.launchOptions({ refresh: true })).pixels;
+    await launch.prepare({ settings: settings({ goal: 'signups', pixel_id: pixel.id }), pollMs: 1 });
+    await launch.start({ approved: (await launch.launchState()).all.amount });
+    await launch.pause();
+    const ran = files.kept(launch.ownVideoFile('quiet', 'mp4')).sha256;
+    // The plan is another one, and the same name is another video in it, which is not the one of the plan either.
+    save(scene('late'));
+    const [one] = (await launch.launchState()).ran;
+    assert.deepEqual([one.hook, one.sha256], ['quiet', ran]);
+    await files.dropKept(studio.videoFile('quiet'));
+    const yes = { launch: { hooks: ['quiet'] } };
+    assert.equal(unseen(yes, { quiet: ran }), null);
+    assert.match(unseen(yes, { quiet: '0'.repeat(64) }), /was made again since you opened this page/);
+
+    // Set aside first, as the page does: with days left the one there is would be the very same.
+    launch.startOver();
+    const before = library().length;
+    const made = await launch.prepare({ settings: settings({ goal: 'signups', pixel_id: pixel.id, hooks: ['quiet'] }), seen: { quiet: ran }, pollMs: 1 });
+    assert.deepEqual([made.status, made.again, library().length - before], ['paused', ['quiet'], 0]);
+    // The ad account has it no more: it leaves again, and its cover is the one that was kept with it.
+    launch.startOver();
+    const path = inLaunch('launch.json');
+    writeJson(path, { ...launch.readLaunch(), creatives: {} });
+    for (const name of readdirSync(inLaunch('history'))) writeJson(join(inLaunch('history'), name), { ...JSON.parse(readFileSync(join(inLaunch('history'), name), 'utf8')), creatives: {} });
+    await launch.prepare({ settings: settings({ goal: 'signups', pixel_id: pixel.id, hooks: ['quiet'] }), seen: { quiet: ran }, pollMs: 1 });
+    assert.deepEqual([library().length - before, library()[1]], [2, ['video', ran]]);
+    await assert.rejects(launch.prepare({ settings: settings({ goal: 'signups', pixel_id: pixel.id, hooks: ['quiet'], days: 4 }), seen: { quiet: '0'.repeat(64) }, pollMs: 1 }), /The video of .* was made again since you were asked/);
+  });
+}
 
 test('whoever draws and cuts publishes nothing', needs, async () => {
   helper();

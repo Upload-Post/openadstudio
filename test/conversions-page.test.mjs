@@ -15,7 +15,7 @@ globalThis.fetch = async (to) => {
 };
 
 const { BROKEN, NOT_HERE, openPage, wordsOf } = await import('./fixtures/web-page/page.mjs');
-const { OPTIONS, SCENES, at, standIn, waits } = await import('./fixtures/web-page/states.mjs');
+const { OPTIONS, SCENES, at, standIn, video, waits } = await import('./fixtures/web-page/states.mjs');
 const { KINDS, siteCode, wordsOf: wordsFor } = await import('../server/conversions.mjs');
 const { checkConversion, conversionState, isHeard, noteInstalled, readConversion, setConversion } = await import('../server/counting.mjs');
 const { decide } = await import('../server/decide.mjs');
@@ -501,6 +501,162 @@ test('ads that run go on counting what they were made for, whatever the business
 });
 
 // ---------------------------------------------------------------- 7. all of it
+
+// ---------------------------------------------------------------- an ad that ran, once more
+
+const past = () => new Date(Date.now() - 3_600_000).toISOString();
+const BOTH = [hearing('CompleteRegistration', 'Purchase')];
+const PEOPLE = [['80', 'Paid · canoe.example'], ['81', 'Signed up · canoe.example'], ['82', 'People like them']].map(([id, name]) => ({ id, name, people: 1200, alike: id === '82', ready: true }));
+/** Its ad of signups is over, and the plan is of another scene since: the server says how it ran, apart from the videos. */
+function itRan({ launch, creative, results }) {
+  launch.videos = [{ hook: 'garage', say: SCENES[1][2], show: SCENES[1][1], seconds: 14, kind: 'acted' }];
+  creative.videos = [{ ...video('garage'), sha256: 'b'.repeat(64) }, { ...video(FIRST), current: false, sha256: 'c'.repeat(64) }];
+  launch.ran = [{ hook: FIRST, ran: true, kind: 'acted', show: SCENES[0][1], say: SCENES[0][2], text: 'What it said there.', page: 'https://canoe.example/calls/', left_out: ['81'], sha256: 'a'.repeat(64) }];
+  launch.launch.adgroup.ends_at = past();
+  launch.ads[FIRST] = { standing: 'over', ahead: 0, daily: 20, ends_at: past(), on: { hook: FIRST, days: 3, daily: 20, currency: 'EUR', amount: 60, ends_at: past() }, more: null };
+  results.decision.more = FIRST;
+}
+async function openRan(view, how = {}) {
+  await open('running', view, { pixels: BOTH, audiences: PEOPLE, change: itRan, ...how });
+  // Put away, there is nothing on TikTok any more for this page: what is left is what it was made with.
+  server.answers['POST /api/launch/reset'] = () => {
+    const { state: all } = server;
+    Object.assign(all.launch, { launch: { ...all.launch.launch, id: '0ae217', status: 'draft', ads: {}, campaign: null, adgroup: null, live_since: null }, ads: {}, stale: true });
+    all.results = { ...all.results, results: null, decision: null };
+    return { launch: all.launch };
+  };
+}
+const value = (key) => page.one(`[data-key="${key}"]`).value;
+
+test('an ad that ran goes again alone: what it looks for is asked, and the rest is as it was', async () => {
+  await openRan('launch');
+  assert.match(page.words('main'), /This test ended/);
+  await page.press('Run it again');
+  // It is read once more before it is put away.
+  assert.deepEqual(asked(), ['POST /api/launch/refresh', 'POST /api/launch/reset']);
+  assert.match(page.words('.next-card'), /What do you want from these ads\?/);
+  await page.press('Sales');
+  await page.type('[data-key="w_most"]', '60');
+  await page.press('I want sales');
+  assert.equal(line(), 'You want sales, for €60 each at most. Change');
+  assert.deepEqual(picked('What TikTok looks for'), ['Sales | Who buys on your site']);
+  assert.deepEqual([value('l_text'), value('l_url')], ['What it said there.', 'https://canoe.example/calls/']);
+  await page.press('Set up the ads');
+  assert.match(page.words('main'), /Set up the ad, paused\?.*nothing is spent yet.*TikTok is told it is made with AI/);
+  await page.press('Yes, set it up');
+  const { body } = lastSent();
+  assert.deepEqual([body.task, body.launch.hooks, body.launch.goal, body.launch.ad_text, body.launch.landing_url], ['launch-ads', [FIRST], 'signups', 'What it said there.', 'https://canoe.example/calls/']);
+  assert.deepEqual(body.launch.excluded_ids, ['80', '81'], 'who paid, and who it was never shown to');
+  assert.deepEqual(body.seen, { [FIRST]: 'a'.repeat(64) }, 'the one that ran, not what was made of that scene since');
+});
+
+test('with another beside it the words are the ones of the plan, and nobody is left out for it', async () => {
+  await openRan('launch', { said: { kind: 'purchase', most: 60 } });
+  await page.press('Run it again');
+  assert.equal(page.all('.wants').length, 0, 'said once, it is not asked again');
+  await page.press('Choose videos');
+  assert.deepEqual(page.all('.launch-versions label').map((el) => [parts(el), el.querySelector('input').checked]), [[`The garage | “${SCENES[1][2]}”`, false], [`The quiet phone | “${SCENES[0][2]}”`, true]]);
+  assert.match(page.words('main'), /They ran before, and can run again/);
+  const tick = async (hook, on) => {
+    const box = page.one(`[data-key="l_hook_${hook}"]`);
+    box.checked = on;
+    await box.fire('change');
+  };
+  await tick('garage', true);
+  assert.deepEqual([value('l_text'), value('l_url')], ['The phone stopped ringing.', 'https://canoe.example/']);
+  await page.press('Set up the ads');
+  await page.press('Yes, set them up');
+  const { launch } = lastSent().body;
+  assert.deepEqual([launch.hooks, launch.excluded_ids], [['garage', FIRST], ['80']]);
+});
+
+test('with no video made there is still what ran before, and what was on its way goes on', async () => {
+  const bare = ({ launch, creative }) => {
+    creative.videos = [];
+    launch.videos = [];
+    creative.films[FIRST].filmed = false;
+  };
+  await openRan('launch', { said: { kind: 'purchase', most: 60 }, change: (data) => {
+    itRan(data);
+    bare(data);
+    // Put away before, and the page opened again since: nothing of the form is left.
+    Object.assign(data.launch, { launch: { ...data.launch.launch, id: '0ae217', status: 'draft', ads: {}, campaign: null, adgroup: null, live_since: null }, ads: {} });
+    Object.assign(data.results, { results: null, decision: null });
+  } });
+  assert.match(page.words('main'), /Make the videos first\..*They ran before, and can run again \| The quiet phone/);
+  await page.press('Run it again…');
+  assert.deepEqual(asked(), [], 'there is nothing on TikTok to read or to put away');
+  assert.deepEqual([value('l_text'), value('l_url')], ['What it said there.', 'https://canoe.example/calls/']);
+
+  // It stopped halfway, and then it is ready: neither waits for a scene of the plan.
+  const halfway = (status, ads) => (data) => {
+    itRan(data);
+    bare(data);
+    Object.assign(data.launch.launch, { status, again: [FIRST], live_since: null, ads: ads ? data.launch.launch.ads : {} });
+    if (!ads) data.launch.ads = {};
+    else data.launch.ads[FIRST] = { standing: 'off', ahead: 0, daily: 40, ends_at: null, on: null, more: null };
+    Object.assign(data.results, { results: null, decision: null });
+  };
+  await openRan('home', { said: { kind: 'purchase', most: 60 }, change: halfway('failed', false) });
+  assert.match(page.words('.next-card'), /The launch stopped halfway\..*Continue the launch/);
+  await page.go('launch');
+  assert.match(page.words('main'), /Launch stopped halfway/);
+  assert.doesNotMatch(page.words('main'), /Make the videos first/);
+  await openRan('home', { said: { kind: 'purchase', most: 60 }, change: halfway('paused', true) });
+  assert.match(page.words('.next-card'), /Your ads are ready.*Turn the ads on/);
+});
+
+test('one the plan still has goes again the same way: who paid is left out too, and what was chosen for signups is not taken for it', async () => {
+  const still = (data) => {
+    itRan(data);
+    data.creative.videos = [video('garage'), video(FIRST)];
+    data.launch.videos = [{ hook: FIRST, say: SCENES[0][2], show: SCENES[0][1], seconds: 14, kind: 'acted' }, ...data.launch.videos];
+    data.launch.ran = [];
+    data.launch.launch.settings.excluded_ids = ['81'];
+  };
+  const kept = () => {
+    const { state: all } = server;
+    server.answers['POST /api/launch/reset'] = () => {
+      Object.assign(all.launch, { launch: { ...all.launch.launch, id: '0ae217', status: 'draft', ads: {}, campaign: null, adgroup: null, live_since: null }, ads: {} });
+      all.results = { ...all.results, results: null, decision: null };
+      return { launch: all.launch };
+    };
+  };
+  await openRan('launch', { said: { kind: 'purchase', most: 60 }, change: still });
+  kept();
+  await page.press('Run it again');
+  await page.press('Set up the ads');
+  await page.press('Yes, set it up');
+  assert.deepEqual([lastSent().body.launch.hooks, lastSent().body.launch.excluded_ids], [[FIRST], ['80', '81']]);
+
+  // Both of the plan, looking for sales now: who signed up is just who may buy.
+  await openRan('launch', { said: { kind: 'purchase', most: 60 }, change: still });
+  kept();
+  await server.answers['POST /api/launch/reset']();
+  await page.reload('launch');
+  await page.press('1 of 2 videos');
+  const box = page.one('[data-key="l_hook_garage"]');
+  box.checked = true;
+  await box.fire('change');
+  await page.press('Set up the ads');
+  await page.press('Yes, set them up');
+  assert.deepEqual([lastSent().body.launch.hooks.length, lastSent().body.launch.excluded_ids], [2, ['80']]);
+});
+
+test('once TikTok hears sales, the best ad of a campaign of signups is offered for them, and not more of the same', async () => {
+  await openRan('improve', { said: { kind: 'purchase', most: 60 } });
+  // Nobody knows yet whether TikTok hears one: the ad goes on being what it was.
+  assert.ok(page.find('Turn The quiet phone on again'));
+  await server.answers['POST /api/conversion/check']();
+  await page.look();
+  assert.match(page.words('.guide'), /Your ads are over\..*These ads look for signups, and you want sales now\. A new campaign looks for them with the same video\. Nothing is spent until you turn it on\./);
+  await page.go('home');
+  assert.match(page.words('.next-card'), /Run The quiet phone again, for sales/);
+  await page.go('improve');
+  await page.press('Run The quiet phone again for sales…');
+  assert.deepEqual([value('l_text'), value('l_url'), page.all('.wants').length], ['What it said there.', 'https://canoe.example/calls/', 0]);
+  assert.deepEqual(picked('What TikTok looks for'), ['Sales | Who buys on your site']);
+});
 
 test('no page of it says what is missing, nor anything of one’s own computer', async () => {
   const seen = [];

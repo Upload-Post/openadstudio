@@ -979,7 +979,7 @@ export function adSteps() {
       short: 'Launch',
       done: made?.status === 'live',
       // Ads that already exist on TikTok are something to manage, with or without videos on the page.
-      blocked: made?.status === 'live' || current.length || ads ? null : BLOCKED.videos,
+      blocked: made?.status === 'live' || current.length || ads || made?.again?.length ? null : BLOCKED.videos,
       running: ['launch-ads', 'add-ad', 'put-ad'].includes(active?.task),
       last: runs.find((run) => run.task === 'launch-ads') ?? null,
       stage: anyOn(made)
@@ -1663,6 +1663,7 @@ export const toAdd = (among = state.data.launch?.waiting ?? []) => among.find((h
  *   'count'   nobody counts what these ads bring
  *   'off'     ads that cost too much for what they bring (`off`), with what that `saves`
  *   'more'    the best ad is off, over or ends soon (`more`: { hook, kind, offer })
+ *   'again'   the same, but its campaign looks for another thing than what they want now: it goes into a new one (`again`)
  *   'add'     a video that is made waits (`add`)
  *   'finish'  a scene is filmed and is no ad yet, and only its free finish is missing (`finish`)
  *   'some'    TikTok counts what the others bring, and nobody what an ad that runs does (`uncounted`): it is not judged
@@ -1681,11 +1682,14 @@ export function adsCall() {
   const best = rowOf(decision?.best);
   const off = mine ? (decision?.off ?? []).map(rowOf).filter(Boolean) : [];
   const kind = isOn(decision?.more) ? 'more' : 'on';
-  const offer = mine && decision?.more ? adNow(decision.more)?.[kind] : null;
+  // More days would bring more of what these ads look for, and that is not what they want any more.
+  const other = mine && wantsOther();
+  const offer = mine && !other && decision?.more ? adNow(decision.more)?.[kind] : null;
   const more = offer ? { hook: decision.more, kind, offer } : null;
   const add = mine ? toAdd() : null;
   const finish = (mine && isFilms() && dueVersions().find((hook) => isFilmed(hook.id) && !made.ads[hook.id])?.id) || null;
   const on = mine ? Object.keys(made.ads).filter(isOn) : [];
+  const again = other && !on.length && canRunAgain(decision?.more) ? decision.more : null;
   const refused = mine ? Object.keys(made.ads).filter((hook) => adNow(hook)?.standing === 'rejected') : [];
   const rest = results.rows.filter((row) => row !== best);
   const paid = rest.reduce((sum, row) => sum + row.spend, 0) / rest.reduce((sum, row) => sum + (row.signups ?? 0), 0);
@@ -1704,13 +1708,16 @@ export function adsCall() {
     ['count', mine && results.totals.spend > 0 && results.rows.every((row) => row.signups === null)],
     ['off', off.length],
     ['more', more],
+    ['again', again],
     ['add', add],
     ['finish', finish],
     ['some', uncounted.length],
     ['none', true],
   ].find(([, yes]) => yes)[0];
-  return { is, best, others, dear, past: Boolean(dear) && !on.includes(best.hook), off, saves: decision?.saves ?? 0, more, add, finish, on, refused, wait, uncounted };
+  return { is, best, others, dear, past: Boolean(dear) && !on.includes(best.hook), off, saves: decision?.saves ?? 0, more, again, add, finish, on, refused, wait, uncounted };
 }
+/** Whether what they want now is another thing than what the ads on file look for, and TikTok can look for it. */
+const wantsOther = () => wanted().chosen && wanted().kind !== counted().kind && (wanted().kind === 'signup' || Boolean(wanted().checked?.heard));
 
 /** What is asked about ads that run and nobody counts what they bring, while that of the others is counted. */
 export const howMany = (rows) => `How many ${counted().many} ${rows.length === 1 ? 'does' : 'do'} ${listNames(rows.map((row) => row.label))} bring?`;
@@ -1794,6 +1801,7 @@ function adsFirstOf(call, made) {
   const currency = made.account?.currency ?? '';
   if (call.is === 'broke') return improveNext('Your ad account has no money', 'TikTok shows no ad until you add some.', 'See your ads');
   if (call.is === 'off') return improveNext(`Turn off ${listNames(call.off.map((row) => row.label))}`, `${call.off.length === 1 ? 'It costs too much for what it brings.' : 'They cost too much for what they bring.'}${call.saves > 0 ? ` Saves about ${money(Math.round(call.saves), currency, true)}.` : ''}`, 'See why');
+  if (call.is === 'again') return improveNext(`Run ${adName(call.again)} again, for ${wanted().many}`, `It is your best ad. ${eachOf(call, currency)}`, 'See how');
   if (call.is !== 'more') return null;
   const name = adName(call.more.hook);
   if (call.more.kind === 'more') return improveNext(`Give ${name} more days`, 'It is your best ad, and it ends soon.', 'See the price…');
@@ -1864,7 +1872,9 @@ function stepAction() {
   const coming = comingFilms(due);
   if (coming.length) return filmsCome(coming);
 
-  if (!plan || !current.length || unfinished) {
+  // An ad that goes again is no video of the plan: it is finished and turned on before the next one is made.
+  const again = Boolean(made?.again?.length && !made.live_since);
+  if (!again && (!plan || !current.length || unfinished)) {
     if (!cloud() && !creative.tools?.ok) return ffmpegAction();
     // (8) Nothing planned: the ad to follow is the one picked, else the strongest behind the first idea.
     if (!plan) {
@@ -2366,7 +2376,13 @@ function scriptsHere(hooks) {
   return Object.keys(keys).length ? { scripts: keys } : {};
 }
 const launchHere = () => (cloud() && state.data.launch.launch?.id ? { launch: state.data.launch.launch.id } : {});
-const seenHere = (hooks) => (cloud() ? { seen: Object.fromEntries(state.data.creative.videos.filter((video) => hooks.includes(video.hook) && video.sha256).map((video) => [video.hook, video.sha256])) } : {});
+const seenHere = (hooks) => {
+  if (!cloud()) return {};
+  // An ad that ran is seen, and goes, as it ran: whatever was made of that name since is another video.
+  const ran = state.data.launch.ran ?? [];
+  const shown = [...state.data.creative.videos.filter((video) => !ran.some((one) => one.hook === video.hook)), ...ran];
+  return { seen: Object.fromEntries(shown.filter((video) => hooks.includes(video.hook) && video.sha256).map((video) => [video.hook, video.sha256])) };
+};
 
 /** Publishes the chosen versions and builds the ads around them, paused. The user has just confirmed it, the text of a public post too. */
 export const prepareAds = (settings) => {
@@ -2465,6 +2481,25 @@ export const answerAsk = (ask, approve) =>
 
 export const checkAds = () => launchCall('refresh', '/api/launch/refresh');
 export const resetLaunch = () => launchCall('reset', '/api/launch/reset');
+/** Whether an ad can go into a new campaign: its video is on file, as it ran or as the plan has it now. */
+export const canRunAgain = (hook) => [...state.data.launch.videos, ...(state.data.launch.ran ?? [])].some((video) => video.hook === hook);
+/** The words of the plan a form was filled with: those of another are not its own. */
+export const planWords = ({ plan }) => JSON.stringify([plan?.ad_text, plan?.landing_url]);
+/**
+ * Opens the form of Launch with one ad that ran, alone: its video, and the words and the page it had. What is on TikTok
+ * stays there, off; nothing is made until they say so in the form.
+ */
+export async function runAgain(hook) {
+  // Read once more before it is put away: what TikTok says it ran with is what it goes with.
+  const there = Object.keys(state.data.launch.launch?.ads ?? {}).length > 0;
+  if (there) await checkAds();
+  const { launch } = state.data;
+  const ran = launch.ran ?? [];
+  const one = ran.find((video) => video.hook === hook);
+  Object.assign(state.forms, { l_plan: planWords(launch), l_hooks: Object.fromEntries([...launch.videos, ...ran].map((video) => [video.hook, video.hook === hook])), l_own: hook, l_text: one?.text ?? null, l_url: one?.page ?? null, l_leave: null });
+  if (there) await resetLaunch();
+  go('launch');
+}
 
 // ---- step 6: what the ads did
 

@@ -42,6 +42,7 @@ It was called OpenAds before. `bin/openads.mjs`, the `OPENADS_…` settings and 
 - **What the brain writes is untrusted**, and so is what a page, a competitor's ad or an agent says. It is coerced when it is read. A plan may only claim what is in `business.json` or in the owner's own recordings.
 - **Characters are not customers.** They never claim what they earned with the product, nor carry a customer's name or words (`agent/guides/truth-films.md`).
 - **A finished film is never deleted**, and what runs as an ad keeps its own copy of its video.
+- **An ad that ran goes again as it ran, and only by its name.** A campaign goes on looking for what it was made to look for, so the best ad needs a new one to look for sales. `launch.mjs ranBefore` gives the ones whose copy is kept, apart from the videos of the plan (`launchState().ran`), with the words, the page and the audiences left out they had. `fileToGive` says which file a name means.
 - **A competitor's ad is a structure to learn from.** Never its words, pictures, music, people or brand.
 - **One panel per data folder, one business open at a time.** Never write `'default'` as a workspace.
 - **When the page gets a step or a state, `server/agent.mjs` gets it too**, or an agent stops where the page goes on.

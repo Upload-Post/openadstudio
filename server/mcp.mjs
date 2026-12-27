@@ -62,7 +62,7 @@ export const TOOLS = [
   tool('stop', 'Stops a run at work. What fal or TikTok took already is not undone.', { run: text('The run id.') }, ['run'], safe),
   tool('film', 'Films written scenes on the owner\'s fal account. COSTS MONEY: OpenAdStudio asks the owner for the yes, with the amount. Finishing a scene that is filmed already is free and asks nothing. Film one first unless the owner wants more.', { scenes: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'The ids of the scenes.' } }, ['scenes'], paid),
   tool('launch', 'Prepares the finished videos as ads on TikTok, PAUSED: nothing is spent until turn_on. Leave out what the owner did not say: it starts from their last launch. Only with public_posts does it publish on their profile, and then OpenAdStudio asks them first.', {
-    scenes: { type: 'array', items: { type: 'string' }, description: 'Which finished videos; all of them when left out.' },
+    scenes: { type: 'array', items: { type: 'string' }, description: 'Which finished videos; all of them when left out. An ad that ran before can run again by its id, with the words and the page it had.' },
     daily_budget: { type: 'number', description: 'The budget a day in the ad account\'s currency, if the owner said one.' },
     days: { type: 'integer', description: 'How many days, if the owner said it.' },
     countries: { type: 'array', items: { type: 'string' }, description: 'Two-letter codes, if the owner said where.' },

@@ -10,7 +10,7 @@ import { ROOT, cloud, currentWorkspace, home, readJson, readSettings, updateSett
 import { uploadPostWho } from '../connections.mjs';
 import { kept, lateAt, linkTo, sweepLate } from '../files.mjs';
 import { filmThere, mayRunThere, numbersThere, recordsThere, refreshThere, resultsThere } from '../elsewhere.mjs';
-import { ownVideoFile, readAccount, readLaunch, refresh, standingOf } from '../launch.mjs';
+import { fileToGive, ownVideoFile, readAccount, readLaunch, refresh, standingOf } from '../launch.mjs';
 import { OAUTH, falOAuth, uploadPostOAuth } from '../oauth.mjs';
 import { fetchResults, readResults } from '../results.mjs';
 import { busyRun } from '../runs.mjs';
@@ -95,7 +95,7 @@ function drawingOf(id) {
 export function unseen(options, seen) {
   if (!seen || typeof seen !== 'object') return null;
   const hooks = options.add ? [options.add.hook] : Array.isArray(options.launch?.hooks) ? options.launch.hooks : [];
-  const other = hooks.find((hook) => typeof seen[hook] === 'string' && kept(studio.videoFile(hook) ?? '')?.sha256 !== seen[hook]);
+  const other = hooks.find((hook) => typeof seen[hook] === 'string' && kept(fileToGive(hook) ?? '')?.sha256 !== seen[hook]);
   return other ? `The video of ${other} was made again since you opened this page. Look at it first.` : null;
 }
 

@@ -7,7 +7,7 @@
 // Once the ads exist the page is the campaign itself, all of it in view (the owner asked for that: nothing
 // folded under 'Details'): where it stands and what it may spend, each version with its video, the terms.
 
-import { BLOCKED, BUSY, adById, adNow, anyOn, askForCode, capital, checkAds, checkHeard, cloud, codeIsOn, competitorName, connectAds, copyText, counted, createAudience, createPixel, failureText, fmtDay, fmtEnd, fmtTime, go, h, hears, hostOf, isFilms, isLive, keptText, launchNow, link, loadLaunchOptions, lockFor, nextAction, openRun, pauseAds, plural, postsOf, prepareAds, refreshSoon, render, requested, resetLaunch, saveWanted, signIn, spentOf, state, turnOnAds, mostOf, optionsAreOld, perDay, adState, isOn, isOver, lastDay, testDays, toAdd, videosInTest, wanted, yesOr } from '../core.js';
+import { BLOCKED, BUSY, adById, adNow, anyOn, askForCode, canRunAgain, capital, checkAds, checkHeard, cloud, codeIsOn, competitorName, connectAds, copyText, counted, createAudience, createPixel, failureText, fmtDay, fmtEnd, fmtTime, go, h, hears, hostOf, isFilms, isLive, keptText, launchNow, link, loadLaunchOptions, lockFor, nextAction, openRun, pauseAds, planWords, plural, postsOf, prepareAds, refreshSoon, render, requested, resetLaunch, runAgain, saveWanted, signIn, spentOf, state, turnOnAds, mostOf, optionsAreOld, perDay, adState, isOn, isOver, lastDay, testDays, toAdd, videosInTest, wanted, yesOr } from '../core.js';
 import { ask, button, foldRow, locked, money, nextCard, pageHead, playVideo, tag } from '../parts.js';
 import { askedBox } from './create.js';
 import { networksOnLaunch } from './networks.js';
@@ -58,8 +58,9 @@ window.addEventListener('focus', () => {
   else if (!state.launch.loading) loadLaunchOptions(true);
 });
 
-/** What a finished video is called here: a filmed scene by its name, any other by its number among the ones made. */
-const videoName = (video, all) => (video.kind === 'acted' && video.show ? video.show : `Version ${all.indexOf(video) + 1}`);
+/** What a video is called here: a filmed scene, or an ad that ran (`ran`), by its name; any other by its number among the ones made. */
+const hasName = (video) => Boolean((video.kind === 'acted' || video.ran) && video.show);
+const videoName = (video, all) => (hasName(video) ? video.show : `Version ${all.indexOf(video) + 1}`);
 
 /** A text field of this page: it redraws as you type, because the total beside it depends on it. */
 function input(label, key, { placeholder, mode, disabled, wide = false } = {}) {
@@ -89,13 +90,15 @@ function seed(data, options) {
   const forms = state.forms;
   const saved = data.launch && !data.stale ? data.launch.settings : null;
   // The text and the page of a plan are not those of the next one.
-  const plan = JSON.stringify([data.plan?.ad_text, data.plan?.landing_url]);
+  const plan = planWords(data);
   if (forms.l_plan !== plan) Object.assign(forms, { l_plan: plan, l_text: null, l_url: null });
-  const hooks = data.videos.map((video) => video.hook);
+  // An ad that ran goes only when it is ticked, or was in the launch that goes on.
+  const hooks = data.videos.filter((video) => !video.ran).map((video) => video.hook);
+  const again = (saved && data.launch.again) || [];
   // What the business counts was said, or TikTok began to hear it, after the form was filled: what goes with it is chosen again.
   const counts = options && wanted().chosen ? `${wanted().kind} ${Boolean(options.pixels?.some(hears))}` : (forms.l_counts ?? null);
   if (counts !== (forms.l_counts ?? null)) Object.assign(forms, { l_counts: counts, l_goal: null, l_leave: null, l_pixel: null });
-  if (!forms.l_hooks || hooks.some((hook) => !(hook in forms.l_hooks))) forms.l_hooks = Object.fromEntries(hooks.map((hook) => [hook, saved ? saved.hooks.includes(hook) : true]));
+  if (!forms.l_hooks || hooks.some((hook) => !(hook in forms.l_hooks))) forms.l_hooks = Object.fromEntries([...hooks.map((hook) => [hook, saved ? saved.hooks.includes(hook) : true]), ...again.map((hook) => [hook, true])]);
   forms.l_countries ??= (saved?.countries ?? marketCodes(state.data.workspace.inputs?.market)).join(', ');
   forms.l_days ??= String(saved?.days ?? data.limits.days);
   forms.l_url ??= saved?.landing_url ?? data.plan?.landing_url ?? '';
@@ -111,12 +114,16 @@ function seed(data, options) {
   const account = options && (options.accounts.find((item) => item.id === forms.l_account) ?? options.accounts.find((item) => item.id === saved?.advertiser_id) ?? options.accounts.find((item) => item.default) ?? options.accounts[0] ?? null);
   const usual = String((!account || account.id === saved?.advertiser_id ? saved?.daily_budget : null) ?? limitsOf(data, account).daily ?? '');
   if ((forms.l_budget ?? forms.l_usual) === forms.l_usual) Object.assign(forms, { l_budget: usual, l_usual: usual });
-  if (saved?.excluded_ids) forms.l_leave ??= Object.fromEntries(saved.excluded_ids.map((id) => [id, true]));
+  // One that goes again, alone, is not shown to who it was not shown to, whatever it looks for now. Else what was chosen for
+  // ads that looked for another thing says nothing of these.
+  const own = data.videos.find((video) => video.hook === forms.l_own);
+  const left = (own?.ran ? own.left_out : own && saved?.excluded_ids) || [];
+  if (saved?.excluded_ids && !own?.ran && counted().kind === wanted().kind) forms.l_leave ??= Object.fromEntries(saved.excluded_ids.map((id) => [id, true]));
   if (!options) return;
   // What TikTok looks for: what the business counts once TikTok hears it through a pixel of the account, else clicks.
   forms.l_goal ??= options.pixels?.some(hears) ? 'signups' : 'clicks';
   // Left out: who already did it or pays, as the audiences OpenAdStudio names them ("Signed up · …", "Paid · …").
-  if (options.audiences && !forms.l_leave) forms.l_leave = Object.fromEntries(options.audiences.filter((item) => !item.alike && item.ready && [didIt(), 'Paid'].some((who) => item.name.startsWith(`${who} · `))).map((item) => [item.id, true]));
+  if (options.audiences && !forms.l_leave) forms.l_leave = Object.fromEntries(options.audiences.filter((item) => !item.alike && item.ready && (left.includes(item.id) || [didIt(), 'Paid'].some((who) => item.name.startsWith(`${who} · `)))).map((item) => [item.id, true]));
   // The pixel that counts them: the one chosen before, else one that already hears them, else one in use, else the newest.
   // '' is the owner saying "do not count".
   if (options.pixels?.length && !(forms.l_pixel === '' || options.pixels.some((item) => item.id === forms.l_pixel))) forms.l_pixel = (options.pixels.find((item) => item.id === saved?.pixel_id) ?? options.pixels.find(hears) ?? options.pixels.find((item) => item.active) ?? options.pixels[0]).id;
@@ -174,6 +181,7 @@ function readForm(data, options) {
   const limits = limitsOf(data, accountOf(options));
   const problems = [];
   if (!settings.hooks.length) problems.push('Pick at least one video.');
+  if (settings.mode === 'post' && data.videos.some((video) => video.ran && settings.hooks.includes(video.hook))) problems.push('An ad that ran before can run again only as an ad, not as a post.');
   if (results && !pixel) problems.push(`Choose the pixel that counts your ${wanted().many}: TikTok looks for them through it.`);
   else if (results && wanted().kind !== 'signup' && !hears(pixel)) problems.push(`TikTok has not heard a ${wanted().one} through “${pixel.name}”. Choose the pixel that has.`);
   if (!settings.countries.length || settings.countries.some((code) => !/^[A-Z]{2}$/.test(code))) problems.push('Use country codes: US, GB, ES.');
@@ -422,13 +430,14 @@ const openWanted = (open) => () => {
 /**
  * What comes before the budget, one thing at a time: what these ads are for, asked before the first launch; the code that
  * tells TikTok of each one, on the owner's site; and TikTok hearing it. Null when nothing does. An account whose pixel
- * already counts signups is asked nothing: its page is as it was before there was anything else to count.
+ * already counts signups is asked nothing: its page is as it was before there was anything else to count. Only an ad that
+ * goes again asks it, once: a new campaign is how it can look for something else.
  */
 function beforeBudget(data, options) {
   const { conversion } = state.data;
   if (!conversion) return null;
   if (state.forms.w_open) return 'ask';
-  if (!conversion.chosen) return data.launch || options.pixels?.some((item) => item.active && item.heard !== false) ? null : 'ask';
+  if (!conversion.chosen) return !state.forms.l_own && (data.launch || options.pixels?.some((item) => item.active && item.heard !== false)) ? null : 'ask';
   // Upload-Post may not be able to say which pixels there are: then nothing can be looked for but clicks.
   if (!options.pixels || options.pixels.some(hears) || state.forms.l_meanwhile) return null;
   return conversion.installed && !state.forms.w_code ? 'wait' : 'code';
@@ -667,42 +676,54 @@ function card(base, { title, line = null, button: press = null, href = null, lin
  * the ads, which are numbered in their launch). Only ours are pictured on this page.
  */
 function posters(videos, all = null) {
-  const numbered = (video) => all && video.kind !== 'acted';
+  const numbered = (video) => all && !hasName(video);
   return h(
     'div',
     { class: 'launch-posters' },
-    videos.map((video) => h('span', { class: 'launch-poster' }, h('img', { src: `/creative/${video.hook}.jpg`, alt: numbered(video) ? videoName(video, all) : (video.show ?? video.say), decoding: 'async' }), numbered(video) ? h('span', { class: 'launch-num', 'aria-hidden': 'true' }, String(all.indexOf(video) + 1)) : null))
+    videos.map((video) => h('span', { class: 'launch-poster' }, h('img', { src: `${video.ran ? '/launch/video' : '/creative'}/${video.hook}.jpg`, alt: numbered(video) ? videoName(video, all) : (video.show ?? video.say), decoding: 'async' }), numbered(video) ? h('span', { class: 'launch-num', 'aria-hidden': 'true' }, String(all.indexOf(video) + 1)) : null))
   );
 }
 
-/** The tick boxes behind 'Choose videos': each version with its opening. */
+/** An ad that ran goes with the words, the page and whoever was left out it had when it goes alone; with any other, as the plan. */
+function wordsOfOwn(videos) {
+  const { forms } = state;
+  const [one, ...more] = videos.filter((video) => forms.l_hooks[video.hook]);
+  const own = one?.ran && !more.length ? one : null;
+  if (own) Object.assign(forms, { l_own: own.hook, l_text: own.text ?? forms.l_text, l_url: own.page ?? forms.l_url, l_leave: null });
+  else if (forms.l_own) Object.assign(forms, { l_own: null, l_text: null, l_url: null, l_leave: null });
+}
+
+const nameAndLine = (video, all) => [h('strong', null, videoName(video, all)), video.say ? h('span', { class: 'launch-say' }, `“${video.say}”`) : null];
+const ranList = (ran, row) => [h('h3', { class: 'lbl' }, 'They ran before, and can run again'), h('ul', { class: 'launch-versions' }, ran.map(row))];
+
+/** The tick boxes behind 'Choose videos': each version with its opening, and then the ads that ran and can run again. */
 function versions(videos, lockedNow) {
-  return h(
-    'ul',
-    { class: 'launch-versions' },
-    videos.map((video) =>
+  const row = (video) =>
+    h(
+      'li',
+      null,
       h(
-        'li',
+        'label',
         null,
-        h(
-          'label',
-          null,
-          h('input', {
-            type: 'checkbox',
-            'data-key': `l_hook_${video.hook}`,
-            checked: Boolean(state.forms.l_hooks[video.hook]),
-            disabled: lockedNow,
-            onchange: (event) => {
-              state.forms.l_hooks[video.hook] = event.target.checked;
-              render();
-            },
-          }),
-          h('strong', null, videoName(video, videos)),
-          h('span', { class: 'launch-say' }, `“${video.say}”`)
-        )
+        h('input', {
+          type: 'checkbox',
+          'data-key': `l_hook_${video.hook}`,
+          checked: Boolean(state.forms.l_hooks[video.hook]),
+          disabled: lockedNow,
+          onchange: (event) => {
+            state.forms.l_hooks[video.hook] = event.target.checked;
+            wordsOfOwn(videos);
+            render();
+          },
+        }),
+        nameAndLine(video, videos)
       )
-    )
-  );
+    );
+  const [made, ran] = [videos.filter((video) => !video.ran), videos.filter((video) => video.ran)];
+  return [
+    made.length ? h('ul', { class: 'launch-versions' }, made.map(row)) : null,
+    ran.length ? ranList(ran, row) : null,
+  ];
 }
 
 /** The form, or the question before the posts go out, which takes its place. */
@@ -777,6 +798,8 @@ function formCard(data, options, ready, made, base) {
 
   const choice = options.profiles.length > 1 || options.accounts.length > 1;
   const chosen = data.videos.filter((video) => state.forms.l_hooks[video.hook]);
+  const fresh = data.videos.filter((video) => !video.ran);
+  const some = chosen.length < fresh.length && !chosen.some((video) => video.ran);
   const total = problems.length
     ? h('p', { class: 'bad-text launch-problem' }, problems[0])
     : h('div', { class: 'launch-total' }, h('strong', null, `Up to ${money(ceiling, currency, true)}`), h('span', null, `${money(settings.daily_budget, currency, true)} a day · ${plural(settings.days, 'day')} · ends ${fmtDay(plusDays(settings.days - 1))}`));
@@ -799,7 +822,7 @@ function formCard(data, options, ready, made, base) {
             ['ad', 'Ad only', 'Not on your profile'],
             ['post', 'Also a post', 'Public on your profile first'],
           ]),
-      h('div', { class: 'launch-row' }, posters(chosen, data.videos), posting ? tag('AI-generated') : null, data.videos.length > 1 ? quietButton(chosen.length === data.videos.length ? 'Choose videos' : `${chosen.length} of ${plural(data.videos.length, 'video')}`, flip('launch-videos')) : null),
+      h('div', { class: 'launch-row' }, posters(chosen, data.videos), posting ? tag('AI-generated') : null, data.videos.length > 1 ? quietButton(some ? `${chosen.length} of ${plural(fresh.length, 'video')}` : 'Choose videos', flip('launch-videos')) : null),
       state.open.has('launch-videos') && data.videos.length > 1 ? versions(data.videos, Boolean(active)) : null,
       h(
         'div',
@@ -1042,13 +1065,16 @@ function adsBody(data, made, base, { earlier = false } = {}) {
   // They can be turned on again until something else is launched: said, so nobody looks for them here afterwards.
   const said = earlier ? 'Nothing is being spent. A new launch takes their place on this page; on TikTok they stay as they are.' : line;
 
+  // The one worth running again: the only one, or the best by the numbers of these ads. With neither, they choose in the form.
+  const { results, decision } = state.data.results;
+  const best = [count === 1 ? Object.keys(made.ads)[0] : results?.launch_id === made.id ? decision?.best : null].find(canRunAgain);
   const refresh = quietButton('Refresh', () => checkAds(), state.busy.has('launch:refresh'));
   const actions = live
     ? [button('Pause the ads', () => pauseAds(), { busy: state.busy.has('launch:pause') }), refresh]
     : ended && earlier
       ? []
       : ended
-      ? [button('Run it again', () => resetLaunch(), { tone: base.ink ? 'primary' : '', busy: state.busy.has('launch:reset'), disabled: busy })]
+      ? [button(best && count > 1 ? `Run ${nameOf(made.ads[best], settings.hooks.indexOf(best))} again` : 'Run it again', () => (best ? runAgain(best) : resetLaunch()), { tone: base.ink ? 'primary' : '', busy: state.busy.has('launch:reset'), disabled: busy })]
       : !all
       ? // Each was turned off by itself, so turning them all on wakes none: they are turned on one by one.
         [button('Choose which to turn on…', () => go('improve')), refresh]
@@ -1126,8 +1152,11 @@ export function launch() {
   // While the footage is read the server counts no video as made yet; the ones the last production made are the ones to launch,
   // as the card on every page already says.
   const videos = data.videos.length ? data.videos : videosInTest().map((video) => ({ hook: video.hook, say: video.say, show: video.show, seconds: video.seconds, kind: video.kind }));
-  const form = { ...data, videos, reading: !data.videos.length && videos.length > 0 };
-  const wantsOptions = connected && videos.length > 0 && !hasAds;
+  const ran = (data.ran ?? []).filter((video) => !videos.some((one) => one.hook === video.hook));
+  const form = { ...data, videos: [...videos, ...ran], reading: !data.videos.length && videos.length > 0 };
+  // With no video made there is nothing to launch, unless an ad that ran was chosen to run again, or was on its way.
+  const something = videos.length > 0 || ran.some((video) => state.forms.l_hooks?.[video.hook] || made?.again?.includes(video.hook));
+  const wantsOptions = connected && something && !hasAds;
   // Asked after this page is drawn, not while: the answer redraws it.
   const old = optionsAreOld();
   if (wantsOptions && (!box.options || old) && !box.loading && !box.error) setTimeout(() => loadLaunchOptions(old), 0);
@@ -1166,7 +1195,7 @@ export function launch() {
   if (running || hasAds) state.forms.l_form = false;
   if (running) return page('publish', h('p', { class: 'fine launch-leave' }, 'You can leave this page.'));
   if (hasAds) return page(made.status === 'live' || isOver(made) ? null : 'turn', waitingCard(form, made, base), adsBody(form, made, base));
-  if (!videos.length) return h('div', { class: 'page launch-page' }, pageHead({ eyebrow: 'Step 5 of 6', title: 'Launch the ads' }), locked(lockFor('launch') ?? { sentence: BLOCKED.videos, label: 'Go to Create', view: 'create' }));
+  if (!something) return h('div', { class: 'page launch-page' }, pageHead({ eyebrow: 'Step 5 of 6', title: 'Launch the ads' }), locked(lockFor('launch') ?? { sentence: BLOCKED.videos, label: 'Go to Create', view: 'create' }), ran.length ? ranList(ran, (video) => h('li', { class: 'launch-past' }, nameAndLine(video, ran), quietButton('Run it again…', () => runAgain(video.hook), state.busy.size > 0))) : null);
 
   const resumeAsked = state.forms.launch_confirm === 'prepare' || state.forms.l_form;
   if (stopped && (stopped.campaign?.id || !resumeAsked)) return page('publish', stoppedCard(stopped, lastRun && ['failed', 'cancelled'].includes(lastRun.status) ? lastRun : null, base));

@@ -12,7 +12,7 @@ import { falOAuth } from './oauth.mjs';
 import { checkJudge, judgeNotes, prepareJudging } from './judge.mjs';
 import { warmStills } from './posters.mjs';
 import { checkTake, clearTake, keepTake } from './record.mjs';
-import { addAd, checkAdd, currencyOf, launchState, normalizeSettings, otherSince, prepare, readLaunch } from './launch.mjs';
+import { addAd, checkAdd, currencyOf, launchState, launchable, normalizeSettings, otherSince, prepare, readLaunch } from './launch.mjs';
 import { checkPut, putThere, scenesThere } from './elsewhere.mjs';
 import { AD_NETWORKS } from './networks.mjs';
 import { bestOfOurs, layOutOurs, oursNote } from './ours.mjs';
@@ -317,9 +317,10 @@ export const TASKS = {
     started: 'Preparing the ads on TikTok.',
     ready: async (workspace, options) => {
       const state = await launchState();
-      if (!state.videos.length) return 'Make the videos first.';
-      const { settings, problems } = normalizeSettings(options?.launch, { videos: state.videos, plan: state.plan, counts: kindNow(), currency: currencyOf(options?.launch?.advertiser_id, state.launch) });
-      return problems[0] ?? otherSince({ ...state, settings, ...options?.yes, launch: state.stale ? null : state.launch });
+      const videos = launchable(state, options?.launch?.hooks);
+      if (!videos.length) return 'Make the videos first.';
+      const { settings, problems } = normalizeSettings(options?.launch, { videos, plan: state.plan, counts: kindNow(), currency: currencyOf(options?.launch?.advertiser_id, state.launch) });
+      return problems[0] ?? otherSince({ ...state, videos, settings, ...options?.yes, launch: state.stale ? null : state.launch });
     },
     worker: async ({ options, signal, emit }) => {
       const { seen, caption } = options.yes ?? {};

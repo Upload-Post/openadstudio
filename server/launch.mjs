@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { copyFileSync, existsSync, renameSync } from 'node:fs';
+import { copyFileSync, existsSync, readdirSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { cloud, currentWorkspace, ensureDir, readJson, readSettings, updateSettings, writeJson } from './config.mjs';
@@ -8,8 +8,8 @@ import { checkConversion, checkedNow, isHeard, kindNow, readConversion } from '.
 import { limitsIn, mostIn } from './currency.mjs';
 import { copyKept, dropKept, kept, linkTo, openToAll } from './files.mjs';
 import { ffmpeg } from './media.mjs';
-import { isActed, leftOut } from './script.mjs';
-import { coverFile, creativeState, posterFile, videoFile } from './studio.mjs';
+import { ACTED, isActed, leftOut } from './script.mjs';
+import { coverFile, creativeState, madeVideos, posterFile, videoFile } from './studio.mjs';
 import { AI_LABEL, PIXEL_ID, TARGET_ID, UploadPostError, identityFields, refused, tiktokCallToAction, undone, unsure, withUploadPost } from './uploadpost.mjs';
 import { UserError, hostOf, readInputs, readWorkspace, safeHttpUrl, workspaceDir } from './workspace.mjs';
 
@@ -40,6 +40,8 @@ import { UserError, hostOf, readInputs, readWorkspace, safeHttpUrl, workspaceDir
  * What runs is kept: the video of each version and its still are copied to
  * `launch/videos/` as they are uploaded, and its name and first line are
  * written on its ad, so a later plan never changes what a running ad shows.
+ * That copy is also what lets an ad that ran go into a new campaign, one that
+ * looks for something else say, long after its scene left the plan (`ranBefore`).
  */
 
 /** How long a test runs. Its budget a day goes by the currency of the ad account (currency.mjs limitsIn). */
@@ -94,6 +96,8 @@ const short = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().sl
 export const MODES = ['ad', 'post'];
 /** The most TikTok takes as the text of an ad that is not built on a public post. */
 export const AD_TEXT_MAX = 100;
+/** What is said of an ad that ran and is asked for as a public post (`ranBefore`). */
+const RAN_AS_POST = 'An ad that ran before can run again only as an ad, not as a post.';
 /** TikTok's limit for the name of a pixel. */
 export const PIXEL_NAME_MAX = 40;
 
@@ -147,6 +151,14 @@ export function changeLaunch(ws, fn) {
   return launch;
 }
 
+/** The page an ad sends people to, without what `taggedUrl` adds to tell its visits apart. */
+export function pageOf(url) {
+  if (!URL.canParse(url ?? '')) return null;
+  const page = new URL(url);
+  for (const key of [...page.searchParams.keys()]) if (key.startsWith('utm_')) page.searchParams.delete(key);
+  return page.href;
+}
+
 /** The page the ad sends people to, tagged so the user's own analytics can tell the versions apart. */
 export function taggedUrl(landing, { pattern, hook, source = 'tiktok' }) {
   const url = new URL(landing);
@@ -162,7 +174,8 @@ export function taggedUrl(landing, { pattern, hook, source = 'tiktok' }) {
 
 /**
  * What the user chose, coerced, with what stops it from being used.
- * `videos` are the finished versions of the current plan, `counts` what the business counts.
+ * `videos` are the finished versions of the current plan and the ads that ran that it names (`launchable`), `counts` what
+ * the business counts.
  */
 export function normalizeSettings(raw, { videos = [], plan = null, currency = null, counts = KINDS.signup } = {}) {
   const input = raw && typeof raw === 'object' ? raw : {};
@@ -173,6 +186,8 @@ export function normalizeSettings(raw, { videos = [], plan = null, currency = nu
   if (!hooks.length) problems.push('Choose at least one version to advertise.');
 
   const mode = MODES.includes(input.mode) ? input.mode : 'ad';
+  // Its video would come out on the profile a second time.
+  if (mode === 'post' && videos.some((video) => video.ran && hooks.includes(video.hook))) problems.push(RAN_AS_POST);
   const profile = typeof input.profile === 'string' && /^[\w.@ -]{1,120}$/.test(input.profile.trim()) ? input.profile.trim() : null;
   // The TikTok account an ad account advertises as, named by its own id: an ad-only ad needs no profile then (the ad
   // account may be linked to an account that is no profile of Upload-Post's, as the owner's is).
@@ -267,8 +282,72 @@ export function otherSince({ plan, videos, settings, seen = {}, caption = null, 
   const out = (hook) => (posting ? launch?.posts?.[hook]?.item_id : launch?.ads?.[hook]?.id);
   const left = settings.hooks.filter((hook) => !out(hook));
   if (posting && left.length && caption !== null && caption !== String(plan?.caption ?? '')) return 'The text of the post changed since you were asked. Look at it first.';
-  const label = (hook) => namedIn(videos.find((item) => item.hook === hook), settings.hooks.indexOf(hook), settings.hooks.length);
-  return left.map((hook) => madeAgain(hook, videoFile(hook, ws), seen, label(hook))).find(Boolean) ?? null;
+  const video = (hook) => videos.find((item) => item.hook === hook);
+  const label = (hook) => namedIn(video(hook), settings.hooks.indexOf(hook), settings.hooks.length);
+  return left.map((hook) => madeAgain(hook, fileOf(video(hook) ?? { hook }, ws), seen, label(hook))).find(Boolean) ?? null;
+}
+
+/** Every launch there was, the one on file first and then the newest. */
+function launches(ws) {
+  const dir = join(launchDir(ws), 'history');
+  const past = existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith('.json')).map((name) => readJson(join(dir, name))) : [];
+  return [readLaunch(ws), ...past.filter((one) => one?.version === 1).sort((one, other) => String(other.created_at).localeCompare(String(one.created_at)))].filter(Boolean);
+}
+
+/**
+ * The ads that ran and can go into a new campaign as they ran, although the plan has their video no more: a campaign on
+ * TikTok goes on looking for what it was made to look for, so the best ad of one that looked for signups has to be made
+ * again to look for sales. `videos` are the finished ones of the plan, which are offered as they are.
+ *
+ * Each has the shape of one of those, with `ran`, and what it had: its words (`text`), its page, who it was never shown
+ * to (`left_out`), and what the ad account `account` has of it (`library`), so that nothing is uploaded again. Not one
+ * that TikTok turned down or has no more, nor one whose kept copy is of a later video of the same name, nor an old one
+ * that kept neither its name nor its first line: nobody could tell which it is.
+ */
+export function ranBefore(ws = currentWorkspace(), videos = []) {
+  const now = new Set(videos.map((video) => video.hook));
+  const copies = new Map();
+  const ran = new Map();
+  for (const launch of launches(ws)) {
+    for (const hook of new Set([...Object.keys(launch.ads ?? {}), ...Object.keys(launch.videos ?? {})])) {
+      const ad = launch.ads?.[hook];
+      const id = videoOf(launch, hook);
+      if (!id) continue;
+      // The last launch with that name wrote the copy: an ad before it had another video, unless it is the same one.
+      if (!copies.has(hook)) copies.set(hook, id);
+      if (now.has(hook) || ran.has(hook) || copies.get(hook) !== id || !launch.live_since || !ad?.id || !(ad.label ?? ad.say) || ['rejected', 'deleted'].includes(ad.state)) continue;
+      const file = ownVideoFile(hook, 'mp4', ws);
+      if (!file) continue;
+      const { video_id, image_id } = launch.creatives?.[hook] ?? {};
+      ran.set(hook, {
+        hook,
+        ran: true,
+        // A filmed scene says so on its ad; of one made elsewhere, TikTok says whether it is marked as made with AI.
+        ...(ad.take || 'ai_label' in ad ? { kind: ACTED } : {}),
+        show: ad.label ?? `Version ${launch.settings.hooks.indexOf(hook) + 1}`,
+        say: ad.say ?? null,
+        ...(ad.take ? { take: ad.take } : {}),
+        text: ad.text ?? launch.settings.ad_text ?? null,
+        page: pageOf(ad.url),
+        left_out: launch.settings.excluded_ids ?? [],
+        version_hash: id,
+        ...(hashOf(file) ? { sha256: hashOf(file) } : {}),
+        pattern_id: launch.pattern_id ?? null,
+        account: launch.account?.id ?? null,
+        library: video_id && image_id ? { video_id, image_id } : null,
+      });
+    }
+  }
+  return [...ran.values()];
+}
+
+/** The videos a launch may take: the finished ones of the plan and, only when it names them, ads that ran. */
+export const launchable = ({ videos, ran = [] }, hooks) => [...videos, ...ran.filter((video) => Array.isArray(hooks) && hooks.includes(video.hook))];
+
+/** The file TikTok is given of a version: the finished video of the plan, or of an ad that ran the copy kept of it. */
+export function fileToGive(hook, ws = currentWorkspace()) {
+  const videos = madeVideos(ws).filter((video) => video.current);
+  return fileOf(launchable({ videos, ran: ranBefore(ws, videos) }, [hook]).find((video) => video.hook === hook) ?? { hook }, ws);
 }
 
 /** What the Launch page shows without asking the network: the versions that can be advertised and what was already done. */
@@ -282,6 +361,8 @@ export async function launchState(ws = currentWorkspace(), creative = null) {
   const shown = launch && { ...launch, ads: Object.fromEntries(Object.entries(launch.ads ?? {}).map(([hook, ad]) => [hook, ownVideoFile(hook, 'mp4', ws) ? { ...ad, kept: true } : ad])) };
   return {
     videos: videos.map((video) => ({ hook: video.hook, say: video.say, show: video.show, seconds: video.seconds, ...(isActed(video) ? { kind: video.kind } : {}) })),
+    // And the ads that ran and can run again: never among those, so nothing takes one that nobody named.
+    ran: ranBefore(ws, made).map(({ hook, ran, kind, show, say, text, page, left_out, sha256 }) => ({ hook, ran, ...(kind ? { kind } : {}), show, say, text, page, left_out, ...(sha256 ? { sha256 } : {}) })),
     plan: creative.plan ? { pattern_id: creative.plan.test.pattern_id, statement: creative.plan.test.statement, caption: creative.plan.caption, ad_text: adText(creative.plan.caption), landing_url: creative.plan.landing_url, call_to_action: creative.plan.call_to_action, language: creative.plan.language ?? null } : null,
     launch: shown,
     // What these ads look for and are judged by, whatever the business counts now.
@@ -369,18 +450,22 @@ function madeOtherwise(launch, asked, unheard) {
 
 /** What names one finished video: the fingerprint of its version, or of its whole plan for a video made before versions had their own. */
 const videoId = (video) => video.version_hash ?? video.plan_hash;
+/** The same of the video of an ad: what its launch wrote down or, for one that was made elsewhere, the ad itself. */
+const videoOf = (launch, hook) => launch.videos?.[hook] ?? (launch.ads?.[hook]?.id ? `ad-${launch.ads[hook].id}` : null);
 
 /**
  * True when a launch was made from other videos than the ones now on the page. `videos` are the finished
  * versions of the current plan. A version made again since it was published makes the launch history; a
- * version added to the plan afterwards does not.
+ * version added to the plan afterwards does not. An ad that ran and runs again (`again`) was never one of the plan's, so
+ * no plan makes it history.
  */
 export function launchStale(launch, videos) {
   if (!launch || !videos.length) return false;
   // A launch from before each version had a fingerprint of its own is tied to the whole plan.
   if (!launch.videos) return launch.plan_hash !== videos[0].plan_hash;
-  const mine = launch.settings.hooks.map((hook) => [videos.find((video) => video.hook === hook), launch.videos[hook]]).filter(([video]) => video);
-  return !mine.length || mine.some(([video, id]) => videoId(video) !== id);
+  const again = launch.again ?? [];
+  const mine = launch.settings.hooks.filter((hook) => !again.includes(hook)).map((hook) => [videos.find((video) => video.hook === hook), launch.videos[hook]]).filter(([video]) => video);
+  return (!mine.length && !again.length) || mine.some(([video, id]) => videoId(video) !== id);
 }
 
 /**
@@ -708,9 +793,9 @@ function pickIdentity(identities, { wanted, tiktok }) {
 /**
  * The cover of an ad-only post: a full-size frame a second in, so it is not the black of the first frame. Without
  * ffmpeg's frame, the small picture the cut left beside the video. In the web version that frame came with the video,
- * cut on the person's own computer.
+ * cut on the person's own computer. An ad that ran (`ran`) has the still that was kept with it.
  */
-async function coverOf(hook, file, ws, signal) {
+async function coverOf(hook, file, ws, signal, ran = false) {
   if (!cloud()) {
     ensureDir(launchDir(ws));
     const cover = join(launchDir(ws), `${hook}-cover.jpg`);
@@ -721,7 +806,7 @@ async function coverOf(hook, file, ws, signal) {
       if (signal?.aborted) throw error;
     }
   }
-  const poster = (cloud() ? coverFile(hook, ws) : null) ?? posterFile(hook, ws);
+  const poster = ran ? ownVideoFile(hook, 'jpg', ws) : ((cloud() ? coverFile(hook, ws) : null) ?? posterFile(hook, ws));
   if (poster) return poster;
   throw new UserError(`No cover could be made for ${hook}. Make the videos again.`);
 }
@@ -763,6 +848,9 @@ export async function addressFor(up, file, as) {
   return link && openToAll(link) ? link : up.stage(file, as);
 }
 
+/** The video itself: the one that was made or, of an ad that ran, the copy that was kept. */
+const fileOf = (video, ws) => (video.ran ? ownVideoFile(video.hook, 'mp4', ws) : videoFile(video.hook, ws));
+
 /** What is in a file, by its hash: known only in the web version, and of what was kept there with one. */
 const hashOf = (file) => (file && cloud() ? (kept(file)?.sha256 ?? null) : null);
 
@@ -792,18 +880,19 @@ function videoToGive(hook, file, ws, { seen = {}, label = hook } = {}) {
 /**
  * What is known of a version's upload to the ad account's library, or an empty one to fill in. A version made again since
  * is another video, and so is one cut again as it was, on another computer say, where its hash tells: it goes up again.
+ * An ad that ran is in the library of the account it ran in.
  */
 function uploadOf(launch, hook, video, file) {
   const [was, hash] = [launch.creatives[hook], hashOf(file)];
   const same = was?.video === videoId(video) && (!was.sha256 || !hash || was.sha256 === hash);
-  return same ? { ...was } : { video: videoId(video), video_id: null, image_id: null };
+  return same ? { ...was } : { video: videoId(video), video_id: null, image_id: null, ...(video.ran && video.account === launch.account?.id ? video.library : {}) };
 }
 
 /**
  * Puts a version's video and its cover in the ad account's library, each once: `made` is what is known of them
  * (`video_id`, `image_id`), filled in and saved as each one is taken.
  */
-async function inLibrary({ up, advertiser, launchId, hook, file, made, seen, label, ws, signal, step, save }) {
+async function inLibrary({ up, advertiser, launchId, hook, file, made, seen, label, ran = false, ws, signal, step, save }) {
   if (!made.video_id) {
     step(`Uploading ${label} to the ad account.`);
     const given = videoToGive(hook, file, ws, { seen, label });
@@ -817,7 +906,7 @@ async function inLibrary({ up, advertiser, launchId, hook, file, made, seen, lab
   }
   if (!made.image_id) {
     step(`Uploading the cover of ${label}.`);
-    const cover = await coverOf(hook, file, ws, signal);
+    const cover = await coverOf(hook, file, ws, signal, ran);
     const url = await addressFor(up, cover, { contentType: 'image/jpeg', mediaType: 'image' });
     signal?.throwIfAborted();
     made.image_id = await up.uploadImage(advertiser, url, `openadstudio-${launchId}-${hook}-cover.jpg`).catch((error) => {
@@ -832,14 +921,16 @@ const numberOf = (post) => [post.post_id, /\/(?:video|photo)\/(\d+)/.exec(post.u
 /** How a text begins, however it is spaced and written: what tells our own post among the ones TikTok lists. */
 const begins = (text, most = 40) => short(text, most).toLowerCase();
 
-/** How a video is named in what a launch reports: a filmed scene by its name, any other by its place among the versions. */
-const namedIn = (video, index, count = 0) => (isActed(video) && video.show ? `“${short(video.show, 40)}”` : `version ${index + 1}${count ? ` of ${count}` : ''}`);
+/** Whether a video has a name of its own: a filmed scene, or an ad that ran. Any other goes by its place among the versions. */
+const hasName = (video) => Boolean((isActed(video) || video?.ran) && video.show);
+/** How a video is named in what a launch reports. */
+const namedIn = (video, index, count = 0) => (hasName(video) ? `“${short(video.show, 40)}”` : `version ${index + 1}${count ? ` of ${count}` : ''}`);
 
 /**
  * What an ad says of itself on the pages from now on: its first line and, for a filmed scene, the name it was given and the
  * film it is made of (`take`), which tells whether the scene of that name in a later plan is still this one.
  */
-const shownAs = (video) => ({ ...(isActed(video) && video.show ? { label: video.show } : {}), ...(video?.say ? { say: video.say } : {}), ...(isActed(video) && video.take ? { take: video.take } : {}) });
+const shownAs = (video) => ({ ...(hasName(video) ? { label: video.show } : {}), ...(video?.say ? { say: video.say } : {}), ...(isActed(video) && video.take ? { take: video.take } : {}) });
 
 /**
  * The object with that name, when TikTok has it. `lister` reads one level (`up.list`, or `up.smart.list` with TikTok's
@@ -1093,14 +1184,17 @@ export async function prepare({ ws = currentWorkspace(), ...asked }) {
 
 async function build({ settings: rawSettings, seen = {}, caption = null, ws, signal = null, emit = () => {}, fetchImpl, pollMs = 10_000 }) {
   const creative = await creativeState(ws);
-  const all = creative.videos.filter((video) => video.current);
+  const made = creative.videos.filter((video) => video.current);
+  let launch = readLaunch(ws);
+  // An ad that ran goes in only by its name, or because the launch that goes on was made with it.
+  const ranToo = launchable({ videos: [], ran: ranBefore(ws, made) }, rawSettings?.hooks ?? launch?.again);
+  const all = [...made, ...ranToo];
   if (!creative.plan || !all.length) throw new UserError('Make the videos first.');
   const { plan } = creative;
-  const planHash = all[0].plan_hash;
+  const planHash = made[0]?.plan_hash ?? null;
 
-  let launch = readLaunch(ws);
   if (launch?.status === 'live' && !mayRun(launch)) launch.status = 'paused';
-  const same = Boolean(launch) && !launchStale(launch, all);
+  const same = Boolean(launch) && !launchStale(launch, made);
   // The last try may have made something nobody heard of: OpenAdStudio was closed halfway, or TikTok did not answer.
   const unheard = (one) => one.status === 'preparing' || Boolean(one.doubt);
   // What is on TikTok stays as it was made: asked for other videos or with other settings, this is another launch.
@@ -1108,10 +1202,10 @@ async function build({ settings: rawSettings, seen = {}, caption = null, ws, sig
   if (same && launch.status !== 'live') {
     const ran = launch.status === 'paused' && launch.live_since;
     const { mode, goal } = launch.settings;
-    const { settings: wanted } = normalizeSettings({ ...launch.settings, ...rawSettings, mode, goal }, { videos: ran ? inTest(plan, all) : offered(plan, all, launch), plan });
+    const { settings: wanted } = normalizeSettings({ ...launch.settings, ...rawSettings, mode, goal }, { videos: [...(ran ? inTest(plan, made) : offered(plan, made, launch)), ...ranToo], plan });
     const { hooks } = wanted;
     // One whose ads ran is made already: those asked for are in it and have days left.
-    const there = (hook) => launch.ads[hook]?.id && launch.videos?.[hook] === videoId(all.find((video) => video.hook === hook));
+    const there = (hook) => launch.ads[hook]?.id && videoOf(launch, hook) === videoId(all.find((video) => video.hook === hook));
     const itsOwn = ran
       ? hooks.length && hooks.every(there) && hooks.some((hook) => standingOf(launch, launch.ads[hook]) !== 'over')
       : !launch.campaign?.id || alike(hooks, launch.settings.hooks.filter((hook) => all.some((video) => video.hook === hook)));
@@ -1126,9 +1220,9 @@ async function build({ settings: rawSettings, seen = {}, caption = null, ws, sig
   }
   // Going on with a launch means going on with its choices: only a new launch reads new ones.
   const resuming = Boolean(same && launch.status !== 'live');
-  const again = Boolean(resuming && unheard(launch));
+  const retry = Boolean(resuming && unheard(launch));
   // Once the campaign exists its versions, mode and goal are fixed; before that, a new try may choose again.
-  const videos = offered(plan, all, launch);
+  const videos = [...offered(plan, made, launch), ...ranToo];
   if (!videos.length) throw new UserError('Every scene that is filmed is left out. Put one back on Create first.');
   // And so is what its ads count. Until then it is what the business counts now, which may be another thing than when it
   // was tried before.
@@ -1142,17 +1236,19 @@ async function build({ settings: rawSettings, seen = {}, caption = null, ws, sig
   // What was launched before, these videos or others, stays on record, apart.
   if (aside) archive(aside, ws);
   if (aside?.campaign?.id) emit('What was made before stays on TikTok as it is, off. This is a new campaign.');
+  // Ads that ran, alone, are not a test of the plan there is now: the campaign has their names, and the idea is theirs.
+  const again = ranToo.filter((video) => settings.hooks.includes(video.hook));
+  const alone = again.length === settings.hooks.length;
+  const pattern = alone ? null : readWorkspace(ws).patterns?.patterns?.find((item) => item.id === plan.test.pattern_id);
+  const about = { pattern_id: alone ? again[0].pattern_id : plan.test.pattern_id, name: short(alone ? listed(again.map((video) => video.show)) : (pattern?.name ?? plan.test.statement ?? 'Test'), 60) };
   if (!resuming) {
     if (launch) archive(launch, ws);
-    const patterns = readWorkspace(ws).patterns;
-    const pattern = patterns?.patterns?.find((item) => item.id === plan.test.pattern_id);
     launch = {
       version: 1,
       id: randomBytes(3).toString('hex'),
       created_at: new Date().toISOString(),
       plan_hash: planHash,
-      pattern_id: plan.test.pattern_id,
-      name: short(pattern?.name ?? plan.test.statement ?? 'Test', 60),
+      ...about,
       settings,
       account: null,
       identity: null,
@@ -1183,6 +1279,9 @@ async function build({ settings: rawSettings, seen = {}, caption = null, ws, sig
   }
   // Which video of each version this launch publishes: a version made again later is another video.
   launch.videos = Object.fromEntries(settings.hooks.map((hook) => [hook, videoId(videos.find((video) => video.hook === hook))]));
+  // One set aside for these, or for others, had the name of what it was about.
+  if (!launch.campaign?.id && (alone || launch.again)) Object.assign(launch, about);
+  launch.again = again.length ? again.map((video) => video.hook) : undefined;
   launch.status = 'preparing';
   launch.error = null;
   // This holds the launch while it works. An ad turned off meanwhile is the one thing that must not be written over.
@@ -1238,20 +1337,21 @@ async function build({ settings: rawSettings, seen = {}, caption = null, ws, sig
           save();
         }
 
-        // What people are going to see is kept as it is now: TikTok gives no copy back.
-        for (const hook of settings.hooks) if (!launch.ads[hook]?.id) await keepVideo(hook, ws);
+        // What people are going to see is kept as it is now: TikTok gives no copy back. Of an ad that ran, that copy is all there is.
+        for (const hook of settings.hooks) if (!launch.ads[hook]?.id && !launch.again?.includes(hook)) await keepVideo(hook, ws);
 
         // ---- ad-only: each version and its cover in the ad account's library, nothing on the profile
         for (const [index, hook] of posting ? [] : settings.hooks.entries()) {
           signal?.throwIfAborted();
           // An ad that exists shows what it was made with.
           if (launch.ads[hook]?.id) continue;
-          const label = namedIn(videos.find((item) => item.hook === hook), index, settings.hooks.length);
-          const file = videoFile(hook, ws);
+          const video = videos.find((item) => item.hook === hook);
+          const label = namedIn(video, index, settings.hooks.length);
+          const file = fileOf(video, ws);
           if (!file) throw new UserError(`The video of ${label} is missing. Make the videos again.`);
-          const made = uploadOf(launch, hook, videos.find((item) => item.hook === hook), file);
-          launch.creatives[hook] = made;
-          await inLibrary({ up, advertiser, launchId: launch.id, hook, file, made, seen, label, ws, signal, step, save });
+          const upload = uploadOf(launch, hook, video, file);
+          launch.creatives[hook] = upload;
+          await inLibrary({ up, advertiser, launchId: launch.id, hook, file, made: upload, seen, label, ran: video.ran, ws, signal, step, save });
         }
 
         // ---- public posts: one per version
@@ -1318,12 +1418,12 @@ async function build({ settings: rawSettings, seen = {}, caption = null, ws, sig
           adgroup: `${settings.countries.join(' ')} · 18+ · ${smart ? `${counts.many} · ` : ''}${settings.daily_budget} ${adAccount.currency} a day · ${launch.id}`,
         };
         if (smart) {
-          await buildSmart({ up, launch, settings, advertiser, names, aim, videos, again, step, save, signal });
+          await buildSmart({ up, launch, settings, advertiser, names, aim, videos, again: retry, step, save, signal });
           return;
         }
         if (!launch.campaign?.id) {
           step('Creating the campaign, paused.');
-          const id = await create(up, 'campaigns', advertiser, names.campaign, {}, () => up.createCampaign(advertiser, { name: names.campaign, goal: LAUNCH.goal, status: 'paused', idempotency_key: `openads-${launch.id}-campaign` }), { again }).catch((error) => {
+          const id = await create(up, 'campaigns', advertiser, names.campaign, {}, () => up.createCampaign(advertiser, { name: names.campaign, goal: LAUNCH.goal, status: 'paused', idempotency_key: `openads-${launch.id}-campaign` }), { again: retry }).catch((error) => {
             throw fail('TikTok refused the campaign', error);
           });
           launch.campaign = { id, name: names.campaign };
@@ -1345,7 +1445,7 @@ async function build({ settings: rawSettings, seen = {}, caption = null, ws, sig
               // With its time: a date alone runs to the last second of that day, by UTC, a day more than was approved.
               schedule: { end_date: ends.toISOString() },
               idempotency_key: `openads-${launch.id}-adgroup`,
-            }), { again }
+            }), { again: retry }
           ).catch((error) => {
             throw fail('TikTok refused the ad group', error);
           });
@@ -1368,7 +1468,7 @@ async function build({ settings: rawSettings, seen = {}, caption = null, ws, sig
           const filter = { adgroup_id: launch.adgroup.id };
           const asked = tiktokCallToAction(plan.call_to_action);
           const build = (label) =>
-            create(up, 'ads', advertiser, name, filter, make(asked, label), { again }).catch((error) => {
+            create(up, 'ads', advertiser, name, filter, make(asked, label), { again: retry }).catch((error) => {
               // A button TikTok does not offer for this goal is no reason to stop: the plain one always exists.
               if (error instanceof UploadPostError && error.code === 'tiktok_ads_cta_unavailable' && asked !== 'LEARN_MORE') return create(up, 'ads', advertiser, name, filter, make('LEARN_MORE', label, '-b'));
               throw error;
@@ -1386,7 +1486,7 @@ async function build({ settings: rawSettings, seen = {}, caption = null, ws, sig
       { fetchImpl }
     );
   } catch (error) {
-    if (again || error.doubt) launch.doubt = true;
+    if (retry || error.doubt) launch.doubt = true;
     launch.status = 'failed';
     launch.error = signal?.aborted ? 'Stopped.' : error instanceof UserError ? error.message : error instanceof UploadPostError ? adsProblem(error) : `It stopped with an error: ${short(error.message, 300)}`;
     save();
@@ -1427,6 +1527,18 @@ export function hasPixel(ad) {
   if (!ad || !('tracking_pixel_id' in ad)) return null;
   const value = ad.tracking_pixel_id;
   return typeof value === 'number' ? value > 0 : typeof value === 'string' && /^\d+$/.test(value) && !/^0+$/.test(value);
+}
+
+/**
+ * What TikTok shows with an ad: its words and, by their ids in the ad account's library, its video and its cover. A Smart+
+ * ad has them in lists; with more than one of a thing it does not say which, and neither does this.
+ */
+function runsWith(ad) {
+  const one = (list) => (Array.isArray(list) && list.length === 1 ? list[0] : null);
+  const film = ad?.creative_list ? one(ad.creative_list)?.creative_info : ad;
+  const words = ad?.ad_text_list ? one(ad.ad_text_list)?.ad_text : ad?.ad_text;
+  const id = (value) => (typeof value === 'string' && value ? value : null);
+  return { text: typeof words === 'string' ? short(words, AD_TEXT_MAX) || null : null, video_id: id(film?.video_info?.video_id ?? film?.video_id), image_id: id(one(film?.image_info)?.web_uri ?? one(film?.image_ids)) };
 }
 
 /**
@@ -2245,9 +2357,16 @@ function writeRead(launch, before, { asked, zone, ads, groups }) {
     Object.assign(ad, said);
     // One put in by `addAd` is in once it runs, whatever OpenAdStudio heard of it then.
     if (['running', 'scheduled'].includes(ad.state)) delete launch.adding?.[hook];
-    // The owner may have switched the AI label on in TikTok Ads Manager: what TikTok says is what the page says.
-    // The ad of a public post carries the label of its post, which the ad does not say.
-    if ('ai_label' in ad && launch.settings.mode !== 'post') ad.ai_label = hasAiLabel(found) ?? ad.ai_label;
+    // The ad of a public post carries the words and the label of its post, which the ad does not say.
+    if (launch.settings.mode !== 'post') {
+      // The owner may have switched the AI label on in TikTok Ads Manager: what TikTok says is what the page says.
+      const labelled = hasAiLabel(found);
+      if ('ai_label' in ad || labelled) ad.ai_label = labelled ?? ad.ai_label;
+      // Of an ad made elsewhere, or changed there, this is all that says how it runs, and what it takes to run it again.
+      const { text, ...library } = runsWith(found);
+      if (text && text !== (ad.text ?? launch.settings.ad_text)) ad.text = text;
+      if (library.video_id && library.image_id && !launch.creatives[hook]?.video_id) launch.creatives[hook] = { video: videoOf(launch, hook), ...library };
+    }
     // A Smart+ ad has its pixel on the ad group, where OpenAdStudio set it.
     if (isSmart(launch)) continue;
     // A pixel put on the ad in TikTok Ads Manager counts like one OpenAdStudio set: its numbers are asked the same way.
@@ -2293,5 +2412,5 @@ function afresh(launch) {
   const maybe = maybePublic(launch);
   const posts = Object.fromEntries(Object.entries(launch.posts).filter(([hook, post]) => post.item_id || maybe.includes(hook)));
   const creatives = Object.fromEntries(Object.entries(launch.creatives ?? {}).filter(([, made]) => made.video_id && made.image_id));
-  return { ...launch, id: randomBytes(3).toString('hex'), created_at: new Date().toISOString(), posts, creatives, campaign: null, adgroup: null, ads: {}, adding: undefined, doubt: undefined, status: 'draft', step: 'Ready to prepare', error: null, live_since: null, earlier: [...(launch.earlier ?? []), launch.id].slice(-10) };
+  return { ...launch, id: randomBytes(3).toString('hex'), created_at: new Date().toISOString(), posts, creatives, campaign: null, adgroup: null, ads: {}, adding: undefined, again: undefined, doubt: undefined, status: 'draft', step: 'Ready to prepare', error: null, live_since: null, earlier: [...(launch.earlier ?? []), launch.id].slice(-10) };
 }

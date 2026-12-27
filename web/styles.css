@@ -6864,14 +6864,23 @@ a.their-box:hover {
   border-top: 1px solid var(--line);
 }
 
-.launch-versions label {
+.launch-versions label,
+.launch-past {
   display: flex;
   align-items: baseline;
   gap: 10px;
   padding: 8px 0;
   border-bottom: 1px solid var(--line);
   font-size: 14px;
+}
+
+.launch-versions label {
   cursor: pointer;
+}
+
+.launch-past .link-btn {
+  flex: none;
+  margin-left: auto;
 }
 
 .launch-versions strong {
