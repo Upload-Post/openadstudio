@@ -21,7 +21,9 @@ export OPENADSTUDIO_ALLOW=you@example.com          # who may come in, separated 
 node bin/openadstudio.mjs serve
 ```
 
-It listens on `127.0.0.1:4520`, for whatever is in front of it. `OPENADSTUDIO_PORT` and `OPENADSTUDIO_HOST` change that. Somebody taken off `OPENADSTUDIO_ALLOW` is out when it starts again.
+It listens on `127.0.0.1:4520`, for whatever is in front of it. `OPENADSTUDIO_PORT` and `OPENADSTUDIO_HOST` change that. Somebody taken off `OPENADSTUDIO_ALLOW` is out when it starts again. Write whole emails in it, with no quotes around them: with anything else it does not start, and says why.
+
+With less than 2 GB or 2% of that disk left, nothing new is taken from anybody until there is more. What was paid for still comes, and everybody can go on turning their ads off.
 
 ## With the videos in Cloudflare R2
 
@@ -55,6 +57,13 @@ docker run -d --name openadstudio --restart unless-stopped --stop-timeout 30 \
 - **Everything it keeps is in `/data`.** Without a volume there it goes with the container. A folder of the machine in the place of the volume has to belong to the user the image runs as: `chown 1000:1000 <folder>`.
 - **One at a time.** To put a new version, stop the old one first. While it is there, a second one on the same data waits 30 seconds and gives up.
 - **It needs up to 30 seconds to close**, and Docker gives 10 unless it is told (`--stop-timeout 30`). A film that is being made is looked for again when it starts, and nothing is paid twice.
+- **It needs no privilege of the machine**, so it can be given none. Add these to `docker run`, before the last line:
+
+  ```bash
+  --cap-drop ALL --security-opt no-new-privileges --pids-limit 2048 --network openadstudio
+  ```
+
+  It runs as a plain user from its first moment, on a port that needs no permission, and starts nothing but Node. The limit counts threads: count a dozen for each person who is in at the same time, so 2048 is for some 150 of them. The network is one of its own (`docker network create openadstudio`), where no other container listens: it has to reach the internet, and nothing else of yours. If what gives you https is a container too, connect that one to it.
 - `/healthz` says `ok` while it is well, and the image looks at it by itself every 30 seconds.
 
 ## On Coolify
@@ -115,6 +124,7 @@ In a container, or on Coolify, all of it is one line, because the settings are t
 docker exec -i <container> sh -c 'mkdir /tmp/theirs && tar -xzf - -C /tmp/theirs && node bin/openadstudio.mjs import /tmp/theirs --email ana@example.com; rm -rf /tmp/theirs' < openadstudio.tgz
 ```
 
+- A folder with a link that leads out of it is not taken. It may come from anybody, and the server has what everybody keeps.
 - The server can stay on. That person cannot be in theirs meanwhile: it says so, and you try again some minutes after they leave.
 - A business that is there already, with scenes or ads, is not touched, unless you add `--replace`. Then what was there goes away for good.
 - If it is cut halfway, do the same again: it goes on from there. Until it is whole nobody sees it.

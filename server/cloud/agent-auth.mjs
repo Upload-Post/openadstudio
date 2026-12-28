@@ -65,7 +65,7 @@ function fieldsOf(params) {
 const later = (ms) => new Date(Date.now() + ms).toISOString();
 const isOver = (at) => !(Date.parse(at) > Date.now());
 
-export function createDoor({ url, store, keys, sessionOf, on = (account) => ({ person: account.id, email: account.email, guest: null }), signInFirst, callPerson, log = () => {}, waitMs }) {
+export function createDoor({ url, store, keys, sessionOf, on = (account) => ({ person: account.id, email: account.email, guest: null }), signInFirst, callPerson, tellNow = async () => {}, log = () => {}, renews = () => null, waitMs }) {
   const { origin } = new URL(url);
   const resource = `${url}/mcp`;
   const hashOf = (token) => keys.hash('agent', token);
@@ -116,13 +116,14 @@ export function createDoor({ url, store, keys, sessionOf, on = (account) => ({ p
     return found;
   }
 
-  /** On whose ads the agent of a token works, and as who: `{ person, agent, guest }`. One of a guest who was taken out is nobody's. */
-  function workerOf(token) {
-    const found = agentOf(token);
-    if (!found?.agent.at) return found && { ...found, guest: null };
-    const there = on(store.get(found.person), found.agent.at);
+  /** On whose ads an agent works, and as who: `{ person, agent, guest }`. One of a guest who was taken out is nobody's. */
+  function workerOf(found) {
+    // On their own ads too: a server with a list may let somebody in to the ads of another alone.
+    const there = found && on(store.get(found.person), found.agent.at ?? null);
     return there && { person: there.person, agent: found.agent, guest: there.guest };
   }
+  /** The same as things are now, for one whose token was good when it asked: that may run out in the middle of a call. */
+  const nowOf = ({ agent: { id } }) => workerOf(find((agent) => agent.id === id));
 
   // ---------------------------------------------------------------- the tokens
 
@@ -161,10 +162,11 @@ export function createDoor({ url, store, keys, sessionOf, on = (account) => ({ p
   /** The codes given and not yet over, by their hash. In memory: one lost to a restart is asked for again. */
   const codes = new Map();
 
-  function newCode(person, at, { client, client_id, redirect_uri, code_challenge }) {
+  /** `session`: the browser that said yes, by its hash. */
+  function newCode({ person, hash: session }, at, { client, client_id, redirect_uri, code_challenge }) {
     for (const [hash, code] of codes) if (code.ends <= Date.now() || codes.size > 5000) codes.delete(hash);
     const code = `oac_${secret(randomBytes(32))}`;
-    codes.set(hashOf(code), { person, at, client, client_id, redirect_uri, code_challenge, ends: Date.now() + CODE_MS, used: false, agent: null });
+    codes.set(hashOf(code), { person, session, at, client, client_id, redirect_uri, code_challenge, ends: Date.now() + CODE_MS, used: false, agent: null });
     return code;
   }
 
@@ -180,7 +182,9 @@ export function createDoor({ url, store, keys, sessionOf, on = (account) => ({ p
     // One try, right or wrong.
     given.used = true;
     if (client_id !== given.client_id || redirect_uri !== given.redirect_uri || !proves(code_verifier, given.code_challenge)) return DEAD;
-    if (!isOpen(store.get(given.person)) || (given.at && !on(store.get(given.person), given.at))) return DEAD;
+    // Whoever signed out meanwhile, there or everywhere, lets nobody in any more.
+    if (store.bySession(given.session)?.id !== given.person) return DEAD;
+    if (!isOpen(store.get(given.person)) || !on(store.get(given.person), given.at ?? null)) return DEAD;
     const id = randomBytes(6).toString('hex');
     const pair = { access: newAccess(randomBytes(32)), refresh: newRefresh(id, randomBytes(10)) };
     const agent = {
@@ -214,6 +218,8 @@ export function createDoor({ url, store, keys, sessionOf, on = (account) => ({ p
     // The id of a program proves nothing, but a token is of the one it was given to.
     if (!found || (client_id && clientOf(client_id)?.kind !== found.agent.client)) return DEAD;
     const { person, agent } = found;
+    // Whoever is let in no more renews nothing: their program would come back with it for ever.
+    if (!on(store.get(person), agent.at ?? null)) return DEAD;
     const hash = hashOf(refresh);
     // The one before gives the same pair again: for a moment, because two windows renew at once; and for as long as nobody
     // has used that pair, because then the answer that carried it was lost on its way.
@@ -364,7 +370,7 @@ export function createDoor({ url, store, keys, sessionOf, on = (account) => ({ p
     // Only our own page, open in that same browser, can say it.
     if (req.headers.origin !== origin || !same(params.get('token'), session.token)) return oldPage(res);
     if (params.get('answer') !== 'yes') return goBack(res, asked, refused('access_denied', 'You said no, so nothing was connected.'));
-    return goBack(res, asked, { code: newCode(session.person, session.on.guest ? session.on.person : null, asked) });
+    return goBack(res, asked, { code: newCode(session, session.on.guest ? session.on.person : null, asked) });
   }
 
   // ---------------------------------------------------------------- what the programs call by themselves
@@ -380,6 +386,10 @@ export function createDoor({ url, store, keys, sessionOf, on = (account) => ({ p
   async function token(req, res) {
     const fields = await formOf(req);
     const grant = Object.hasOwn(GRANTS, fields?.grant_type ?? '') ? GRANTS[fields.grant_type] : null;
+    // Counted by whose it is, before anything is written.
+    const agent = grant === fromRefresh ? givenTo(fields.refresh_token) : null;
+    const wait = agent ? renews(agent) : null;
+    if (wait) return sendJson(res, 429, refused('temporarily_unavailable', `That is too many renewals. Try again in ${wait} seconds.`), { 'Retry-After': wait });
     const said = !fields ? NOT_A_FORM : !grant ? refused('unsupported_grant_type', 'Only authorization_code and refresh_token.') : fields.resource && !isOurs(fields.resource) ? OTHER_PLACE : grant(fields);
     return sendJson(res, said.error ? 400 : 200, said);
   }
@@ -395,20 +405,22 @@ export function createDoor({ url, store, keys, sessionOf, on = (account) => ({ p
     return sendJson(res, 200, {});
   }
 
-  /** The person puts one of their agents out, from the page. */
-  function disconnect(req, res, id) {
+  /** The person puts one of their agents out, from the page, and what it was doing ends with it: their process knows when this answers. */
+  async function disconnect(req, res, id) {
     const session = sessionOf(req);
     if (!session) return sendJson(res, 401, { error: 'Sign in first.', signed_out: true });
     log(req, session.person);
     if (req.headers.origin !== origin || !same(req.headers['x-openads-token'], session.token)) return sendJson(res, 403, { error: 'This page is not good any more. Reload it.' });
+    const { at: there = session.person } = store.get(session.person)?.agents.find((agent) => agent.id === id) ?? {};
     const account = drop(session.person, id);
+    await tellNow(there);
     const at = session.on?.person ?? session.person;
     return sendJson(res, 200, { agents: (account?.agents ?? []).filter((agent) => (agent.at ?? session.person) === at).map(({ id: one, name, since, last_at: last }) => ({ id: one, name, since, last })) });
   }
 
   // ---------------------------------------------------------------- the routes
 
-  const mcp = createMcp({ url, agentOf: workerOf, callPerson, log, waitMs });
+  const mcp = createMcp({ url, agentOf: (token) => workerOf(agentOf(token)), nowOf, callPerson, log, waitMs });
   const document = (body) => (_req, res) => sendJson(res, 200, body);
   const ROUTES = {
     '/mcp': { any: mcp.handle },

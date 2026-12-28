@@ -191,6 +191,7 @@ export function standIn(state) {
     'POST /api/businesses': () => ({ ok: true }),
     'POST /api/businesses/open': () => ({ ok: true }),
     'POST /auth/sign-out': () => ({ ok: true }),
+    'POST /auth/sign-out-everywhere': () => ({ ok: true }),
     'DELETE /auth/account': () => ({ ok: true }),
     'DELETE /oauth/agents/*': ({ last }) => ({ agents: server.state.cloud.agents.filter((agent) => agent.id !== last) }),
     'DELETE /api/requests/*': () => {

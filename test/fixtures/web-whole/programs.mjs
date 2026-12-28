@@ -76,6 +76,7 @@ export async function openServer(world, { data, home, port = null, env = {}, com
       return gone;
     },
     kill: () => child?.kill('SIGKILL'),
+    pid: () => child?.pid,
     idOf: (who) => accounts().find(({ email }) => email === `${who}@example.com`)?.id,
     folderOf: (who) => join(data, 'people', server.idOf(who)),
   };

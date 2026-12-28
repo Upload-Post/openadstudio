@@ -89,5 +89,6 @@ test('on the ads of another the accounts are not theirs to touch', async () => {
   assert.equal(page.one('.people'), null);
   assert.doesNotMatch(page.words('.main'), /Disconnect fal|Delete my account|Connect fal/);
   assert.match(page.words('.main'), /Upload-Post and fal are the ones of ana@example\.com/);
+  assert.match(page.words('.main'), /Leave these ads.*Sign out everywhere/, 'their own browsers and agents are');
   assert.match(page.words('.rail-whose'), /Your ads.*ana@example\.com/);
 });

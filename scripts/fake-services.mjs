@@ -876,7 +876,7 @@ export async function startServices({ port = 0, folder = null, auto = null, film
     return {
       ...given(x),
       ...given(pinterest),
-      get_account_info: async () => said({ email: who.email, plan: who.plan, preferences: {}, usage: { count: 0, limit: 1000 } }),
+      get_account_info: async () => said({ email: who.email, plan: who.plan, ...(who.account_id ? { account_id: who.account_id } : {}), preferences: {}, usage: { count: 0, limit: 1000 } }),
       list_users: async () => said({ profiles: who.profiles }),
       tiktok_ads_read: ads,
       manage_tiktok_ads: ads,
@@ -1149,7 +1149,7 @@ export async function startServices({ port = 0, folder = null, auto = null, film
       if (!world.people.has(id)) add(id, change);
       const who = world.people.get(id);
       count(who);
-      for (const key of ['plan', 'review', 'balance', 'fal', 'brings']) if (key in change) who[key] = change[key];
+      for (const key of ['plan', 'review', 'balance', 'fal', 'brings', 'account_id']) if (key in change) who[key] = change[key];
       for (const key of ['currency', 'timezone']) if (key in change && who.ads) who.ads.account[key] = change[key];
       const shop = who.ads?.account.name.replace(/ ads$/, '') ?? who.id;
       if (change.x) giveX(who, shop, change.x);

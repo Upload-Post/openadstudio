@@ -1,8 +1,7 @@
-import { spawn } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { MediaError, ffmpeg, probe, videoTools } from './media.mjs';
+import { MediaError, ffmpeg, probe, startTool, videoTools } from './media.mjs';
 
 /**
  * Reads a screen recording the way the camera and the checks need it: how tall
@@ -908,7 +907,7 @@ async function eachFrame(args, bytes, each, { signal = null, timeoutMs = 120_000
   return new Promise((resolve, reject) => {
     let child;
     try {
-      child = spawn(tools.ffmpeg, ['-hide_banner', '-nostdin', '-loglevel', 'error', ...args], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      child = startTool(tools.ffmpeg, ['-hide_banner', '-nostdin', '-loglevel', 'error', ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (error) {
       reject(new MediaError(`Could not start ffmpeg: ${error.message}`));
       return;

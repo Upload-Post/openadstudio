@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
-import { linkSync, realpathSync, renameSync, rmSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { linkSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { join, resolve, sep } from 'node:path';
 
@@ -237,8 +238,40 @@ export function leavePanel() {
   if (readJson(panelFile())?.pid === process.pid) rmSync(panelFile(), { force: true });
 }
 
-/** Opens an address in the browser, or a file with whatever opens it on this computer. */
-export function openBrowser(url) {
+/** The address that opens the page of the panel that runs in a browser that was never there (security.mjs createDoor). One from before gives none: its own does. */
+export const addressOf = async (panel) => (await askPanel(panel, 'POST', '/api/panel/open').catch(() => null))?.body?.url ?? `${panel.url}/`;
+
+const WAY = /^open-[0-9a-f]{12}\.html$/;
+/**
+ * A page in the data folder, for its owner only, that goes on to an address: what a program is started with can be read by
+ * every user of a computer, and the address of the panel lets in whoever comes with it first. One that cannot be written
+ * leaves the address without its code, which opens in a browser that was in before.
+ */
+function wayTo(url) {
+  const file = join(home(), `open-${randomBytes(6).toString('hex')}.html`);
+  try {
+    writeFileSync(file, `<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta http-equiv="refresh" content="0;url=${url.replace(/[&"<>]/g, (letter) => `&#${letter.charCodeAt(0)};`)}"><title>OpenAdStudio</title>\n`, { mode: 0o600, flag: 'wx' });
+    return file;
+  } catch {
+    return url.replace(/\?key=[^#]*/, '');
+  }
+}
+
+/** Takes those pages away once they are `ms` old: the browser has read them by then. */
+export function dropWays(ms = 0) {
+  try {
+    for (const name of readdirSync(home()).filter((one) => WAY.test(one))) {
+      const file = join(home(), name);
+      if (Date.now() - (statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0) >= ms) rmSync(file, { force: true });
+    }
+  } catch {
+    // The folder itself is gone, or cannot be written: the code in them is good once, and only while this panel runs.
+  }
+}
+
+/** Opens an address in the browser, or a file with whatever opens it on this computer. An address with a code goes through a page of its own (wayTo). */
+export function openBrowser(address) {
+  const url = /^http:[^#]*\?key=/.test(address) ? wayTo(address) : address;
   const [command, args] = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : ['xdg-open', [url]];
   spawn(command, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
 }

@@ -47,7 +47,7 @@ globalThis.fetch = async (url, init = {}) => {
   if (message.method === 'initialize') return reply({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2025-06-18' } }, { 'mcp-session-id': 's' });
   if (message.method !== 'tools/call') return new Response('', { status: 202 });
   calls.push(message.params.arguments.action ?? message.params.name);
-  return reply({ jsonrpc: '2.0', id: message.id, result: { structuredContent: { result: { success: true, ads: [], adgroups: [] } } } });
+  return reply({ jsonrpc: '2.0', id: message.id, result: { structuredContent: { result: { success: true, ads: [], adgroups: [{ adgroup_id: '81' }, { adgroup_id: '82' }] } } } });
 };
 const spent = () => calls.filter((action) => /resume|update|create/.test(action));
 
@@ -173,13 +173,27 @@ test('what spends is asked to the person, in the panel’s words: the right numb
   assert.match(text, /The owner approved it\. “Wedding Vows” is on: up to €40 more/);
   assert.equal(client.asked.length, 1);
   // A fact a line, and none longer than Claude Code shows whole in a terminal of 80 columns: it cuts the rest.
-  assert.match(client.asked[0].message, /^Turn on “Wedding Vows”\.\n€20 a day, until .*\nShown in United States\.\nPage: https:\/\/acme\.example\/\nText: “They pick .*\n.*the shop\.”\nYes, spend up to €40: type 40 to approve\.$/);
+  assert.match(client.asked[0].message, /^Turn on “Wedding Vows”\.\n€20 a day, until .*\nShown in United States\.\nPage: acme\.example\nText: “They pick .*\n.*the shop\.”\nYes, spend up to €40: type 40 to approve\.$/);
   for (const line of client.asked[0].message.split('\n')) assert.ok(line.length <= 72, line);
   assert.deepEqual(client.asked[0].requestedSchema.required, ['amount']);
   assert.equal(client.asked[0].requestedSchema.properties.amount.type, 'number');
   assert.equal(calls.filter((action) => action === 'smart_plus_resume_campaign').length, 1);
   const log = readFileSync(join(workspaceDir(), 'approvals.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
   assert.deepEqual([log[0].by, log[1].answer, log[1].via], ['Codex', 'yes', 'Codex']);
+});
+
+test('a terminal shows the whole of a site, however long it is', async () => {
+  seedAds();
+  const site = `acme.example.${'a'.repeat(60)}.${'b'.repeat(60)}.${'c'.repeat(60)}.other.example`;
+  const made = readJson(join(workspaceDir(), 'launch', 'launch.json'));
+  made.ads.vows.url = `https://${site}/`;
+  writeJson(join(workspaceDir(), 'launch', 'launch.json'), made);
+  const client = connect({ answer: () => ({ action: 'cancel' }) });
+  await client.start();
+  await client.use('turn_on', { ad: 'vows' });
+  const [{ message }] = client.asked;
+  for (const line of message.split('\n')) assert.ok(line.length <= 72, line);
+  assert.ok(message.replace(/\n/g, '').includes(site), message);
 });
 
 test('a wrong number, a no, nobody there and a terminal that cannot ask: nothing is spent', async () => {
@@ -341,8 +355,14 @@ test('the page opens where it is asked', async () => {
   const client = connect();
   await client.start();
   rmSync(opened, { force: true });
-  assert.ok((await client.use('dashboard', { page: 'improve' })).text.includes(`${app.url}/#improve`));
-  assert.deepEqual(await screen(1), [`${app.url}/#improve`]);
+  const { text } = await client.use('dashboard', { page: 'improve' });
+  assert.ok(text.includes(`${app.url}/#improve`));
+  // The browser is let in by a code that is good once, which is for the browser alone: it finds it in a file of the owner's.
+  const [file] = await screen(1);
+  assert.ok(file.startsWith(process.env.OPENADSTUDIO_HOME) && !file.includes('key='), file);
+  const address = /;url=([^"]+)"/.exec(readFileSync(file, 'utf8'))[1];
+  assert.match(address, new RegExp(`^${app.url}/\\?key=[\\w-]{22}#improve$`));
+  assert.ok(!text.includes('key='));
 });
 
 test('no panel: it starts one, a dead one never blocks it, a second start opens the first, and closing leaves nothing', async () => {

@@ -52,7 +52,7 @@ describe('a shop, on the page of its own computer', () => {
       panel.stdout.on('data', (chunk) => String(chunk).includes('running at') && done());
       panel.once('exit', () => fail(new Error('OpenAdStudio did not start.')));
     });
-    const token = /name="openads-token" content="([^"]+)"/.exec(await (await fetch(url)).text())[1];
+    const token = JSON.parse(readFileSync(join(home, 'panel.json'), 'utf8')).token;
     page = await openPage({
       token,
       host: '127.0.0.1',

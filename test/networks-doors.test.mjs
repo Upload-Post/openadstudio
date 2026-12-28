@@ -116,7 +116,7 @@ test('an agent: the question says it all, the yes does it, and a no is not asked
   for (const [network, id, name] of [['x', 'x_garage', 'X'], ['pinterest', 'pin_garage', 'Pinterest']]) {
     const { ask } = await createAsk({ what: 'add_ad', hook: 'garage', network, text: 'Book tonight.' });
     assert.equal(ask.title, `Put “The garage” on ${name}`);
-    for (const part of ['€10 a day for 3 days', 'Shown in United States.', 'Page: https://slotly.example/start', 'Text: “Book tonight.”', 'only as an ad']) assert.ok(ask.line.includes(part), `${part}\n${ask.line}`);
+    for (const part of ['€10 a day for 3 days', 'Shown in United States.', 'Page: slotly.example, at /start', 'Text: “Book tonight.”', 'only as an ad']) assert.ok(ask.line.includes(part), `${part}\n${ask.line}`);
     assert.equal(ask.line.includes('Video made with AI.'), network === 'x');
     assert.equal(ask.amount, 30);
     assert.equal((await answerAsk(ask.id, { approve: true, amount: 30 })).done, true);
@@ -133,6 +133,13 @@ test('an agent: the question says it all, the yes does it, and a no is not asked
   await assert.rejects(createAsk({ what: 'turn_on', hook: 'x_nobody' }), /not one of the ads/);
   assert.throws(() => askSpec({ what: 'add_ad', hook: 'garage', network: 'myspace' }), /tiktok, x or pinterest/);
   assert.throws(() => askSpec({ what: 'add_ad', hook: 'garage', text: 'Other words' }), /only for x and pinterest/);
+});
+
+test('an agent: another site is said to be another, and an address with a user name in it is refused', async () => {
+  for (const network of ['x', 'pinterest']) {
+    await assert.rejects(createAsk({ what: 'add_ad', hook: 'garage', network, page: 'https://slotly.example@other.example/' }), /has a user name or a password in it/);
+    assert.match((await createAsk({ what: 'add_ad', hook: 'garage', network, page: 'https://other.example/slotly.example' })).ask.line, /\nPage: other\.example, which is not the site of this business, at \/slotly\.example\n/);
+  }
 });
 
 test('an agent: a film that changed since the question is asked again, and what is missing is said', async () => {

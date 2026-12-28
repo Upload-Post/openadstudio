@@ -459,7 +459,8 @@ function footageBody(creative, busy) {
 /** What a version shows now: its made video, else its draft (current or older), else nothing yet. */
 export function shownOf(hook, creative) {
   const video = currentVideos().find((item) => item.hook === hook.id);
-  if (video) return { kind: 'video', src: `/creative/${hook.id}.mp4?v=${Date.parse(video.made_at) || 0}`, pic: `/creative/${hook.id}.jpg?v=${Date.parse(video.made_at) || 0}`, check: video.check ?? null, scenes: video.scenes ?? null, video };
+  // Another cover can come with the same video: its picture is asked for again.
+  if (video) return { kind: 'video', src: `/creative/${hook.id}.mp4?v=${Date.parse(video.made_at) || 0}`, pic: `/creative/${hook.id}.jpg?v=${Date.parse(video.made_at) || 0}${video.cover ? `-${video.cover.slice(0, 12)}` : ''}`, check: video.check ?? null, scenes: video.scenes ?? null, video };
   const draft = creative.drafts?.[hook.id];
   if (draft) return { kind: draft.current ? 'draft' : 'old', src: `/creative/draft/${hook.id}.mp4?v=${draft.stamp}`, pic: `/creative/draft/${hook.id}.jpg?v=${draft.stamp}`, check: draft.check, draft };
   return { kind: 'none' };
@@ -650,7 +651,7 @@ function castRow(plan, creative, { busy, canChat }) {
   const lockedNow = busy || state.busy.has('plan') || state.busy.has('run:make-creatives');
   const src = still ? `/creative/piece/still?v=${still.stamp}` : null;
   const see = () => makeVideos(capFor(all), { piece: 'still' });
-  const pay = (label, run, tone) => (fal ? button(`${label} · ${count > 1 ? `${count} photos · ` : ''}${price(all)}`, run, { tone, disabled: lockedNow, busy: state.busy.has('run:make-creatives') }) : button('Connect fal to see them', () => signIn('fal'), { tone }));
+  const pay = (label, run, tone) => (fal ? button(`${label} · ${count > 1 ? `${count} photos · ` : ''}${price(all)}`, run, { tone, disabled: lockedNow, busy: state.busy.has('run:make-creatives'), pays: true }) : button('Connect fal to see them', () => signIn('fal'), { tone }));
   const cast = creative.cast;
   const kept = still && cast?.count > 1 ? `${cast.by === 'brain' ? `${brain()} kept this one of ${cast.count}${cast.why ? `: ${cast.why}` : '.'}` : `The first of ${cast.count} photos. The others are below.`}${cast.voice ? ` The voice is now ${cast.voice}.` : ''}` : null;
   const change = () => {
@@ -770,7 +771,7 @@ function bill(plan, creative, { busy, due, chosen }) {
   if (!chosen.length) pay = button('Tick a version first', () => {}, { tone: 'primary', disabled: true });
   else if (free) pay = button(`Approve · make ${what} · free`, () => makeVideos(0, { hooks: ids }), { tone: 'primary', disabled: busy, busy: making });
   else if (!fal.connected) pay = button(fal.expired ? 'Sign in to fal again' : 'Connect fal to make them', () => signIn('fal'), { tone: 'primary', busy: state.busy.has('oauth:fal') });
-  else pay = button(`Approve · make ${what} · about ${price(total)}`, () => makeVideos(capFor(total), { hooks: ids }), { tone: 'primary', disabled: busy, busy: making });
+  else pay = button(`Approve · make ${what} · about ${price(total)}`, () => makeVideos(capFor(total), { hooks: ids }), { tone: 'primary', disabled: busy, busy: making, pays: true });
   const open = state.open.has('create-price');
   // Why one version costs what four do, where that is so (the pieces are the shots they share).
   const sameForAll = several && shared.lines.some((line) => !line.local) && !due.some((hook) => addsOf(hook.id).lines.some((line) => !line.local));
@@ -1075,7 +1076,7 @@ function presenterBody(creative, fixed) {
   // The casting (castRow): several photographs are made and one is kept, so the price is all of them.
   const count = estimate?.cast_count ?? 1;
   const all = estimate?.cast_usd ?? Math.round(one * count * 100) / 100;
-  const pay = (label, run) => (fal ? button(`${label} · ${count > 1 ? `${count} photos · ` : ''}${price(all)}`, run, { tone: 'sm', busy: state.busy.has('run:make-creatives') || state.busy.has('plan') }) : button('Connect fal', () => signIn('fal'), { tone: 'sm' }));
+  const pay = (label, run) => (fal ? button(`${label} · ${count > 1 ? `${count} photos · ` : ''}${price(all)}`, run, { tone: 'sm', busy: state.busy.has('run:make-creatives') || state.busy.has('plan'), pays: true }) : button('Connect fal', () => signIn('fal'), { tone: 'sm' }));
   const see = () => makeVideos(capFor(all), { piece: 'still' });
   if (state.forms.describe && !fixed) {
     if (state.forms.e_look === undefined) state.forms.e_look = plan.presenter.look ?? '';
@@ -1214,7 +1215,7 @@ function soundBody(creative, fixed) {
     : local
       ? button('Hear it · free', async () => say((await voiceSample()) ?? ''), { tone: 'sm', busy: state.busy.has('plan:sample'), disabled: fixed || mac.status !== 'ready' })
       : fal
-        ? button(`Hear it · ${usd(0.01)}`, async () => say((await voiceSample()) ?? ''), { tone: 'sm', busy: state.busy.has('plan:sample'), disabled: fixed })
+        ? button(`Hear it · ${usd(0.01)}`, async () => say((await voiceSample()) ?? ''), { tone: 'sm', busy: state.busy.has('plan:sample'), disabled: fixed, pays: true })
         : null;
   const now = plan.music ? (styles.find((style) => style.prompt === plan.music.prompt)?.id ?? 'other') : 'none';
   const music = h(

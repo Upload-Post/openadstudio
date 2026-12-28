@@ -15,7 +15,7 @@
 // What the helper sends comes through a signed address, straight to the bucket or to the gateway, and waits in
 // `uploads/<run>/` until `takeUpload` has looked at it.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { chmodSync, closeSync, createReadStream, createWriteStream, existsSync, lstatSync, openSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, createReadStream, createWriteStream, existsSync, lstatSync, openSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import { BlockList, isIP } from 'node:net';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -312,7 +312,8 @@ const LOOPBACK = ['localhost', '127.0.0.1', '[::1]'];
 /**
  * An address a service gave to send a file to or to bring one from, as a `URL`, or null when it is not to be followed:
  * https and nothing else, but on this computer when the service itself is there (`beside`, its own address: a stand-in in
- * the tests). `hosts`: the only ones it may be at, with everything under them.
+ * the tests). `hosts`: the only ones it may be at, with everything under them. With none, any that is of the open internet
+ * by the way it is written: never one of this computer or of its network.
  */
 export function safeAddress(value, { beside = null, hosts = null } = {}) {
   const url = quietly(() => new URL(value));
@@ -320,7 +321,8 @@ export function safeAddress(value, { beside = null, hosts = null } = {}) {
   const near = LOOPBACK.includes(url.hostname) && LOOPBACK.includes(quietly(() => new URL(beside))?.hostname);
   if (near) return url;
   if (url.protocol !== 'https:') return null;
-  return !hosts || (url.port === '' && hosts.some((host) => url.hostname === host || url.hostname.endsWith(`.${host}`))) ? url : null;
+  if (!hosts) return outdoors(url) ? url : null;
+  return url.port === '' && hosts.some((host) => url.hostname === host || url.hostname.endsWith(`.${host}`)) ? url : null;
 }
 
 const ranges = (...list) => {
@@ -453,10 +455,15 @@ function placeOf(folder, path) {
   return there && !there.isFile() ? null : { file, there };
 }
 
+/** Who is sending to each place right now: `{ req, gone }`, with `gone` for when nothing of it is on its way any more. */
+const sending = new Map();
+
 /**
  * The gateway's answer to `/files/<signed>`, for files that are kept on the disk: gives one, whole or a part of it, or
- * takes one that was announced. `text` is what follows `/files/`; `keyOf(person)` the key of their addresses;
- * `folderOf(person)` their folder. It wakes nobody, and answers `{ person, status }` for the log.
+ * takes one that was announced, from one sender at a time: who sends it again has lost the line of before, so the last
+ * one is the one that is heard, and begins when nothing of the other is left. `text` is what follows `/files/`;
+ * `keyOf(person)` the key of their addresses; `folderOf(person)` their folder. It wakes nobody, and answers
+ * `{ person, status }` for the log.
  */
 export async function serveSigned(req, res, text, { keyOf, folderOf }) {
   const said = readSigned(text, keyOf);
@@ -476,7 +483,13 @@ export async function serveSigned(req, res, text, { keyOf, folderOf }) {
   if (!place || !existsSync(`${place.file}${ANNOUNCED}`)) return over();
   if (Number(req.headers['content-length']) !== said.b || req.headers['content-type'] !== said.t) return answer(400, `This address takes ${said.b} bytes of ${said.t}.`);
   const part = `${place.file}.${randomBytes(6).toString('hex')}.part`;
+  const before = sending.get(place.file);
+  let ended;
+  const mine = { req, gone: new Promise((done) => (ended = done)) };
+  sending.set(place.file, mine);
   try {
+    before?.req.destroy();
+    await before?.gone;
     const came = await writeDown(req, part, { most: said.b });
     if (came.bytes !== said.b || came.sha256 !== said.h) return answer(400, 'What came is not what was announced.');
     renameSync(part, place.file);
@@ -485,6 +498,8 @@ export async function serveSigned(req, res, text, { keyOf, folderOf }) {
     return answer(400, 'It did not come whole.');
   } finally {
     rmSync(part, { force: true });
+    if (sending.get(place.file) === mine) sending.delete(place.file);
+    ended();
   }
 }
 
@@ -700,11 +715,15 @@ const limitOf = () => {
 const filesIn = (dir) =>
   (quietly(() => readdirSync(dir, { withFileTypes: true })) ?? []).flatMap((entry) => (entry.isDirectory() ? filesIn(join(dir, entry.name)) : entry.isFile() ? [join(dir, entry.name)] : []));
 
+/** What a file takes of the disk, however little is in it. */
+const LEAST = 4096;
+export const takes = (bytes) => Math.max(bytes, LEAST);
+
 /** How much a folder of theirs holds, on the disk and in the bucket, in bytes. */
 export function sizeOf(folder) {
   let used = 0;
   for (const path of filesIn(folder)) {
-    used += statOf(path)?.size ?? 0;
+    used += takes(statOf(path)?.size ?? 0);
     // What is in the bucket is known by its note, and what was announced has its place kept until it comes.
     const coming = dirname(dirname(path)) === uploadsDir() && path.endsWith(ANNOUNCED) && !existsSync(path.slice(0, -ANNOUNCED.length));
     const note = coming || path.endsWith(NOTE) ? readJson(path) : null;
@@ -717,9 +736,17 @@ export function sizeOf(folder) {
 export const room = () => ({ used: sizeOf(home()), limit: limitOf() });
 
 const inWords = (bytes) => `${Number((bytes / GB).toFixed(1))} GB`;
-/** Refuses, in words, what would not fit. Never asked before bringing what is paid for already. `open`: what may still come though nobody waits for it. */
+/** What is always left free of the disk everybody shares: with none, nobody's ads could be written down, nor paused. */
+const SPARE = { bytes: 2 * GB, part: 0.02 };
+function diskIsFull() {
+  const disk = quietly(() => statfsSync(home()));
+  // One that does not say how large it is does not say what is left of it either.
+  return disk?.blocks > 0 && (disk.bavail * disk.bsize < SPARE.bytes || disk.bavail < disk.blocks * SPARE.part);
+}
+/** Refuses, in words, what would not fit. Never asked before bringing what was paid for from here. `open`: what may still come though nobody waits for it. */
 export function needRoom(bytes, { open = 0 } = {}) {
   if (!cloud()) return;
+  if (diskIsFull()) throw new UserError('The disk of this OpenAdStudio is almost full, so nothing new can be kept for now. What you have is safe. Tell whoever runs it.');
   const { used, limit } = room();
   if (used + bytes > limit) throw new UserError(`There is no room left: OpenAdStudio keeps ${inWords(limit)} for each person, and ${inWords(used)} are used. Ask whoever runs it for more.`);
   if (used + open + bytes > limit) throw new UserError(`There is no room for this yet: the place of what was announced before is kept for ${UPLOAD_SECONDS / 60} minutes. Try again then.`);
@@ -740,6 +767,9 @@ export async function forgetFiles(who) {
 
 // ---------------------------------------------------------------- answering a media route
 
+/** Gives a file to whoever asked for it. When they leave halfway the file is closed with them, and when it cannot be read they are cut. */
+const giving = (file, res) => pipeline(file, res).catch(() => res.destroy());
+
 /**
  * Sends a file, or the piece of it a video player asks for: without ranges a
  * browser cannot seek in a video, and Safari does not play it at all.
@@ -759,10 +789,10 @@ export function sendFile(req, res, file, type, { downloadAs = null } = {}) {
       return res.end();
     }
     res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 });
-    return createReadStream(file, { start, end }).on('error', () => res.destroy()).pipe(res);
+    return void giving(createReadStream(file, { start, end }), res);
   }
   res.writeHead(200, { ...headers, 'Content-Length': size });
-  return createReadStream(file).on('error', () => res.destroy()).pipe(res);
+  return void giving(createReadStream(file), res);
 }
 
 /**

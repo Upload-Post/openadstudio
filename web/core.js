@@ -1952,6 +1952,8 @@ function stepAction() {
   const currency = made.account?.currency ?? '';
   const ceiling = ceilingOf(made);
   if (made.status === 'paused' && !made.live_since) {
+    // Ones that came from a computer are not turned on from here (server/launch.mjs notFromHere).
+    if (made.brought) return { ...nextOn('launch'), title: 'Your ads are here, paused', line: 'They came from a computer. Run them again from here, in a new campaign.', button: { label: 'See them', run: () => go('launch') } };
     return { ...nextOn('launch'), title: 'Your ads are ready', line: `${plural(ads, 'ad')}, paused. Up to ${money(ceiling, currency, true)}.`, button: { label: 'Turn the ads on…', run: () => go('launch') } };
   }
 
@@ -1990,7 +1992,7 @@ function stepAction() {
   }
   const over = isOver(made);
   if (!over && call && call.refused.length === ads) return improveNext(`TikTok did not accept your ${ads === 1 ? 'ad' : 'ads'}`, 'Nothing is being spent.', 'See why');
-  return { ...nextOn('improve'), title: over ? 'Your ads are over' : 'Your ads are paused', line: 'Nothing is being spent.', button: { label: 'See results', run: toResults }, links: over ? [] : [{ label: 'Turn on again…', run: () => go('launch') }] };
+  return { ...nextOn('improve'), title: over ? 'Your ads are over' : 'Your ads are paused', line: 'Nothing is being spent.', button: { label: 'See results', run: toResults }, links: over || made.brought ? [] : [{ label: 'Turn on again…', run: () => go('launch') }] };
 }
 
 /**
@@ -2368,7 +2370,7 @@ export const createAudience = (body) =>
 /**
  * What a yes of this page is given to, in the web version: an agent works there while the page is open, and what is in
  * front of the owner may be another thing by the time they press. The server then does nothing and asks to look at it
- * first. A script by the key of its film, a video by the hash of its file, the ads by the id of their launch.
+ * first. A script by the key of its film, a video and its cover by the hash of each file, the ads by the id of their launch.
  */
 function scriptsHere(hooks) {
   const films = cloud() ? (state.data.creative?.films ?? {}) : {};
@@ -2381,7 +2383,8 @@ const seenHere = (hooks) => {
   // An ad that ran is seen, and goes, as it ran: whatever was made of that name since is another video.
   const ran = state.data.launch.ran ?? [];
   const shown = [...state.data.creative.videos.filter((video) => !ran.some((one) => one.hook === video.hook)), ...ran];
-  return { seen: Object.fromEntries(shown.filter((video) => hooks.includes(video.hook) && video.sha256).map((video) => [video.hook, video.sha256])) };
+  const hashes = (key) => Object.fromEntries(shown.filter((video) => hooks.includes(video.hook) && video[key]).map((video) => [video.hook, video[key]]));
+  return { seen: hashes('sha256'), covers: hashes('cover') };
 };
 
 /** Publishes the chosen versions and builds the ads around them, paused. The user has just confirmed it, the text of a public post too. */
@@ -2480,7 +2483,10 @@ export const answerAsk = (ask, approve) =>
   });
 
 export const checkAds = () => launchCall('refresh', '/api/launch/refresh');
-export const resetLaunch = () => launchCall('reset', '/api/launch/reset');
+/** Puts the ads on TikTok away for a new campaign. `looked`: TikTok could not say how they stand, and they answer that they are off. */
+export const resetLaunch = (looked = false) => launchCall('reset', '/api/launch/reset', looked ? { looked } : null);
+/** The same of the ads on another network, when it could not say. */
+export const putAwayThere = (network) => thereCall(`away:${network}`, '/api/launch/reset', { network, looked: true });
 /** Whether an ad can go into a new campaign: its video is on file, as it ran or as the plan has it now. */
 export const canRunAgain = (hook) => [...state.data.launch.videos, ...(state.data.launch.ran ?? [])].some((video) => video.hook === hook);
 /** The words of the plan a form was filled with: those of another are not its own. */
@@ -2559,7 +2565,7 @@ const RETURN_KEY = 'openads-return';
 // What was typed when the web version signed this person out, kept in the tab for when they are back.
 const TYPED_KEY = 'openads-typed';
 // Never kept: what is secret, and what was read with an amount that may be another one by then.
-const NEVER_KEPT = ['up_key', 'fal_key', 'launch_confirm', 'launch_asked', 'ad_ask', 'uploading', 'delete_account'];
+const NEVER_KEPT = ['up_key', 'fal_key', 'launch_confirm', 'launch_asked', 'ad_ask', 'uploading', 'delete_account', 'out_everywhere'];
 
 /** Keeps what was typed for the page that comes after this one in this tab (takeTyped). */
 export function keepTyped() {
@@ -2596,6 +2602,13 @@ export function takeTyped() {
 export const signOut = () =>
   act('sign-out', async () => {
     await api('POST', '/auth/sign-out');
+    location.assign('/');
+  });
+
+/** The same in every browser of theirs, and for every agent they connected. They have just said yes to it. */
+export const signOutEverywhere = () =>
+  act('sign-out', async () => {
+    await api('POST', '/auth/sign-out-everywhere');
     location.assign('/');
   });
 

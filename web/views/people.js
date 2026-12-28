@@ -1,7 +1,7 @@
 // The people of the web version (server/cloud/team.mjs): who the owner lets into their ads, on Connections; and, for whoever
 // was let in, whose ads these are, what they may do, and the page of somebody who only looks.
 
-import { adName, adState, agents, broughtBy, changePerson, cloud, copyText, countedAs, dropPerson, fmtDay, fmtTime, guest, h, invitePerson, launchNow, leaveAds, money, plural, render, seeAds, state } from '../core.js';
+import { adName, adState, agents, broughtBy, changePerson, cloud, copyText, countedAs, dropPerson, fmtDay, fmtTime, guest, h, invitePerson, launchNow, leaveAds, money, plural, render, seeAds, signOutEverywhere, state } from '../core.js';
 import { ask, button, pageHead, playVideo, tag } from '../parts.js';
 import { shownOf } from './create.js';
 import { adVideo } from './launch.js';
@@ -77,6 +77,27 @@ export function people() {
   );
 }
 
+// ------------------------------------------------------------- out of every browser
+
+const outEverywhere = (open) => () => {
+  state.forms.out_everywhere = open;
+  render();
+};
+/** For a browser that was lost, or one that somebody else used. It is asked first: each agent has to be connected again. */
+export const everywhereLink = () => quiet('Sign out everywhere', outEverywhere(true));
+export const everywhere = () =>
+  state.forms.out_everywhere
+    ? ask({
+        title: 'Sign out everywhere?',
+        line: 'Every browser you are signed in with goes out, this one too, and your agents are disconnected. The ads stay as they are.',
+        note: !guest() && state.people?.people.length ? 'The people you let in stay in. Take out whoever you do not know, in the list below.' : null,
+        yes: 'Yes, sign out everywhere',
+        onYes: signOutEverywhere,
+        onNo: outEverywhere(false),
+        busy: state.busy.has('sign-out'),
+      })
+    : null;
+
 // ------------------------------------------------------------- for whoever was let in
 
 /** Whose ads this browser is on, and the way to the others. Null for whoever only has their own. */
@@ -115,7 +136,7 @@ export function guestConnections(rows) {
     guest().role === 'see' || !agents().length ? null : h('p', { class: 'fine people-note' }, 'An agent works on the ads you were looking at when you connected it. To put it on others, choose them first and connect it again.'),
     state.forms.leave_ads
       ? ask({ title: `Leave the ads of ${email}?`, line: 'You and your agent stop seeing them. To come back you need another invitation.', yes: 'Yes, leave', onYes: () => leaveAds(state.people.on), onNo: shut(false), busy: state.busy.has('see') })
-      : h('p', { class: 'conn-foot' }, quiet('Leave these ads', shut(true)))
+      : (everywhere() ?? h('p', { class: 'conn-foot' }, quiet('Leave these ads', shut(true)), ' ', h('span', { class: 'conn-sep', 'aria-hidden': 'true' }), ' ', everywhereLink()))
   );
 }
 

@@ -293,7 +293,8 @@ export function home() {
   if (title) title.replaceWith(h('h1', { class: title.className }, ...title.childNodes));
   if (said.length > 12) card.querySelector('.next-line')?.setAttribute('title', next.line);
   if (form) card.querySelector('.next-actions')?.after(otherInputs());
-  if (form && cloud()) card.querySelector('.next-main')?.append(bringLine());
+  // Only for whoever the ads are of: a business that comes brings its ads and films with it.
+  if (form && cloud() && !cloud().guest) card.querySelector('.next-main')?.append(bringLine());
 
   const { business, inputs } = workspace;
   const rows = finished(action, researched);

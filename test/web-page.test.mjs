@@ -170,7 +170,8 @@ test('each system has the commands that the helper tells the agent', async () =>
   for (const [system, where] of systems) {
     const theirs = commandsFor(where);
     const none = lacks({ ...HELPER, system, ffmpeg: null, whisper: false, chrome: false });
-    assert.deepEqual(none.map((item) => item.line), [line(theirs.ffmpeg), line(theirs.chrome)], system);
+    // The one of an Intel Mac is only the doctor's: it carries what its files are checked against.
+    assert.deepEqual(none.map((item) => item.line), [system === 'macOS on Intel' ? null : line(theirs.ffmpeg), line(theirs.chrome)], system);
     // One that hears no words is said only where there is one that does.
     assert.deepEqual(lacks({ ...HELPER, system, whisper: false }).map((item) => item.line), line(theirs.listener) ? [line(theirs.listener)] : [], system);
   }
@@ -532,6 +533,18 @@ test('the account: who is signed in and out of it, the agents and their way out,
   assert.match(page.words('main'), /Your agent \| Needed first/);
   await page.press('Sign out');
   assert.deepEqual([asked().at(-1), page.gone], ['POST /auth/sign-out', ['/']]);
+});
+
+test('out of every browser at once: it is asked first, and says what goes and what stays', async () => {
+  await open('fal', 'connections');
+  await page.press('Sign out everywhere');
+  assert.match(page.words('.ask'), /Sign out everywhere\?.*Every browser.*this one too.*your agents are disconnected.*The ads stay as they are/);
+  assert.deepEqual(asked(), []);
+  await page.press('Not now');
+  assert.equal(page.one('.ask'), null);
+  await page.press('Sign out everywhere');
+  await page.press('Yes, sign out everywhere');
+  assert.deepEqual([asked(), page.gone], [['POST /auth/sign-out-everywhere'], ['/']]);
 });
 
 // ---------------------------------------------------------------- 7. the panel of one's own computer

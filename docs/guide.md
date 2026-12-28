@@ -72,6 +72,8 @@ secrets.json             your Upload-Post and fal sign-ins or keys (readable onl
 settings.json            which brain to use, and which business is open
 runs/                    the log of every run, each with its business
 panel.json               where the OpenAdStudio that is running can be found (readable only by you)
+browser.json             what the browsers it was opened in are known by (readable only by you)
+open-….html              how a browser is told where to go, for a minute (readable only by you)
 workspaces/default/      your first business; another is a folder named after its site (workspaces/acme-com/)
   business.json, competitors.json, ads/, patterns.json    the research
   brand.json             your brand's colours, letters and logo, read from your site

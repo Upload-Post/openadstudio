@@ -9,8 +9,8 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { readJson } from './config.mjs';
-import { headOf } from './files.mjs';
+import { FAL_MCP, readJson } from './config.mjs';
+import { headOf, safeAddress } from './files.mjs';
 import { imageType, stillName } from './posters.mjs';
 import { AD_NETWORKS } from './networks.mjs';
 import { isActed } from './script.mjs';
@@ -94,6 +94,8 @@ export function partsOf({ home, dir, inputs }, { most = Infinity, text: longest 
     if (Buffer.byteLength(JSON.stringify(text)) > longest) return left.push(`${path} is longer than the web takes.`);
     if (path.endsWith('.json') && !isObject(text)) return left.push(`${path} cannot be read.`);
     texts[as] = text;
+    // Where fal has it does not go (asWritten), so without its file it is not theirs there.
+    if (TAKE.test(path) && typeof JSON.parse(text).url === 'string' && !paths.includes(path.replace(/json$/, 'mp4'))) left.push(`The film of “${String(JSON.parse(text).hook ?? 'a scene').slice(0, 60)}” is paid for and never got to that computer, so it could not come: on the web it has to be filmed again.`);
   };
   for (const is of FILES) for (const path of paths) if (is.test(path) && goes(path)) add(path, join(dir, path), TYPES[path.split('.').at(-1)]);
   for (const is of TEXTS) for (const path of paths) if (is.test(path) && goes(path)) written(path);
@@ -121,6 +123,36 @@ export function partsOf({ home, dir, inputs }, { most = Infinity, text: longest 
     return Object.keys(record?.ads ?? {}).length ? [{ network, id: record.account?.id ?? null, name: record.account?.name ?? null, ads: Object.keys(record.ads).length }] : [];
   });
   return { files, texts, last, left, older, plan, launch, account, there };
+}
+
+const TAKE = /^creative\/assets\/take-[0-9a-f]+\.json$/;
+/** The films of a business that are paid for and never got to that computer, with where fal keeps them: `[{ hook, url, file }]`, `file` being where each goes. */
+export function filmsAtFal({ dir }) {
+  const at = join(dir, 'creative', 'assets');
+  return (existsSync(at) ? readdirSync(at) : []).filter((name) => TAKE.test(`creative/assets/${name}`)).flatMap((name) => {
+    const { url, hook } = readJson(join(at, name)) ?? {};
+    const file = join(at, name.replace(/json$/, 'mp4'));
+    return typeof url === 'string' && !existsSync(file) ? [{ hook: String(hook ?? 'a scene').slice(0, 60), url, file }] : [];
+  });
+}
+/** Where fal has the jobs it was asked for. */
+const FAL_QUEUE = ['queue.fal.run'];
+
+/**
+ * A text of it as it is written on the web. The films come as files, so the record of one keeps no address: this server
+ * would go there for it. A job that fal still holds is read from fal, with their own sign-in, and only from its own queue;
+ * `brought` says that it was not paid for from here, and its film comes when there is room for it (shoot.mjs bringTake).
+ */
+export function asWritten(path, text) {
+  if (TAKE.test(path)) {
+    const { url: _, ...record } = JSON.parse(text);
+    return JSON.stringify(record, null, 2);
+  }
+  if (path !== 'creative/assets/attempts.json') return text;
+  const { jobs, ...rest } = JSON.parse(text);
+  const ofFal = (job) => ['status_url', 'response_url', 'cancel_url'].every((name) => (job[name] ?? null) === null || safeAddress(job[name], { beside: FAL_MCP, hosts: FAL_QUEUE }));
+  const held = Object.entries(jobs && typeof jobs === 'object' ? jobs : {}).filter(([, job]) => job && typeof job === 'object' && ofFal(job));
+  return JSON.stringify({ ...rest, jobs: Object.fromEntries(held.map(([key, job]) => [key, { ...job, brought: true }])) }, null, 2);
 }
 
 function isObject(text) {

@@ -191,7 +191,7 @@ export const films = ({ r2 = false } = {}) => describe(`from the sketch to the a
     assert.deepEqual([kept.heard, kept.usd > 0], [[{ text: 'Hello', from: 0, to: 1 }], true], 'the words, and nothing else of it');
     assert.equal((await it.page.api('GET', `/api/runs/${run.id}`)).body.run.status, 'succeeded');
     assert.equal(await played(`/creative/${scene}.mp4`), sha(made.cut));
-    assert.equal(await played(`/creative/${scene}.jpg`), sha(made.still));
+    assert.equal(await played(`/creative/${scene}.jpg`), sha(made.cover), 'the cover its ad would go with');
     assert.equal(it.world.state().bucket.length > 0, r2);
   });
 
@@ -276,6 +276,7 @@ export const films = ({ r2 = false } = {}) => describe(`from the sketch to the a
     assert.ok(['running', 'scheduled', 'review'].includes(now.launch.ads[scene].standing), JSON.stringify(now.launch.ads));
     const { wake_at: wakes } = await it.panel();
     assert.ok(Date.parse(wakes) > Date.now() + 5 * HOUR && Date.parse(wakes) <= Date.now() + 6 * HOUR + 1000, wakes);
+    assert.equal((await it.panel()).ads_on, true, 'so the server keeps a place for them');
 
     // With nobody there: what the clock woke it for is read, and it asks to be woken again.
     it.world.pass(30);
@@ -299,7 +300,8 @@ export const films = ({ r2 = false } = {}) => describe(`from the sketch to the a
     const off = await it.agent('POST', '/api/launch/ad/off', { hooks: [scene] });
     assert.equal(off.status, 200, off.text);
     assert.equal((await it.state()).launch.ads[scene].standing, 'off');
-    assert.equal((await it.panel()).wake_at, null);
+    const quiet = await it.panel();
+    assert.deepEqual([quiet.wake_at, quiet.ads_on], [null, false]);
   });
 
   test('the logo they give goes with the work that is open, and is there for the next one', async () => {
@@ -327,7 +329,8 @@ export const films = ({ r2 = false } = {}) => describe(`from the sketch to the a
     assert.equal((await it.state()).connections.upload_post.connected, true);
     assert.equal((await it.inside('GET', 'who')).status, 503);
     it.world.clear();
-    assert.deepEqual((await it.inside('GET', 'who')).body, { email: 'ana@example.com' });
+    const { email, access } = (await it.inside('GET', 'who')).body;
+    assert.deepEqual([email, typeof access], ['ana@example.com', 'string'], 'with the token that says so');
     assert.equal((await it.inside('POST', 'leave', {})).status, 200);
     assert.deepEqual((await it.inside('GET', 'who')).body, { email: null });
     const { connections } = await it.state();

@@ -94,7 +94,7 @@ test('with a server anybody can reach, TikTok brings them from a signed address 
   });
   assert.deepEqual(said.map(({ p, f, m, t, d }) => [p, f, m, t, d]), [
     [PERSON.ana, 'workspaces/default/launch/videos/quiet.mp4', 'GET', 'video/mp4', undefined],
-    [PERSON.ana, 'workspaces/default/creative/out/quiet-cover.jpg', 'GET', 'image/jpeg', undefined],
+    [PERSON.ana, 'workspaces/default/launch/videos/quiet.jpg', 'GET', 'image/jpeg', undefined],
   ]);
   for (const { e } of said) assert.ok(e >= from + SIX_HOURS * 1000 && e <= Date.now() + SIX_HOURS * 1000);
   const launched = studio.madeVideos()[0].sha256;
@@ -139,7 +139,7 @@ test('with the files in a bucket, the address is the bucket’s, also when the s
   for (const [index, address] of given.entries()) {
     const { origin, pathname, searchParams } = new URL(address);
     assert.equal(origin, bucket);
-    assert.ok(pathname.startsWith(`/${process.env.OPENADSTUDIO_R2_BUCKET}/people/${PERSON.ana}/workspaces/default/${['launch/videos/quiet.mp4', 'creative/out/quiet-cover.jpg'][index]}/`), pathname);
+    assert.ok(pathname.startsWith(`/${process.env.OPENADSTUDIO_R2_BUCKET}/people/${PERSON.ana}/workspaces/default/${['launch/videos/quiet.mp4', 'launch/videos/quiet.jpg'][index]}/`), pathname);
     assert.equal(searchParams.get('X-Amz-Expires'), String(SIX_HOURS));
     assert.ok(address.length <= 2048);
   }

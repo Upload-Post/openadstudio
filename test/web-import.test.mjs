@@ -97,6 +97,7 @@ for (const storage of ['disk', 'bucket']) {
       assert.ok(creative.videos.find((one) => one.hook === 'quiet-phone')?.current);
       assert.equal(creative.estimate.one_pieces['quiet-phone'] ?? 0, 0);
       assert.equal(launch.launch.ads['first-try'].id, 'a-1');
+      assert.equal(launch.launch.brought, undefined, 'whoever runs the server vouches for them: they go on as they were');
       assert.equal(spending, undefined);
       assert.deepEqual(readJson(web.here('creative', 'ledger.json')), readJson(root, 'creative', 'ledger.json'));
       const bytes = async (path) => sha(Buffer.from(await (await web.ana.go(path)).arrayBuffer()));

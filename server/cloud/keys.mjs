@@ -1,7 +1,7 @@
 // Every key of the web version comes out of one secret of the server, so there is one thing to keep safe and to keep a
 // copy of, away from the data. A person's process is given its own two keys and never the secret.
 import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from 'node:crypto';
-import { closeSync, fsyncSync, openSync, readFileSync, writeSync } from 'node:fs';
+import { closeSync, fsyncSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
 const LEAST = 32;
 
@@ -24,9 +24,16 @@ export function serverSecret({ given, file }) {
   }
   try {
     const handle = openSync(file, 'wx', 0o600);
-    writeSync(handle, `${randomBytes(LEAST).toString('base64')}\n`);
-    fsyncSync(handle);
-    closeSync(handle);
+    try {
+      writeFileSync(handle, `${randomBytes(LEAST).toString('base64')}\n`);
+      fsyncSync(handle);
+    } catch (error) {
+      // Half a key left there would be taken for one that was lost.
+      rmSync(file, { force: true });
+      throw error;
+    } finally {
+      closeSync(handle);
+    }
   } catch (error) {
     if (error.code !== 'EEXIST') throw new Error(`The server's key could not be made in ${file}: ${error.message}`);
   }

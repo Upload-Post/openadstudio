@@ -140,6 +140,11 @@ class Browser {
 
   /** Loads the address from scratch, so nothing chosen in an earlier capture carries over. */
   async go(url) {
+    // A panel gives its page to the browser that opened the address it printed.
+    for (const door of doors.splice(0)) {
+      await this.send('Page.navigate', { url: door });
+      await this.until("document.querySelector('[data-view], .shell')", 'the dashboard to let this browser in');
+    }
     await this.send('Page.navigate', { url: 'about:blank' });
     await this.send('Page.navigate', { url });
     await this.until("document.querySelector('[data-view], .shell')", 'the dashboard to load');
@@ -360,6 +365,9 @@ function standInUploadPost({ adAccount = true } = {}) {
   );
 }
 
+/** The addresses the panels printed that nobody opened yet. */
+const doors = [];
+
 async function startServer({ home, port, brain, tools = false, env = {} }) {
   const bin = join(scratch, `bin-${port}`);
   mkdirSync(bin, { recursive: true });
@@ -387,10 +395,12 @@ async function startServer({ home, port, brain, tools = false, env = {} }) {
     },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
-  await new Promise((done, fail) => {
-    child.stdout.on('data', (chunk) => String(chunk).includes('running at') && done());
-    child.on('exit', () => fail(new Error('OpenAdStudio did not start.')));
-  });
+  doors.push(
+    await new Promise((done, fail) => {
+      child.stdout.on('data', (chunk) => /running at \S/.test(chunk) && done(/running at (\S+)/.exec(chunk)[1]));
+      child.on('exit', () => fail(new Error('OpenAdStudio did not start.')));
+    })
+  );
   return { url: `http://127.0.0.1:${port}`, stop: () => child.kill('SIGINT') };
 }
 

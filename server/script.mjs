@@ -1,7 +1,7 @@
 import { CALLS_TO_ACTION, fieldName, jobKey, LOOK, normalizeModelledOn, words } from './creative.mjs';
 import { countWords, needsLetters, unspaced, wordsIn } from './letters.mjs';
 import { STAGE, cameraWork, normalizeStage, onCamera, stageFaults } from './stage.mjs';
-import { UserError, hostOf, keptByWindows, list, oneOf, safeHttpUrl, slugify, str } from './workspace.mjs';
+import { UserError, hostOf, keptByWindows, list, oneOf, safeHttpUrl, slugify, str, withoutLogin } from './workspace.mjs';
 
 /**
  * An acted ad: a short scene written as a script, sketched for nothing in 3D (stage.mjs), filmed once by a video model
@@ -357,7 +357,7 @@ export function normalizeActed(raw) {
     hook_visual: null,
     beats: [],
     caption: str(typeof raw.caption === 'string' ? raw.caption.replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ') : raw.caption, 2000),
-    landing_url: safeHttpUrl(raw.landing_url),
+    landing_url: safeHttpUrl(withoutLogin(raw.landing_url)),
     call_to_action: oneOf(raw.call_to_action, CALLS_TO_ACTION, 'LEARN_MORE'),
     needs: list(raw.needs, 8, (item) => str(item, 600)),
     notes: list(raw.notes, 8, (item) => str(item, 600)),

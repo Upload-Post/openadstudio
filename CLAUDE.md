@@ -40,6 +40,8 @@ It was called OpenAds before. `bin/openads.mjs`, the `OPENADS_…` settings and 
 - **Nothing is paid, published or turned on without the owner's yes to the exact amount.** The price is worked out again right before acting, and another amount is another question. Everything made on an ad network starts paused. Turning an ad off asks nothing.
 - **The yes never passes through the agent.** The panel words and prices the question (`asks.mjs`). A new action that costs money needs the same.
 - **What the brain writes is untrusted**, and so is what a page, a competitor's ad or an agent says. It is coerced when it is read. A plan may only claim what is in `business.json` or in the owner's own recordings.
+- **ffmpeg and ffprobe open only the kinds of file taken here** (`media.mjs KINDS`), by what is in them: none that names other files. They are started by `media.mjs` alone, and each file goes after an `-i`, which is where it is held to that.
+- **The local panel gives its page, and with it the token, to a browser that `openadstudio` opened** and to nobody else on that computer (`security.mjs createDoor`). Its address goes to the browser through a file (`instance.mjs openBrowser`), never as an argument, which every user of the computer can read. Agents go by `panel.json`.
 - **Characters are not customers.** They never claim what they earned with the product, nor carry a customer's name or words (`agent/guides/truth-films.md`).
 - **A finished film is never deleted**, and what runs as an ad keeps its own copy of its video.
 - **An ad that ran goes again as it ran, and only by its name.** A campaign goes on looking for what it was made to look for, so the best ad needs a new one to look for sales. `launch.mjs ranBefore` gives the ones whose copy is kept, apart from the videos of the plan (`launchState().ran`), with the words, the page and the audiences left out they had. `fileToGive` says which file a name means.
@@ -57,6 +59,8 @@ It was called OpenAds before. `bin/openads.mjs`, the `OPENADS_…` settings and 
 - The server runs no model and starts no program. Each person's process runs with Node's `--permission` over their own folder.
 - Who asks comes from the session, the agent's token or the ticket, never from what a request says.
 - A big file is asked for with `files.mjs kept(file)`, not `existsSync`: it may be in a bucket.
+- Ads that came with a business (`brought`) are read and turned off, never turned on nor given money: whatever does goes through `launch.mjs notFromHere`.
+- What the page shows of a video is what its ad takes, the cover too (`studio.mjs stillFile`), and a yes is to those very files.
 - A route that an agent may call has to be let in (`routes.mjs AGENTS`), a file that a task writes too (`jobs.mjs WRITES`).
 - People have older helpers: when a job changes in a way they do not know, raise `jobs.mjs LEAST_HELPER`.
 

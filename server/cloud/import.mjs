@@ -5,13 +5,13 @@
 // Nobody is at work in that person's folder meanwhile: it is held (instance.mjs holdPanel), which is refused while they
 // are awake, and whoever comes is told why they have to wait. The server goes on for everybody else, or is stopped: it is
 // the same. What goes is what brought.mjs names and nothing else: never a key, a sign-in, an engine or a log.
-import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { join, resolve, sep } from 'node:path';
 
-import { LAST, businessesIn, howMany, listed, partsOf, whatIsIn } from '../brought.mjs';
+import { FOLDERS, LAST, businessesIn, howMany, listed, partsOf, whatIsIn } from '../brought.mjs';
 import { openWorkspace, readJson } from '../config.mjs';
 import { ledgerTotals } from '../creative.mjs';
-import { headOf, isKept, keep, sizeOf } from '../files.mjs';
+import { headOf, isKept, keep, sizeOf, takes } from '../files.mjs';
 import { indexFootage } from '../footage.mjs';
 import { holdPanel, runningPanel } from '../instance.mjs';
 import { UserError } from '../workspace.mjs';
@@ -72,6 +72,19 @@ function whose(data, email) {
   const { uid } = statSync(folder);
   if (process.getuid && process.getuid() !== uid) throw new Error(`The server runs as another user of this computer (number ${uid}), and could not change what this one leaves there. Do it as that user.`);
   return { id: account.id, folder };
+}
+
+/**
+ * Throws when something that is read of these businesses is a link that leads out of `folder`. What is there may come from
+ * anybody, and here it would be followed to what the server keeps of other people.
+ */
+function staysIn(folder, all) {
+  const root = realpathSync(folder);
+  const posters = join('cache', 'posters');
+  const stills = existsSync(join(folder, posters)) ? readdirSync(join(folder, posters)).map((name) => join(posters, name)) : [];
+  for (const path of [posters, ...stills, ...all.flatMap(({ id }) => [...FOLDERS, ...LAST].map((one) => join('workspaces', id, one)))]) {
+    if (existsSync(join(folder, path)) && !realpathSync(join(folder, path)).startsWith(root + sep)) throw new Error(`${path} is a link that leads out of ${folder}, so nothing was brought. Put in its place what it leads to, if it is theirs, and do this again.`);
+  }
 }
 
 /** The businesses that their agent is working on right now: a ticket may be open while they sleep. */
@@ -135,7 +148,7 @@ async function putOne(one, { replace, busy, print, goOn, signal }) {
   const rivals = parts.texts['competitors.json'] ? (JSON.parse(parts.texts['competitors.json']).competitors ?? []).length : 0;
   const has = [...whatIsIn(parts), count('ads/') && howMany(count('ads/'), 'ad').replace('ad', 'winning ad'), rivals && howMany(rivals, 'competitor')].filter(Boolean);
   const paid = parts.texts['creative/ledger.json'] ? ledgerTotals(JSON.parse(parts.texts['creative/ledger.json'])).total_usd : 0;
-  const stays = sizeOf(one.dir) - sum(parts.files.filter(({ path }) => !path.startsWith('posters/')), (file) => file.bytes) - sum(Object.values({ ...parts.texts, ...parts.last }), (text) => Buffer.byteLength(text));
+  const stays = sizeOf(one.dir) - sum(parts.files.filter(({ path }) => !path.startsWith('posters/')), (file) => takes(file.bytes)) - sum(Object.values({ ...parts.texts, ...parts.last }), (text) => takes(Buffer.byteLength(text)));
   print([
     `“${one.name}”${one.host && one.host !== one.name ? ` (${one.host})` : ''} is there now${has.length ? `, with ${listed(has)}` : ', with nothing made yet'}. ${inMb(bytes)}.`,
     paid ? `What was paid to fal for it goes with it ($${paid.toFixed(2)}): nothing that is filmed is asked for again.` : '',
@@ -164,6 +177,7 @@ export async function importFolder(args, { env = process.env, print = (line) => 
   const { url, data, bucket } = readSettings({ ...env, OPENADSTUDIO_URL: env.OPENADSTUDIO_URL?.trim() || 'http://localhost' });
   const all = businessesIn(folder);
   if (!all.length) throw new Error(`${folder} has no business in it. It has to be the whole folder of an OpenAdStudio, the one called .openadstudio, or .openads, in the home of that computer.`);
+  staysIn(folder, all);
   if (await runningPanel(folder)) throw new Error('OpenAdStudio is open on that folder, and what it did meanwhile would be left behind. Close it first (openadstudio stop).');
   const keys = keysOf(data, env);
   const { id, folder: theirs } = whose(data, email);

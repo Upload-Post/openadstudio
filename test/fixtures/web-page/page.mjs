@@ -289,6 +289,11 @@ export async function openPage({ serve, token = 'page-token', host = 'openadstud
       for (const run of heard.window.hashchange ?? []) run();
       await settle();
     },
+    /** Its window is uncovered (`visibilitychange`), or gets the `focus`, after being behind others. */
+    async comeBack(how = 'focus') {
+      for (const run of [...(heard.window[how] ?? []), ...(heard.document[how] ?? [])]) run();
+      await settle();
+    },
     /** Loads it again in the same tab, on the page of `view` or at `search`, as when a sign-in sends back here. */
     async reload(view = null, { search = '' } = {}) {
       // A page that is loaded brings its pass with it. This one reads it only once, so it asks for the new one before it lets go of who is signed in.

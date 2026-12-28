@@ -1,19 +1,20 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { countriesOf, moneyOf } from './agent.mjs';
-import { currentWorkspace, ensureDir, readJson, readSettings, updateSettings, writeJson } from './config.mjs';
+import { cloud, currentWorkspace, ensureDir, readJson, readSettings, updateSettings, writeJson } from './config.mjs';
 import { KINDS, countedBy, wordsOf } from './conversions.mjs';
 import { kindNow } from './counting.mjs';
 import { limitsIn, mostIn } from './currency.mjs';
 import { copyKept, kept } from './files.mjs';
-import { addDays, addressFor, adText, aheadOf, dayIn, dayNumber, launchState, midnight, ownVideoFile, pageOf, readLaunch, standOf, standingOf, taggedUrl } from './launch.mjs';
+import { addDays, addressFor, adText, aheadOf, dayIn, dayNumber, launchState, midnight, notFromHere, ownVideoFile, pageOf, readLaunch, restsUnread, standOf, standingOf, taggedUrl } from './launch.mjs';
 import { AD_NETWORKS, adIdOn, isNetwork, networkOfAd, sceneOf } from './networks.mjs';
 import { onPinterest } from './pinterest-ads.mjs';
 import { RESULTS, assemble, countsOf, decisionOf, readResults } from './results.mjs';
-import { creativeState, posterFile, readPlan, videoFile } from './studio.mjs';
+import { creativeState, readPlan, stillFile, videoFile } from './studio.mjs';
 import { UploadPostError, undone, withUploadPost } from './uploadpost.mjs';
-import { UserError, hostOf, readInputs, safeHttpUrl, workspaceDir } from './workspace.mjs';
+import { NO_LOGIN, UserError, hasLogin, hostOf, readInputs, safeHttpUrl, withoutLogin, workspaceDir } from './workspace.mjs';
 import { onX } from './x-ads.mjs';
 
 /**
@@ -25,8 +26,8 @@ import { onX } from './x-ads.mjs';
  * written in the shape of launch.json: the sums and the call on each ad are the same functions TikTok's go through.
  *
  * The rules are TikTok's too. Whatever adds money is an offer first, with its amount, and nothing is done unless what was
- * approved is that offer to the letter (`seal`: the account, who it comes out from, the film, the words, the page, the
- * countries and the end). Everything is made paused, and written down as it is made: a try that stops halfway goes on
+ * approved is that offer to the letter (`seal`: the account, who it comes out from, the film and its cover where it has
+ * one, the words, the page, the countries and the end). Everything is made paused, and written down as it is made: a try that stops halfway goes on
  * where it was, and what was sent and never heard of is looked for before it is sent again. What may be spending never
  * reads as off. Turning off asks nobody and waits for nothing but the change in progress.
  *
@@ -65,7 +66,7 @@ const resultsFile = (net, ws) => join(launchDir(ws), `${net}-results.json`);
 /** The ads of a network as they are on file, or null while there are none. */
 export function readThere(net, ws = currentWorkspace()) {
   const record = isNetwork(net) ? readJson(recordFile(net, ws)) : null;
-  return record?.version === 1 && record.network === net && record.ads ? record : null;
+  return record?.version === 1 && record.network === net && record.ads && /^[\w-]{1,40}$/.test(record.id) ? record : null;
 }
 
 function save(record, ws) {
@@ -82,6 +83,8 @@ function change(net, ws, fn) {
 
 /** The networks a business has ads on, or had. */
 export const recordsThere = (ws = currentWorkspace()) => Object.keys(AD_NETWORKS).map((net) => readThere(net, ws)).filter(Boolean);
+/** The record new ads go beside, or null. Ones that came from a computer (launch.mjs notFromHere) are not: a new ad has a record of its own. */
+const goneOnWith = (record) => (record?.brought ? null : record);
 /** Whether an ad of a record may be spending, or will by itself. */
 const isGoing = (record, id) => SPENDS.has(standingOf(record, record.ads[id])) || standingOf(record, record.ads[id]) === 'broke';
 export const mayRunThere = (record) => Object.keys(record?.ads ?? {}).some((id) => isGoing(record, id));
@@ -169,9 +172,9 @@ function filmsFor(net, { launch, best = null, ws }) {
   for (const [index, video] of (launch.videos ?? []).entries()) {
     if (films.some(({ scene }) => scene === video.hook)) continue;
     const file = videoFile(video.hook, ws);
-    if (file) films.push({ scene: video.hook, file, still: posterFile(video.hook, ws), label: video.kind === 'acted' && video.show ? video.show : `Version ${index + 1}`, say: video.say ?? null, take: null, text: null, page: null, countries: null });
+    if (file) films.push({ scene: video.hook, file, still: stillFile(video.hook, ws), label: video.kind === 'acted' && video.show ? video.show : `Version ${index + 1}`, say: video.say ?? null, take: null, text: null, page: null, countries: null });
   }
-  const there = readThere(net, ws);
+  const there = goneOnWith(readThere(net, ws));
   return films
     .filter(({ scene }) => /^[a-z0-9-]{1,40}$/.test(scene) && !there?.ads[adIdOn(net, scene)])
     .map((film) => ({ ...film, title: flat(plan?.hooks?.find((item) => item.id === film.scene)?.end?.title, 100) || null }))
@@ -187,7 +190,7 @@ function wordsFor(net, { film, given, begun, ws }) {
   const made = readLaunch(ws);
   const driver = DRIVERS[net];
   const said = (key, ...rest) => [given[key], begun?.[key], ...rest].find((value) => value !== undefined && value !== null && value !== '' && !(Array.isArray(value) && !value.length));
-  const page = String(said('page', film.page, pageOf(plan?.landing_url), record?.settings.landing_url, pageOf(made?.settings?.landing_url)) ?? '').trim();
+  const page = String(said('page') ?? withoutLogin(said('page', film.page, pageOf(plan?.landing_url), record?.settings.landing_url, pageOf(made?.settings?.landing_url))) ?? '').trim();
   const words = {
     text: String(said('text', film.text, adText(plan?.caption, driver.textMax)) ?? '').replace(/[^\S\n]+/g, ' ').trim(),
     title: flat(said('title', film.title?.slice(0, driver.titleMax), hostOf(page)), 300),
@@ -199,6 +202,7 @@ function wordsFor(net, { film, given, begun, ws }) {
   const wrong = [
     ...driver.problems(words),
     !page && 'Say which page the ad opens.',
+    hasLogin(page) && NO_LOGIN,
     page && !(safeHttpUrl(page) && new URL(page).protocol === 'https:') && 'The page has to begin with https://.',
     !words.countries.length && 'Name at least one country, as a two-letter code (US, GB, ES).',
     words.countries.some((code) => !/^[A-Z]{2}$/.test(code) || new Intl.DisplayNames(['en'], { type: 'region', fallback: 'none' }).of(code) === undefined) && 'Countries go as two-letter codes: US, GB, ES.',
@@ -234,8 +238,8 @@ function offerPut({ net, scene, days = null, daily = null, given = {}, launch, b
   if (lacks) throw new UserError(lacks.line || `Ads on ${name} are not available in your Upload-Post account.`);
   const id = adIdOn(net, scene);
   const record = readThere(net, ws);
-  const same = record?.account.id === known.account.id;
-  if (record && !same && mayRunThere(record)) throw new UserError(`Turn off the ads of the other ${name} ad account first.`);
+  const same = goneOnWith(record)?.account.id === known.account.id;
+  if (record && !same && mayRunThere(record)) throw new UserError(record.brought ? `Turn off the ads on ${name} that came from a computer first. This one goes in a campaign that is made here.` : `Turn off the ads of the other ${name} ad account first.`);
   if (same && record.ads[id]) throw new UserError(`${nameOf(record, id)} is one of these ads already.`);
   const film = (films ?? filmsFor(net, { launch, best, ws })).find((item) => item.scene === scene);
   if (!film) throw new UserError(`${typeof scene === 'string' && scene ? `“${scene}”` : 'That'} is not a finished video that can go on ${name}.`);
@@ -252,16 +256,17 @@ function offerPut({ net, scene, days = null, daily = null, given = {}, launch, b
   const { left } = known.pays ?? {};
   const offer = {
     hook: id, scene, network: net, label: `${film.label} on ${name}`, days: long, daily: money(each), currency, amount, ...daysFrom(timezone, long, at),
-    account: known.account, from: known.from, pays: known.pays?.id ?? null, film: sealOf(film.file), ...words, notice: DRIVERS[net].notice(words.language),
+    account: known.account, from: known.from, pays: known.pays?.id ?? null, film: sealOf(film.file), ...(cloud() && DRIVERS[net].covers && film.still ? { cover: sealOf(film.still) } : {}), ...words, notice: DRIVERS[net].notice(words.language),
     ...(Number.isFinite(left) && left < amount ? { left } : {}),
   };
-  const seal = createHash('sha256').update(JSON.stringify([record && same ? record.id : null, offer.account.id, offer.from.id, offer.film, words, offer.days, offer.daily, offer.ends_at])).digest('hex').slice(0, 24);
+  const seal = createHash('sha256').update(JSON.stringify([record && same ? record.id : null, offer.account.id, offer.from.id, offer.film, words, offer.days, offer.daily, offer.ends_at, ...(offer.cover ? [offer.cover] : [])])).digest('hex').slice(0, 24);
   return { offer: { ...offer, seal, ...(begun && !begun.off ? { begun: true, ...(begun.why ? { why: begun.why } : {}) } : {}) }, film };
 }
 
-/** An offer for a film as it is now: read from the disk, for an agent's question and for a yes. */
+/** An offer for a film as it is now: read from the disk, for an agent's question and for a yes. The ads it would put away are read there first. */
 export async function offerThere({ network: net, scene, days, daily, given, ws = currentWorkspace(), launch = null }) {
   if (!isNetwork(net)) throw new UserError('OpenAdStudio puts ads on TikTok, X and Pinterest.');
+  if (goneOnWith(readThere(net, ws))?.account.id !== knownOf(net)?.account?.id) await sureThere(net, { ws });
   return offerPut({ net, scene, days, daily, given, launch: launch ?? (await launchState(ws, await creativeState(ws))), ws }).offer;
 }
 
@@ -281,6 +286,7 @@ export function offerOnThere({ record, id, days = 0, at = Date.now() }) {
   const ad = record?.ads?.[id];
   const { name } = network(networkOfAd(id));
   if (!ad?.id) throw new UserError('That is not one of these ads.');
+  notFromHere(record, network(record.network).manager);
   const stands = standingOf(record, ad, at);
   const zone = record.account.timezone;
   if (!Number.isInteger(days) || days < 0 || days > THERE.maxDays) throw new UserError(`Days are a whole number, ${THERE.maxDays} at most.`);
@@ -350,15 +356,50 @@ export async function checkPut(yes, { ws = currentWorkspace() } = {}) {
   return offer;
 }
 
-/** The record an ad goes into: the one there is, or a new one, with the one of another ad account put away. */
+/** Keeps a record that a new one takes the place of. Not among TikTok's earlier launches (launch/history/), which are read as such. */
+const putAside = (record, ws) => writeJson(join(launchDir(ws), `${record.network}-${record.id}.json`), record);
+
+/**
+ * Reads how the ads of a record stand before it is put away, as launch.mjs sureTheyAreOff does with TikTok's, and refuses
+ * while it is not known. What is on there is on in the file after it, with its way to turn it off.
+ */
+async function sureThere(net, { ws, looked = false, fetchImpl } = {}) {
+  const ids = Object.keys(readThere(net, ws)?.ads ?? {});
+  if (!cloud() || !ids.length) return;
+  const { name, manager } = network(net);
+  let why = `${name} does not show these ads in that ad account.`;
+  try {
+    const answer = await onNetwork(net, `${name} did not say how the ads made before are`, (up) => DRIVERS[net].read(up, readThere(net, ws), ids), { fetchImpl });
+    const record = written(net, ws, answer);
+    // What a file says of an ad is not known to be so while the network says nothing of it. One turned off from here is.
+    if (!record.brought || ids.every((id) => answer[id] || record.ads[id].off_at)) return;
+  } catch (error) {
+    if (!(error instanceof UserError)) throw error;
+    why = /[.!?]$/.test(error.message) ? error.message : `${error.message}.`;
+  }
+  const record = readThere(net, ws);
+  if (looked || (!record.brought && !mayRunThere(record) && (!record.live_since || ids.every((id) => standingOf(record, record.ads[id]) === 'over')))) return;
+  change(net, ws, (now) => void (now.unread = true));
+  throw new UserError(`${why} So it is not known whether they are off, and put away nobody would see them here. Try again in a minute. If it goes on, look at them in ${manager}: Launch, on the dashboard, asks whether they are off there.`);
+}
+
+/** Puts the ads of a network away, for whoever could not be told how they stand and looked there (`looked`). The next one has a record of its own. */
+export async function putAwayThere(net, { ws = currentWorkspace(), looked = false, fetchImpl } = {}) {
+  if (making.has(`${ws}/${net}`)) throw new UserError(`An ad is being put on ${network(net).name}. Wait for it to finish.`);
+  await sureThere(net, { ws, looked, fetchImpl });
+  const record = readThere(net, ws);
+  if (!record) return;
+  if (mayRunThere(record) && !(looked && record.unread)) throw new UserError(`Turn off the ads on ${network(net).name} first.`);
+  putAside({ ...record, unread: undefined }, ws);
+  rmSync(recordFile(net, ws), { force: true });
+}
+
+/** The record an ad goes into: the one there is, or a new one, with the one of another ad account, or from a computer, put away. */
 function openRecord(offer, ws) {
   const { network: net } = offer;
   const there = readThere(net, ws);
-  if (there?.account.id === offer.account.id) return change(net, ws, (record) => Object.assign(record, { account: offer.account, from: offer.from }));
-  if (there) {
-    // Not among TikTok's earlier launches (launch/history/), which are read as such.
-    writeJson(join(launchDir(ws), `${net}-${there.id}.json`), there);
-  }
+  if (goneOnWith(there)?.account.id === offer.account.id) return change(net, ws, (record) => Object.assign(record, { account: offer.account, from: offer.from }));
+  if (there) putAside(there, ws);
   const counts = kindNow(ws).kind;
   save({
     version: 1, network: net, id: randomBytes(3).toString('hex'), name: `On ${network(net).name}`, pattern_id: null, created_at: now(), status: 'draft', live_since: null, checked_at: null,
@@ -371,7 +412,7 @@ function openRecord(offer, ws) {
 
 const WORDS = ['text', 'title', 'page', 'button', 'countries', 'language'];
 /** Whether what a try left can be gone on with: the same film, words, budget and card, and its days not over. */
-const goesOn = (begun, offer) => Boolean(begun) && !begun.off && begun.film === offer.film && WORDS.every((key) => JSON.stringify(begun[key]) === JSON.stringify(offer[key])) && (begun.daily_budget ?? offer.daily) === offer.daily && !(Date.parse(begun.ends_at) <= Date.now());
+const goesOn = (begun, offer) => Boolean(begun) && !begun.off && begun.film === offer.film && (begun.cover ?? offer.cover) === offer.cover && WORDS.every((key) => JSON.stringify(begun[key]) === JSON.stringify(offer[key])) && (begun.daily_budget ?? offer.daily) === offer.daily && !(Date.parse(begun.ends_at) <= Date.now());
 
 /**
  * Puts a film on a network as an ad and turns it on: the yes was for that. `yes` as in checkPut. Answers the record. Whatever
@@ -401,9 +442,9 @@ export async function putThere(yes, { ws = currentWorkspace(), signal = null, em
         // The ones of another round stay there, paused, and spend nothing.
         const round = (before?.round ?? 0) + 1;
         // Another try with the same film and words keeps what the network has of them, and makes the rest anew.
-        const same = before && before.film === offer.film && ['text', 'title', 'page', 'button', 'language'].every((key) => before[key] === offer[key]);
+        const same = before && before.film === offer.film && (before.cover ?? offer.cover) === offer.cover && ['text', 'title', 'page', 'button', 'language'].every((key) => before[key] === offer[key]);
         const held = same ? Object.fromEntries(driver.keeps.filter((key) => before[key] !== undefined).map((key) => [key, before[key]])) : {};
-        record.adding[id] = { round, film: offer.film, days: offer.days, label: offer.label, say: film.say, take: film.take, ...Object.fromEntries(WORDS.map((key) => [key, offer[key]])), daily_budget: offer.daily, sent: {}, ...held };
+        record.adding[id] = { round, film: offer.film, ...(offer.cover ? { cover: offer.cover } : {}), days: offer.days, label: offer.label, say: film.say, take: film.take, ...Object.fromEntries(WORDS.map((key) => [key, offer[key]])), daily_budget: offer.daily, sent: {}, ...held };
       }).adding[id];
       const keep = (patch) => {
         Object.assign(begun, patch);
@@ -418,6 +459,7 @@ export async function putThere(yes, { ws = currentWorkspace(), signal = null, em
       if (sealOf(film.file) !== offer.film) throw new UserError(CHANGED);
       await copyKept(film.file, own('mp4'));
       if (film.still) await copyKept(film.still, own('jpg'));
+      if (offer.cover && sealOf(own('jpg')) !== offer.cover) throw new UserError(CHANGED);
 
       const once = async (what, { find, make }) => {
         const sent = begun.sent?.[what] ?? 0;
@@ -477,10 +519,13 @@ export async function putThere(yes, { ws = currentWorkspace(), signal = null, em
 /** Writes down what the network said of some ads. */
 function written(net, ws, answer) {
   return change(net, ws, (record) => {
+    delete record.unread;
     for (const [id, said] of Object.entries(answer)) {
       const ad = record.ads[id];
       if (!ad) continue;
       Object.assign(ad, { state: said.state, note: said.note, starts_at: said.starts_at ?? ad.starts_at, ends_at: said.ends_at });
+      // As launch.mjs writeRead does.
+      if (record.brought) ad.said_at = now();
       if (said.daily > 0) ad.daily_budget = said.daily;
       if (said.cap !== undefined) ad.cap = said.cap;
       const [from, to] = [Date.parse(ad.starts_at ?? ''), Date.parse(ad.ends_at ?? '')];
@@ -604,7 +649,7 @@ export async function turnOffThere({ hook: id, ws = currentWorkspace(), fetchImp
 /** Turns off every ad of a network that may be on, each whatever becomes of the others, and says which could not be. */
 export async function pauseThere(net, { ws = currentWorkspace(), fetchImpl } = {}) {
   const record = readThere(net, ws);
-  const on = Object.keys(record?.ads ?? {}).filter((id) => isGoing(record, id) || !record.ads[id].off);
+  const on = Object.keys(record?.ads ?? {}).filter((id) => isGoing(record, id) || !record.ads[id].off || record.brought);
   const failed = [];
   for (const id of [...new Set([...on, ...Object.keys(record?.adding ?? {})])]) await turnOffThere({ hook: id, ws, fetchImpl }).catch((error) => failed.push(error));
   if (failed.length) throw failed.find((error) => !(error instanceof UserError)) ?? new UserError(failed.map(({ message }) => message).join(' '));
@@ -721,7 +766,7 @@ function adThere(record, id) {
   };
 }
 
-/** Which networks have ads that are on, whose numbers are older than `ms` or of nothing. */
-export const staleThere = (ms, ws = currentWorkspace()) => recordsThere(ws).filter((record) => mayRunThere(record) && Date.now() - (Date.parse(resultsThere(record.network, ws)?.fetched_at ?? '') || 0) >= ms).map(({ network: net }) => net);
+/** Which networks have ads that are on, whose numbers are older than `ms` or of nothing, or that read as off and nobody has asked for as long. */
+export const staleThere = (ms, ws = currentWorkspace()) => recordsThere(ws).filter((record) => restsUnread(record, ms) || mayRunThere(record) && Date.now() - (Date.parse(resultsThere(record.network, ws)?.fetched_at ?? '') || 0) >= ms).map(({ network: net }) => net);
 /** Whether the best ad of TikTok is known: its numbers are on file. */
 export const bestHere = (ws = currentWorkspace()) => decisionOf(readLaunch(ws), readResults(ws), ws)?.best ?? null;

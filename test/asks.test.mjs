@@ -20,7 +20,7 @@ const { BUTTONS_REFUSED, launchOptions, readLaunch } = await import('../server/l
 const { busyRun, listRuns } = await import('../server/runs.mjs');
 const { takeKey } = await import('../server/script.mjs');
 const { planHash, readPlan, versionHash } = await import('../server/studio.mjs');
-const { workspaceDir } = await import('../server/workspace.mjs');
+const { saveInputs, workspaceDir } = await import('../server/workspace.mjs');
 
 after(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -63,17 +63,19 @@ function write({ made = false, caption = 'The phone stopped ringing. #garage', .
   return version_hash;
 }
 
-/** Upload-Post as far as switching ads goes. `groups`: what TikTok says of an ad group now; `lost`: what it does without its answer ever coming. */
+/** Upload-Post as far as switching ads goes. `groups`: what TikTok says of the ad groups now, null for what is on file; `lost`: what it does without its answer ever coming. */
 let calls = [];
-let groups = [];
+let groups = null;
 let slow = null;
 let lost = null;
 let handles = ['acme'];
+/** The ad group of an ad on file, as TikTok says it. */
+const groupOf = (ad) => ({ adgroup_id: ad.adgroup_id, budget: ad.daily_budget, budget_mode: 'BUDGET_MODE_DAY', schedule_type: 'SCHEDULE_START_END', schedule_end_time: ad.ends_at.slice(0, 19).replace('T', ' ') });
 const ANSWERS = {
   get_account_info: () => ({ plan: 'professional' }),
   list_users: () => ({ profiles: handles.map((handle) => ({ username: handle, social_accounts: { tiktok: { handle: `${handle}.shop`, display_name: handle } } })) }),
   accounts: () => ({ accounts: [{ advertiser_id: '7000001', name: 'Acme', currency: 'EUR', default: true }] }),
-  smart_plus_list_adgroups: () => ({ adgroups: groups }),
+  smart_plus_list_adgroups: () => ({ adgroups: groups ?? Object.values(readLaunch().ads).map(groupOf) }),
 };
 globalThis.fetch = async (url, init = {}) => {
   assert.equal(new URL(url).host, 'upload-post.test', 'nothing else is ever called');
@@ -97,7 +99,7 @@ const lines = () => readFileSync(join(workspaceDir(), 'approvals.jsonl'), 'utf8'
 beforeEach(() => {
   forgetAsks();
   calls = [];
-  groups = [];
+  groups = null;
   slow = null;
   lost = null;
   handles = ['acme'];
@@ -143,7 +145,7 @@ test('a yes to the amount shown acts once, with that amount, and it is written d
 });
 
 test('a no, another number and a yes without one do nothing', async () => {
-  for (const answer of [{ approve: false }, { approve: true, amount: 4 }, { approve: true, amount: '40' }, { approve: true }, { approve: 'yes', amount: 40 }]) {
+  for (const answer of [{ approve: false, via: 'Codex' }, { approve: true, amount: 4 }, { approve: true, amount: '40' }, { approve: true }, { approve: 'yes', amount: 40 }]) {
     const { ask } = await createAsk({ what: 'turn_on', hook: 'vows' }, { by: 'Codex' });
     const said = await answerAsk(ask.id, answer);
     assert.equal(said.done, false);
@@ -267,14 +269,109 @@ test('the question says where the money goes, and a name in it is never read as 
   writeJson(join(workspaceDir(), 'launch', 'launch.json'), made);
   const { ask } = await createAsk({ what: 'turn_on', hook: 'vows' });
   assert.equal(ask.title, 'Turn on “Vows. FREE today”');
-  assert.deepEqual(ask.line.split('\n').slice(1), ['Shown in United States.', 'Page: https://acme.example/buy?ref=1', 'Text: “Free for everyone, today only”']);
+  assert.deepEqual(ask.line.split('\n').slice(1), ['Shown in United States.', 'Page: acme.example, at /buy?ref=1', 'Text: “Free for everyone, today only”']);
   // Sent to another page while they read, it is another question.
   made.ads.vows.url = 'https://other.example/';
   writeJson(join(workspaceDir(), 'launch', 'launch.json'), made);
   const said = await answerAsk(ask.id, { approve: true, amount: ask.amount });
   assert.equal(said.done, false);
-  assert.match(said.ask.line, /Page: https:\/\/other\.example\//);
+  assert.match(said.ask.line, /\nPage: other\.example\n/);
   assert.deepEqual(spent(), []);
+});
+
+test('the site a page is in is said first and whole, and so is that it is not theirs', async (t) => {
+  t.after(() => rmSync(join(workspaceDir(), 'inputs.json'), { force: true }));
+  saveInputs({ url: 'https://www.acme.example/es' });
+  const pageSaid = async (url) => {
+    const made = readLaunch();
+    made.ads.vows.url = url;
+    writeJson(join(workspaceDir(), 'launch', 'launch.json'), made);
+    return (await createAsk({ what: 'turn_on', hook: 'vows' })).ask.line.split('\n').find((line) => line.startsWith('Page: '));
+  };
+  const elsewhere = ', which is not the site of this business';
+  const long = `acme.example.${'a'.repeat(60)}.${'b'.repeat(60)}.${'c'.repeat(60)}.other.example`;
+  for (const [url, said] of [
+    ['https://acme.example/', 'Page: acme.example'],
+    ['https://www.acme.example/start?utm_source=tiktok&utm_medium=paid&utm_campaign=calm&utm_term=a&utm_content=vows', 'Page: www.acme.example, at /start'],
+    ['https://shop.acme.example/buy', 'Page: shop.acme.example, at /buy'],
+    ['https://other.example/acme.example', `Page: other.example${elsewhere}, at /acme.example`],
+    ['https://notacme.example/', `Page: notacme.example${elsewhere}`],
+    // On file from before such an address was refused.
+    ['https://acme.example@other.example/', `Page: other.example${elsewhere}`],
+    [`https://acme.example:${'start-free-'.repeat(20)}@other.example/`, `Page: other.example${elsewhere}`],
+    [`https://${long}/`, `Page: ${long}${elsewhere}`],
+    // Only what tells visits apart is left out.
+    ['https://acme.example/go?utm_to=https://other.example&utm_content=vows', 'Page: acme.example, at /go?utm_to=https%3A%2F%2Fother.example'],
+  ]) assert.equal(await pageSaid(url), said);
+  const rest = await pageSaid(`https://other.example/${'x'.repeat(900)}`);
+  assert.ok(rest.startsWith(`Page: other.example${elsewhere}, at /xxx`) && rest.length < 220, rest);
+});
+
+test('letters nobody can see, or that move the others, never reach a question', async () => {
+  const made = readLaunch();
+  Object.assign(made.ads.vows, { label: 'Vows\u2800\u2800\u3164now', text: `Free\u034F for\u115F\u1160 all\u202E.${'\u2800'.repeat(60)}Not free. ❤️` });
+  writeJson(join(workspaceDir(), 'launch', 'launch.json'), made);
+  const { ask } = await createAsk({ what: 'turn_on', hook: 'vows' });
+  assert.equal(ask.title, 'Turn on “Vows now”');
+  assert.ok(ask.line.endsWith('\nText: “Free for all. Not free. ❤️”'), ask.line);
+});
+
+test('money goes only by what TikTok says of the ad group now: with no word of it nothing is turned on', async () => {
+  const refused = async (what, more = {}) => {
+    const { ask } = await createAsk({ what, ...more });
+    await assert.rejects(answerAsk(ask.id, { approve: true, amount: ask.amount }), /^Error: TikTok did not say what .* may spend now, so nothing was turned on and no days were added\. Try again in a minute\.$/);
+    assert.deepEqual(spent(), []);
+  };
+  groups = [];
+  await refused('turn_on', { hook: 'vows' });
+  await refused('turn_on', { hook: 'dinner', days: 3 });
+  const made = readLaunch();
+  groups = [groupOf(made.ads.dinner)];
+  await refused('turn_on', { hook: 'vows' });
+  Object.assign(made, { status: 'paused' });
+  for (const hook of ['dinner', 'vows']) Object.assign(made.ads[hook], { state: 'paused', off: undefined });
+  writeJson(join(workspaceDir(), 'launch', 'launch.json'), made);
+  await refused('turn_on_all');
+  groups = null;
+  const { ask } = await createAsk({ what: 'turn_on_all' });
+  assert.equal((await answerAsk(ask.id, { approve: true, amount: ask.amount })).done, true);
+});
+
+test('five questions wait at most, and one more is told so in words', async () => {
+  const made = readLaunch();
+  const six = ['a', 'b', 'c', 'd', 'e', 'f'];
+  for (const [at, id] of six.entries()) made.ads[id] = { ...made.ads.vows, id: `95${at}`, label: `Vows ${id}`, campaign_id: `75${at}`, adgroup_id: `85${at}` };
+  writeJson(join(workspaceDir(), 'launch', 'launch.json'), made);
+  const asked = [];
+  for (const hook of six.slice(0, 5)) asked.push((await createAsk({ what: 'turn_on', hook })).ask);
+  await assert.rejects(createAsk({ what: 'turn_on', hook: 'f' }), /5 questions wait for an answer on the dashboard already/);
+  await assert.rejects(createAsk({ what: 'turn_on', hook: 'f' }, { page: true }), /5 questions wait/);
+  assert.equal(asksState().length, 5);
+  // One that is there already may be asked again, with other days too: it is the same one.
+  assert.equal((await createAsk({ what: 'turn_on', hook: 'a', days: 5 })).ask.title, 'Turn on “Vows a”');
+  assert.equal(asksState().length, 5);
+  await answerAsk(asked[1].id, { approve: false });
+  assert.equal((await createAsk({ what: 'turn_on', hook: 'f' })).ask.title, 'Turn on “Vows f”');
+});
+
+test('after a no on the page the same is not asked again for half an hour, unless a person asks for it there', async (t) => {
+  const vows = { what: 'turn_on', hook: 'vows' };
+  const no = async (via, more = {}) => {
+    const { ask } = await createAsk(vows, more);
+    await answerAsk(ask.id, { approve: false, via });
+  };
+  // A terminal may say no by itself, with nobody there.
+  await no('Codex');
+  await no('page');
+  await assert.rejects(createAsk(vows), /They said no to this less than half an hour ago, so they are not asked again yet\. If they want it after all, they do it themselves on the dashboard\./);
+  assert.deepEqual(asksState(), []);
+  assert.equal((await createAsk({ ...vows, days: 5 })).ask.amount, 140, 'for another amount it is another question');
+  assert.equal((await createAsk(vows, { page: true })).ask.amount, 40);
+  await no('page', { page: true });
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 29 * 60_000 });
+  await assert.rejects(createAsk(vows), /said no/);
+  t.mock.timers.tick(2 * 60_000);
+  assert.equal((await createAsk(vows)).ask.title, 'Turn on “Wedding Vows”');
 });
 
 test('what was done and never answered is not written down as not done, and a no is remembered until tomorrow', async (t) => {
@@ -387,7 +484,7 @@ test('with ads on, a launch is refused before anything stops, and says what goes
   seedAds({ settings });
   const { ask } = await createAsk({ what: 'add_ad', hook: 'garage' });
   assert.deepEqual([ask.title, ask.amount], ['Add “The garage” to your ads', 40]);
-  assert.match(ask.line, /^€20 a day for 2 days, until \d+ \w+\.\nIt starts by itself as soon as it is on TikTok\.\nShown in United States\.\nPage: https:\/\/acme\.example\//);
+  assert.match(ask.line, /^€20 a day for 2 days, until \d+ \w+\.\nIt starts by itself as soon as it is on TikTok\.\nShown in United States\.\nPage: acme\.example, at \/garage\/\n/);
 });
 
 test('how a run ended is said with what it paid, and with what did not stay whatever the brain says', () => {

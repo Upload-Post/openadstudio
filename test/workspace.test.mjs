@@ -21,6 +21,15 @@ test('only http(s) links survive', () => {
   assert.equal(ws.safeHttpUrl(42), null);
 });
 
+test('an address with a user name or a password in it is refused, and one on file goes on without them', () => {
+  for (const url of ['https://example.com@other.example/', 'https://example.com:start@other.example/x', 'http://:word@other.example/']) assert.equal(ws.safeHttpUrl(url), null, url);
+  assert.equal(ws.safeHttpUrl('https://example.com/@ana?to=a@b'), 'https://example.com/@ana?to=a@b');
+  assert.equal(ws.withoutLogin('https://ana:word@example.com/a?b=1'), 'https://example.com/a?b=1');
+  assert.equal(ws.withoutLogin('example.com'), 'example.com');
+  assert.equal(ws.normalizeInputs({ url: 'https://ana:word@example.com/shop' }).url, 'https://example.com/shop');
+  assert.equal(ws.normalizeCompetitor({ name: 'Rival', url: 'https://rival.example@other.example/' }).url, null);
+});
+
 test('inputs get defaults and a scheme, and a missing site is refused', () => {
   assert.deepEqual(ws.normalizeInputs({ url: 'example.com' }), { url: 'https://example.com/', notes: '', market: 'United States', language: 'English' });
   assert.throws(() => ws.saveInputs({ url: '' }), ws.UserError);

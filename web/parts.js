@@ -38,6 +38,7 @@ import {
   saysYes,
   startTask,
   state,
+  toast,
   usd,
   whoPays,
 } from './core.js';
@@ -45,8 +46,15 @@ import {
 // These live in core.js now, where nextAction() needs them. The views that have not moved yet still ask for them here.
 export { BRAIN_SETUP, cause, failureText, money };
 
-export function button(label, onclick, { tone = '', disabled = false, busy = false, title, ...rest } = {}) {
-  return h('button', { class: `btn ${tone}`, type: 'button', disabled: disabled || busy, title, onclick, ...rest }, busy && h('span', { class: 'spin' }), label);
+// Since when each button that pays has been on the page, by its words: they carry the amount, so another one is another button.
+const paying = new Map();
+
+/** `pays`: one press of it pays, publishes or turns something on, with no question after it. It is held to `wasRead` as the yes of a question is. */
+export function button(label, onclick, { tone = '', disabled = false, busy = false, title, pays = false, ...rest } = {}) {
+  const press = pays ? (event) => wasRead(event, paying.get(label).since, 500) && onclick(event) : onclick;
+  const el = h('button', { class: `btn ${tone}`, type: 'button', disabled: disabled || busy, title, onclick: press, ...rest }, busy && h('span', { class: 'spin' }), label);
+  if (pays) paying.set(label, { el, since: paying.get(label)?.el.isConnected ? paying.get(label).since : performance.now() });
+  return el;
 }
 
 export function field(label, key, props = {}) {
@@ -375,11 +383,22 @@ export function runBar(run) {
   );
 }
 
+// When somebody last came to this page: until its window is uncovered, or has the focus, nobody has seen what is on it.
+let came = -Infinity;
+export const hasCome = () => void (came = performance.now());
+
 /**
- * Whether a press answers the question it landed on: not the second half of a double click, which was meant for what
- * was there before, nor one that came sooner than anybody reads (`ms` after `since`, when the question appeared there).
+ * Whether a press answers what it landed on: not the second half of a double click, which was meant for what was there
+ * before, nor one that came sooner than anybody reads: `ms` after `since`, when it appeared there, and a second after
+ * somebody came to the page. That last one is said, because the button had been there all along.
  */
-const wasRead = (event, since, ms) => !(event.detail > 1 || event.timeStamp - since < ms);
+function wasRead(event, since, ms) {
+  if (event.detail > 1 || event.timeStamp - since < ms) return false;
+  if (!(event.timeStamp - came < 1000)) return true;
+  toast('You had just come back, so nothing was done. Read it and press again.');
+  render();
+  return false;
+}
 
 // Which question was in each place of the bar at the last draw, and since when.
 let places = [];
@@ -500,7 +519,7 @@ export function lastRunMeta(step) {
 
 // ------------------------------------------------- the one thing to do
 
-const pressed = (item, tone) => button(item.label, item.run, { tone, busy: Boolean(item.busy) && state.busy.has(item.busy), disabled: Boolean(item.disabled), 'data-key': item.key });
+const pressed = (item, tone) => button(item.label, item.run, { tone, busy: Boolean(item.busy) && state.busy.has(item.busy), disabled: Boolean(item.disabled), pays: item.pays, 'data-key': item.key });
 /** A quiet link beside the button: a link out when it has an address (marked with an arrow), a button otherwise. `busy`: the action it waits for. `key`: by which it keeps the focus when the page is drawn again. */
 const quiet = (item, cls = 'link-btn') => {
   if (item.href) return h('a', { class: cls, href: item.href, target: '_blank', rel: 'noopener noreferrer' }, item.label, h('span', { 'aria-hidden': 'true' }, ' ↗'));

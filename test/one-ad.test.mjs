@@ -1,7 +1,7 @@
 // One ad at a time (launch.mjs): turned off, turned on, given more days or put beside the others, while everything else
 // goes on. TikTok is a stand-in that keeps what is on and off, so what a test checks is what would be spending.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, test } from 'node:test';
@@ -435,6 +435,18 @@ test('one campaign TikTok does not pause leaves none of the others spending: tha
   assert.deepEqual(launch.offerAll(launch.readLaunch()).hooks, ['dinner', 'wait', 'pickone']);
 });
 
+test('with a disk that takes nothing, every campaign is paused all the same', async () => {
+  const { fetchImpl, running } = tiktok();
+  assert.ok(running().length > 1, 'more than one is spending');
+  chmodSync(inLaunch(), 0o555);
+  try {
+    await assert.rejects(launch.pause({ fetchImpl }));
+  } finally {
+    chmodSync(inLaunch(), 0o755);
+  }
+  assert.deepEqual(running(), []);
+});
+
 test('an ad turned on in TikTok Ads Manager makes a paused launch live again, and the last one turned off there pauses it', async () => {
   await launch.pause({ fetchImpl: tiktok().fetchImpl });
   // For some minutes TikTok still says what they were before they were paused.
@@ -816,6 +828,17 @@ test('what TikTok made while nobody could hear it is found on the next try, also
     for (const one of ['campaign', 'adgroup', 'ad']) assert.equal(world.did(`smart_plus_create_${one}`).length, 1, `${one} after ${level}`);
     assert.equal(world.running().includes('a-new'), level !== 'adgroup', level);
   }
+});
+
+test('an ad begun before is turned on only when TikTok says what its ad group may spend now', async () => {
+  const cut = tiktok({ over: { smart_plus_create_ad: () => { throw new Error('refused'); } } });
+  await assert.rejects(launch.addAd({ hook: 'garage', approved: 40, fetchImpl: cut.fetchImpl }));
+  assert.ok(file().adding.garage.adgroup_id);
+  let asked = 0;
+  const silent = tiktok({ over: { smart_plus_list_campaigns: (args) => ({ campaigns: [{ campaign_id: file().adding.garage.campaign_id }] }), smart_plus_list_adgroups: () => ({ adgroups: (asked += 1) === 1 ? [{ adgroup_id: file().adding.garage.adgroup_id }] : [] }), smart_plus_create_ad: () => ({ smart_plus_ad_id: 'a-new' }) } });
+  await assert.rejects(launch.addAd({ hook: 'garage', approved: 40, fetchImpl: silent.fetchImpl }), /TikTok did not say what “?The garage”? may spend now/);
+  assert.ok(asked > 1);
+  assert.ok(!silent.running().includes('a-new'));
 });
 
 test('one begun another day is given the days that were approved, and never another budget', async () => {

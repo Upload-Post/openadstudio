@@ -7,7 +7,7 @@ import { LOOKS, agentLook, agentStatus, called, fixesOf, runEnd, short } from '.
 import { answerAsk, askNow, asksState, createAsk, lastAsk, refusedToday, whoIs } from './asks.mjs';
 import { askFor, beginJob, restJobs, resumeJobs } from './cloud/jobs.mjs';
 import { refusal } from './cloud/team.mjs';
-import { ON_THE_DASHBOARD, agentMay, atWorkOutside, cloudState, codeIsOn, filmsAreIn, guestOf, notForGuest, noteYes, helperRoute, linksOf, lookForFilms, notHere, onItsWay, privateRoute, requestRoute, scrubbed, unseen, waitingElsewhere, wakeAt } from './cloud/routes.mjs';
+import { ON_THE_DASHBOARD, agentMay, anyAdsOn, atWorkOutside, cloudState, codeIsOn, filmsAreIn, guestOf, notForGuest, noteSite, noteYes, helperRoute, linksOf, lookForFilms, notHere, onItsWay, privateRoute, requestRoute, scrubbed, unseen, waitingElsewhere, wakeAt } from './cloud/routes.mjs';
 import { ROOT, VERSION, cloud, currentWorkspace, deleteSecret, getSecret, home, keyHint, readSettings, setSecret, site, updateSettings } from './config.mjs';
 import { falAccountByKey, falAccountBySignIn, uploadPostAccount, uploadPostAdAccounts, validateFal, validateUploadPost } from './connections.mjs';
 import { detectEngines, engineUsable, pickEngine, publicEngine } from './engines/index.mjs';
@@ -21,13 +21,13 @@ import { OAUTH, falOAuth, uploadPostAuthorization, uploadPostOAuth } from './oau
 import { conversionState, noteInstalled, notePixel, readConversion, setConversion } from './counting.mjs';
 import { activeRun, busyRun, cancelRun, getRun, listRuns, settleRuns, startRun, stopActiveRun } from './runs.mjs';
 import { adTarget, poster } from './posters.mjs';
-import { SECURITY_HEADERS, apiAllowed, createToken, hostAllowed, passedOn, sameSiteFetch, securityHeaders } from './security.mjs';
-import { creativeDir, creativeState, cutting, draftFile, faceFile, patchPlan, pieceFile, posterFile, readPlan, sampleVoice, savePresenterClip, savePresenterPhoto, saveVoiceSample, useLocalVoice, videoFile } from './studio.mjs';
+import { GOES_ON, SECURITY_HEADERS, apiAllowed, createDoor, createToken, hostAllowed, passedOn, sameSiteFetch, securityHeaders } from './security.mjs';
+import { creativeDir, creativeState, cutting, draftFile, faceFile, patchPlan, pieceFile, readPlan, sampleVoice, savePresenterClip, savePresenterPhoto, saveVoiceSample, stillFile, useLocalVoice, videoFile } from './studio.mjs';
 import { installLocalVoice, localVoiceStatus } from './localvoice.mjs';
 import { panelBusy, panelState, startDrafts, stopPanel, watchNow } from './panel.mjs';
 import { watchState } from './watch.mjs';
-import { bestHere, busyThere, connectThere, countThere, filmThere, networksState, numbersThere, offerThere, optionsThere, pauseThere, readThere, recordsThere, refreshThere, staleThere, turnOffThere, turnOnThere } from './elsewhere.mjs';
-import { barredFromAds, billedIn, checkPixel, connectAdsUrl, createAudience, createPixel, launchOptions, launchState, lookForAccount, ownVideoFile, pause, pixelNamed, pixelsNow, readLaunch, refresh, settlePosts, start, startOver, turnOff, turnOn } from './launch.mjs';
+import { bestHere, busyThere, connectThere, countThere, filmThere, networksState, mayRunThere, numbersThere, offerThere, optionsThere, pauseThere, putAwayThere, readThere, recordsThere, refreshThere, staleThere, turnOffThere, turnOnThere } from './elsewhere.mjs';
+import { barredFromAds, billedIn, checkPixel, connectAdsUrl, createAudience, createPixel, launchOptions, launchState, lookForAccount, ownVideoFile, pause, pixelNamed, pixelsNow, readLaunch, refresh, restsUnread, settlePosts, start, startOver, sureTheyAreOff, turnOff, turnOn } from './launch.mjs';
 import { AD_NETWORKS, isNetwork, networkOfAd } from './networks.mjs';
 import { fetchResults, readResults, readSignups, resultsState, saveSignups } from './results.mjs';
 import { judgeState } from './judge.mjs';
@@ -36,7 +36,7 @@ import { FIELDS, FORMATS, LOOK } from './creative.mjs';
 import { FILMS } from './script.mjs';
 import { NOT_ONLINE, brainOptions, taskOf } from './tasks.mjs';
 import { fetchTheirs, removeTheirs, saveTheirs, theirState } from './theirs.mjs';
-import { UserError, addBusiness, addCompetitor, listBusinesses, openBusiness, orderTests, readAds, readWorkspace, saveInputs, setCompetitorStatus, withoutAds } from './workspace.mjs';
+import { UserError, addBusiness, addCompetitor, listBusinesses, openBusiness, orderTests, readAds, readInputs, readWorkspace, saveInputs, setCompetitorStatus, withoutAds } from './workspace.mjs';
 
 // `jpg` and `mp4`: the photographs of the page about the presenter's casting, and the scene of the one about how it works (web/img/).
 const STATIC_TYPES = { js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', svg: 'image/svg+xml', jpg: 'image/jpeg', mp4: 'video/mp4' };
@@ -141,15 +141,15 @@ export function runOptions(body) {
 }
 
 /**
- * What a yes of the page was read with, in the web version: the file of each video by its hash (`seen`), the text of the
- * posts (`caption`), the script of each scene by the key of its film (`scripts`) and, for one more ad, what it says, the
+ * What a yes of the page was read with, in the web version: the file of each video by its hash (`seen`), its cover by its
+ * own (`covers`), the text of the posts (`caption`), the script of each scene by the key of its film (`scripts`) and, for one more ad, what it says, the
  * page it opens and the launch it goes into. An agent works while the page is open: when one of them is another by now,
  * the work is refused, last of all right before it pays or publishes.
  */
 function shownWith(body) {
   const map = (value, fits) => (value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).filter(([hook, one]) => isHook(hook) && typeof one === 'string' && fits.test(one)).slice(0, FILMS.most)) : {});
   const words = (from, keys) => Object.fromEntries(keys.filter((key) => typeof from?.[key] === 'string').map((key) => [key, from[key].slice(0, 5000)]));
-  return { yes: { seen: map(body.seen, /^[0-9a-f]{64}$/), scripts: map(body.scripts, /^[0-9a-f]{8,64}$/), ...words(body, ['caption']) }, add: words(body.add, ['text', 'page', 'launch']) };
+  return { yes: { seen: map(body.seen, /^[0-9a-f]{64}$/), covers: map(body.covers, /^[0-9a-f]{64}$/), scripts: map(body.scripts, /^[0-9a-f]{8,64}$/), ...words(body, ['caption']) }, add: words(body.add, ['text', 'page', 'launch']) };
 }
 
 /** The words of an ad as somebody wrote them, in their one shape. What is wrong with them is said where they are used. */
@@ -235,7 +235,10 @@ async function describeFal() {
 /** The browser comes back here from the service's consent screen. No API token: the `state` we issued is the proof. */
 async function oauthCallback(res, url, oauth) {
   const back = (result) => {
-    res.writeHead(302, { ...SECURITY_HEADERS, Location: `/?oauth=${result}&service=${oauth.id}#connections` });
+    const to = `/?oauth=${result}&service=${oauth.id}#connections`;
+    // Sent on from another site, a browser keeps the cookie of the local page to itself: this page goes there on its own.
+    if (!cloud()) return send(res, 200, `<!doctype html><meta http-equiv="refresh" content="0;url=${to.replace('&', '&amp;')}">`, 'text/html; charset=utf-8');
+    res.writeHead(302, { ...SECURITY_HEADERS, Location: to });
     res.end();
   };
   if (url.searchParams.get('error')) {
@@ -294,6 +297,7 @@ async function wholeState({ refreshTools = false, guest = null } = {}) {
   if (cloud()) {
     lookForFilms();
     lookForAccount();
+    lookAtBrought();
   }
   settlePosts();
   const creative = await creativeState(currentWorkspace(), { refreshTools });
@@ -385,7 +389,7 @@ async function freshThere() {
     const { name } = AD_NETWORKS[network];
     const key = `${ws}/${network}`;
     if (!readingThere.has(key)) {
-      const reading = refreshThere(network, { ws }).then(() => numbersThere(network, { ws })).then(() => null, (error) => `The numbers of ${name} could not be read again: ${error instanceof UserError ? error.message : 'something went wrong inside OpenAdStudio.'} The ones below are the last ones.`).finally(() => readingThere.delete(key));
+      const reading = refreshThere(network, { ws }).then((record) => (mayRunThere(record) ? numbersThere(network, { ws }) : null)).then(() => null, (error) => `The numbers of ${name} could not be read again: ${error instanceof UserError ? error.message : 'something went wrong inside OpenAdStudio.'} The ones below are the last ones.`).finally(() => readingThere.delete(key));
       readingThere.set(key, reading);
     }
     return inTime(readingThere.get(key), `${name} is slow to answer. Its numbers below are the last ones; call status again in a minute.`);
@@ -396,11 +400,12 @@ const readingThere = new Map();
 
 async function freshHere() {
   const launch = readLaunch();
-  if (launch?.status !== 'live' || adsAtWork()) return [];
+  const rests = restsUnread(launch, STALE_MS);
+  if ((launch?.status !== 'live' && !rests) || adsAtWork()) return [];
   const last = readResults();
-  if (last?.launch_id === launch.id && Date.now() - Date.parse(last.fetched_at) < STALE_MS) return [];
+  if (!rests && last?.launch_id === launch.id && Date.now() - Date.parse(last.fetched_at) < STALE_MS) return [];
   readingNumbers ??= refresh()
-    .then(() => fetchResults())
+    .then((now) => (now.status === 'live' ? fetchResults() : null))
     .then(() => null, (error) => `TikTok's numbers could not be read again: ${error instanceof UserError ? error.message : 'something went wrong inside OpenAdStudio.'} The ones below are the last ones.`)
     .finally(() => {
       readingNumbers = null;
@@ -408,6 +413,18 @@ async function freshHere() {
   const note = await inTime(readingNumbers, 'TikTok is slow to answer. The numbers below are the last ones; call status again in a minute.');
   return note ? [note] : [];
 }
+
+/**
+ * The ads of this business that came from a computer and read as off are asked for while the page loads: what their file
+ * says of them is not what the network has. The page has the answer the next time it looks.
+ */
+function lookAtBrought() {
+  const ws = currentWorkspace();
+  if (Date.now() - (lookedAtBrought.get(ws) ?? 0) < 60_000 || ![readLaunch(ws), ...recordsThere(ws)].some((record) => record?.brought && restsUnread(record, STALE_MS))) return;
+  lookedAtBrought.set(ws, Date.now());
+  freshNumbers().catch((error) => console.error(error));
+}
+const lookedAtBrought = new Map();
 
 /** The launch a yes was read on, by its id (launch.mjs sameLaunch), or null when the page says none. */
 const idOf = (value) => (typeof value === 'string' && value ? value : null);
@@ -436,8 +453,8 @@ function freeName(name) {
   return `${stem}-${number}${ext}`;
 }
 
-/** Who asks, in the web version: `{ name }` of a person's agent, or null for their page. */
-const agentIn = (req) => (cloud() && req.headers['x-openads-by'] === 'agent' ? { name: short(req.headers['x-openads-agent'], 80) || null } : null);
+/** Who asks, in the web version: `{ name, id }` of a person's agent, or null for their page. */
+const agentIn = (req) => (cloud() && req.headers['x-openads-by'] === 'agent' ? { name: short(req.headers['x-openads-agent'], 80) || null, id: short(req.headers['x-openads-agent-id'], 12) || null } : null);
 
 /** The state as somebody they let in sees it: what is left in the owner's accounts is of nobody else. */
 function forGuest(state, guest) {
@@ -458,11 +475,11 @@ const whoseAds = ({ role, email }) =>
 async function runOnline(body, agent, guest) {
   const options = runOptions(body);
   if (taskOf(body.task)?.cloud) {
-    if (!agent) return { status: 202, value: { request: await askFor(body.task, options) } };
-    return { status: 201, value: await beginJob({ task: body.task, options, agent: agent.name, who: guest?.id ?? null, asked: body.asked === true, onStart: () => stopPanel() }) };
+    if (!agent) return { status: 202, value: { request: await askFor(body.task, options, currentWorkspace(), { who: guest?.id }) } };
+    return { status: 201, value: await beginJob({ task: body.task, options, agent: agent.name, by: agent.id, who: guest?.id ?? null, asked: body.asked === true, onStart: () => stopPanel() }) };
   }
   // An agent takes up what was asked for without saying what it is.
-  if (agent && body.asked === true && body.task === undefined) return { status: 201, value: await beginJob({ agent: agent.name, who: guest?.id ?? null, asked: true, onStart: () => stopPanel() }) };
+  if (agent && body.asked === true && body.task === undefined) return { status: 201, value: await beginJob({ agent: agent.name, by: agent.id, who: guest?.id ?? null, asked: true, onStart: () => stopPanel() }) };
   if (!taskOf(body.task)?.worker || options.piece) return { status: 404, value: { error: NOT_ONLINE } };
   if (agent) return { status: 403, value: { error: ON_THE_DASHBOARD } };
   // What this server does itself pays or publishes: of the people they let in, only who may say yes begins it.
@@ -520,7 +537,7 @@ async function api(req, res, url, port) {
   if (method === 'GET' && pathname === '/api/state') return json(res, 200, forGuest(await wholeState({ refreshTools: url.searchParams.get('refresh') === '1', guest }), guest));
 
   // ---- for an agent in a terminal (mcp.mjs): which panel this is, where everything stands, one thing in full.
-  if (method === 'GET' && pathname === '/api/panel') return json(res, 200, { version: VERSION, serves: SERVES, pid: process.pid, ...(cloud() ? { busy: writing > 0 || Boolean(readingNumbers) || atWorkOutside(), wake_at: wakeAt() } : {}) });
+  if (method === 'GET' && pathname === '/api/panel') return json(res, 200, { version: VERSION, serves: SERVES, pid: process.pid, ...(cloud() ? { busy: writing > 0 || Boolean(readingNumbers) || atWorkOutside(), wake_at: wakeAt(), ads_on: anyAdsOn() } : {}) });
   if (method === 'GET' && pathname === '/api/agent/status') {
     const notes = await freshNumbers();
     // They may have put it right a moment ago, and have asked their agent to go on.
@@ -550,7 +567,7 @@ async function api(req, res, url, port) {
   // ---- what an agent wants that pays or publishes: a question for the owner, and their answer (asks.mjs).
   if (method === 'POST' && pathname === '/api/asks') {
     const body = await readBody(req);
-    return json(res, 200, await createAsk(body, { by: guest ? (agent ? `${whoIs(agent.name)} of ${guest.email}` : guest.email) : whoIs(agent?.name ?? body.by), day: Boolean(guest) }));
+    return json(res, 200, await createAsk(body, { by: guest ? (agent ? `${whoIs(agent.name)} of ${guest.email}` : guest.email) : whoIs(agent?.name ?? body.by), day: Boolean(guest), page: Boolean(cloud()) && !agent }));
   }
   if ((match = pathname.match(/^\/api\/asks\/([a-f0-9]{12})$/))) {
     // How a question went, for the agent that asked it: in the web version only the page answers.
@@ -734,7 +751,15 @@ async function api(req, res, url, port) {
       noteYes(guest, 'turn_on_all', { title: 'Turn on the ads', amount: Number(approved) || null, currency: billedIn(readLaunch()) });
     }
     else if (match[1] === 'refresh') await refresh();
-    else startOver();
+    else {
+      // `looked`: the network could not say how they stand, and they answer that they are off, having looked there.
+      const { looked, network } = cloud() ? await readBody(req) : {};
+      if (network) {
+        await putAwayThere(netOf(network), { looked: looked === true });
+        return json(res, 200, { networks: await networksNow() });
+      }
+      startOver({ looked: await sureTheyAreOff({ looked: looked === true }) });
+    }
     return json(res, 200, { launch: await launchState() });
   }
 
@@ -862,7 +887,10 @@ async function api(req, res, url, port) {
   }
 
   if (method === 'PUT' && pathname === '/api/workspace/inputs') {
-    saveInputs(await readBody(req));
+    const body = await readBody(req);
+    const was = readInputs()?.url;
+    const { url: is } = saveInputs(body);
+    if (cloud()) noteSite(was, is, { agent: Boolean(agent) });
     return json(res, 200, pageWorkspace());
   }
 
@@ -911,9 +939,9 @@ const leaving = new WeakSet();
 /**
  * The dashboard's server, not listening yet. `socket`: the web version's, one person's process that only the gateway
  * reaches, over a socket in their own folder (cloud/person.mjs): there is no host to check, and what their agent was
- * doing when the process before this one ended is taken up.
+ * doing when the process before this one ended is taken up. `door`: who gets the page of the local one (createDoor).
  */
-export function createApp({ port, token, socket = false }) {
+export function createApp({ port, token, socket = false, door = null }) {
   if (socket && cloud()) {
     resumeJobs();
     settleRuns();
@@ -930,6 +958,7 @@ export function createApp({ port, token, socket = false }) {
       const helping = socket && url.pathname.startsWith('/helper/');
       if (helping || url.pathname.startsWith('/api/')) {
         if (socket ? !passedOn(req, token) : !apiAllowed(req, token, port)) return json(res, 403, { error: 'Forbidden.' });
+        if (door && req.method === 'POST' && url.pathname === '/api/panel/open') return json(res, 200, { url: door.address() });
         const changing = req.method !== 'GET';
         if (changing) writing += 1;
         try {
@@ -1004,7 +1033,7 @@ export function createApp({ port, token, socket = false }) {
       const media = req.method === 'GET' ? url.pathname.match(/^\/creative\/([a-z0-9-]{1,40})\.(mp4|jpg)$/) : null;
       if (media) {
         if (!sameSiteFetch(req)) return send(res, 403, 'Forbidden', 'text/plain');
-        const file = media[2] === 'mp4' ? videoFile(media[1]) : posterFile(media[1]);
+        const file = media[2] === 'mp4' ? videoFile(media[1]) : stillFile(media[1]);
         if (!file) return send(res, 404, 'Not found', 'text/plain');
         return await sendKept(req, res, file, media[2] === 'mp4' ? 'video/mp4' : 'image/jpeg', { downloadAs: url.searchParams.has('download') ? `ad-${media[1]}.mp4` : null });
       }
@@ -1013,8 +1042,13 @@ export function createApp({ port, token, socket = false }) {
       if (!entry || !existsSync(join(ROOT, 'web', entry[0]))) return send(res, 404, 'Not found', 'text/plain');
       // A player asks for a video piece by piece, and Safari plays none that is given whole.
       if (entry[1] === STATIC_TYPES.mp4) return sendFile(req, res, join(ROOT, 'web', entry[0]), entry[1]);
+      if (door && entry[0] === 'index.html') {
+        if (!door.lets(req, url)) return send(res, 403, 'Run openadstudio again, or ask your agent to open the dashboard, and it opens here.', 'text/plain; charset=utf-8');
+        res.setHeader('Set-Cookie', door.cookie);
+        if (url.searchParams.has('key')) return res.writeHead(200, GOES_ON.headers).end(GOES_ON.body);
+      }
       let body = readFileSync(join(ROOT, 'web', entry[0]));
-      // The page gets the API token in a <meta>; other origins cannot read our HTML.
+      // The page gets the API token in a <meta>; other origins cannot read our HTML, and who may was just asked.
       if (entry[0] === 'index.html') body = body.toString('utf8').replace('__OPENADS_TOKEN__', token);
       return send(res, 200, body, entry[1]);
     } catch (error) {
@@ -1047,13 +1081,14 @@ export async function leave(server) {
   await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, Math.max(500, until - Date.now())).unref())]);
 }
 
-/** Starts the dashboard on loopback. If the port is taken, tries the next few. */
+/** Starts the dashboard on loopback. If the port is taken, tries the next few. `address()`: one that opens its page in a browser. */
 export async function startServer({ port = Number(process.env.OPENADSTUDIO_PORT) || 4520 } = {}) {
   const token = createToken();
   // Per-run files that carry a key are deleted when the run ends; this covers a previous crash.
   rmSync(join(home(), 'tmp'), { recursive: true, force: true });
   for (let candidate = port; candidate < port + 10; candidate += 1) {
-    const server = createApp({ port: candidate, token });
+    const door = createDoor(candidate);
+    const server = createApp({ port: candidate, token, door });
     const listening = await new Promise((resolve, reject) => {
       server.once('error', (error) => (error.code === 'EADDRINUSE' ? resolve(false) : reject(error)));
       server.listen(candidate, '127.0.0.1', () => resolve(true));
@@ -1063,7 +1098,7 @@ export async function startServer({ port = Number(process.env.OPENADSTUDIO_PORT)
         stopActiveRun();
         server.close();
       };
-      return { server, port: candidate, token, url: `http://127.0.0.1:${candidate}`, close };
+      return { server, port: candidate, token, url: `http://127.0.0.1:${candidate}`, address: door.address, close };
     }
   }
   throw new Error(`No free port between ${port} and ${port + 9}. Set OPENADSTUDIO_PORT to choose another.`);

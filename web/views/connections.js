@@ -6,7 +6,7 @@
 import { BRAIN_SETUP, SERVICE_NAME, agents, anyOn, checkFal, chooseEngine, cloud, connect, copyText, deleteAccount, disconnect, dropAgent, guest, h, installVoice, isFilms, launchNow, link, nextAction, plural, recheckEngines, render, signIn, signOut, state, words } from '../core.js';
 import { ask, button, pageHead, tag, toggle } from '../parts.js';
 import { hasNothing } from './how.js';
-import { guestConnections, people } from './people.js';
+import { everywhere, everywhereLink, guestConnections, people } from './people.js';
 import { ago, agentLines, copyLines, lackRow, lacks } from './agent.js';
 
 const UPLOAD_POST_APP = 'https://app.upload-post.com';
@@ -115,7 +115,7 @@ function access(connection, service) {
 /** The two links every connected service has. A key from the environment is not ours to remove. */
 function connectedLinks(connection, service) {
   // On the web the sign-in to Upload-Post is the one to OpenAdStudio: leaving it is signing out.
-  if (cloud()) return service === 'upload-post' ? quietly('Sign out', signOut, 'sign-out') : quietly('Disconnect', () => disconnect(service), `disconnect:${service}`);
+  if (cloud()) return service === 'upload-post' ? [quietly('Sign out', signOut, 'sign-out'), everywhereLink()] : quietly('Disconnect', () => disconnect(service), `disconnect:${service}`);
   return [
     connection.method === 'env' ? null : h('button', { class: 'link-btn', type: 'button', disabled: state.busy.has(`disconnect:${service}`), onclick: () => disconnect(service) }, 'Disconnect'),
     opener(`${service}-details`, 'Details'),
@@ -246,7 +246,7 @@ function uploadPostRow(ink) {
     fact: facts(connection.email, plan, !none && Number.isFinite(accounts) ? plural(accounts, 'TikTok ad account') : null),
     problem: barred ? BARRED[barred.is] : none ? 'No TikTok ad account yet.' : null,
     controls: [barred ? fixLink(barred.url, barred.label.replace(/ ↗$/, ''), ink) : none ? fixLink(UPLOAD_POST_APP, 'Add one in Upload-Post', ink) : null, connectedLinks(connection, 'upload-post')],
-    more: [state.open.has('upload-post-details') ? h('div', { class: 'conn-panel' }, access(connection, 'upload-post')) : null],
+    more: [state.open.has('upload-post-details') ? h('div', { class: 'conn-panel' }, access(connection, 'upload-post')) : null, cloud() ? everywhere() : null],
   });
 }
 

@@ -64,20 +64,20 @@ function filmBill(creative, { busy, due, ticked, about = [], quietly = false }) 
   const which = names(film, null, null);
   // Paid for once already: before it is paid again, that is said.
   const gone = cloud() ? film.filter((hook) => creative.films?.[hook.id]?.lost) : [];
-  if (gone.length && !busy) return box(`fal no longer has the film of ${listNames(gone.map((hook) => called(creative.plan, hook.id)))}, which you paid for. Filming ${gone.length === 1 ? 'it' : 'them'} again is paid again, never more than ${usd(capFor(total))}.`, button(`${deed(film.length, 0)} again · ${price(total)}`, () => makeVideos(capFor(total), { hooks }), { tone, busy: making }));
+  if (gone.length && !busy) return box(`fal no longer has the film of ${listNames(gone.map((hook) => called(creative.plan, hook.id)))}, which you paid for. Filming ${gone.length === 1 ? 'it' : 'them'} again is paid again, never more than ${usd(capFor(total))}.`, button(`${deed(film.length, 0)} again · ${price(total)}`, () => makeVideos(capFor(total), { hooks }), { tone, busy: making, pays: true }));
   const doubted = busy ? [] : film.filter((hook) => doubtOf(hook.id) && !isHeld(creative, hook.id));
   if (doubted.length) {
     const it = names(doubted, 'it', 'them');
     const stopped = doubted.some((hook) => doubtOf(hook.id) === 'stopped');
     return box(
       stopped ? `You stopped ${it} while fal was filming, and fal may charge for that too. Filming ${names(film, 'it', 'them')} again is paid on top, never more than ${usd(capFor(total))}.` : `fal was asked for ${it} before and never answered. If it had begun, you are told before anything more is paid. Never more than ${usd(capFor(total))}.`,
-      button(`${deed(film.length, 0)}${stopped ? ' again' : ''} · ${price(total)}`, () => makeVideos(capFor(total), { hooks }), { tone, busy: making })
+      button(`${deed(film.length, 0)}${stopped ? ' again' : ''} · ${price(total)}`, () => makeVideos(capFor(total), { hooks }), { tone, busy: making, pays: true })
     );
   }
   return box(
     busy ? BUSY : held ? `The last try${which ? ` of ${which}` : ''} was cut off while fal was filming. ${film.length === 1 ? 'If the film is there it is' : 'The films that are there are'} brought and not paid again; if not, ${film.length === 1 ? 'it costs' : 'they cost'} ${price(total)}.` : `${!which ? '' : quietly ? `${which} too, if you want. ` : `This films ${which}. `}Paid on your fal account when you press it, never more than ${usd(capFor(total))}.${listener}`,
     // What the click approves is the cap, so that is the most this one can say.
-    button(held ? `${film.length === 1 ? 'Bring the film' : 'Bring the films'} · ${usd(capFor(total))} at most` : `${deed(film.length, ticked.length - film.length)} · ${price(total)}`, () => makeVideos(capFor(total), { hooks }), { tone, disabled: busy, busy: making })
+    button(held ? `${film.length === 1 ? 'Bring the film' : 'Bring the films'} · ${usd(capFor(total))} at most` : `${deed(film.length, ticked.length - film.length)} · ${price(total)}`, () => makeVideos(capFor(total), { hooks }), { tone, disabled: busy, busy: making, pays: true })
   );
 }
 

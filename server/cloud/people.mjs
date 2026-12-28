@@ -12,7 +12,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ROOT } from '../config.mjs';
-import { isOpen, plainEmail } from './store.mjs';
+import { uploadPostWho } from '../connections.mjs';
+import { changesHands, isOpen, plainEmail } from './store.mjs';
 
 const PROGRAM = fileURLToPath(new URL('./person.mjs', import.meta.url));
 /** What of the server's settings a person's process is told, by name. Everything else, the secret first of all, stays here. */
@@ -66,6 +67,12 @@ export function roomFor({ limit = process.constrainedMemory?.() ?? 0, total = to
   const mb = (limit > 0 && limit < total ? limit : total) / 1024 / 1024;
   return Math.max(3, Math.floor((mb * 0.8 - 200) / 80));
 }
+
+/** How many of them are only for whoever has ads on: two, or a tenth when that is more, and never more than half. */
+export const keptFor = (most) => Math.min(Math.floor(most / 2), Math.max(2, Math.ceil(most / 10)));
+
+/** A flag of Node, if this one has it: an older one does not start with a flag it does not know (--disable-sigusr1 came with 22.14). */
+const known = (flag) => (process.allowedNodeEnvironmentFlags.has(flag) ? [flag] : []);
 
 const NOT_OPEN = 'OpenAdStudio is not open for this account.';
 const token = () => randomBytes(32).toString('hex');
@@ -121,6 +128,10 @@ export function createPeople({ data, url, keys, store, limits, env = process.env
       '--max-semi-space-size=1',
       '--max-old-space-size=384',
       '--no-warnings',
+      // It would open files anywhere, --permission or not, and nothing here uses it.
+      ...known('--no-experimental-sqlite'),
+      // Nobody opens a debugger in it by a signal.
+      ...known('--disable-sigusr1'),
     ];
     const log = printed(id);
     try {
@@ -137,8 +148,8 @@ export function createPeople({ data, url, keys, store, limits, env = process.env
       one.child.on('message', (message) => {
         if (message?.ready) clearTimeout(late), resolve();
         // The last thing it says: what it was doing may have changed since it was last looked at.
-        if (message && 'wake_at' in message) wakesAt(id, message.wake_at);
-        if (typeof message?.email === 'string') isNow(id, message.email);
+        if (message && 'wake_at' in message) saysOfItself(id, message);
+        if (typeof message?.email === 'string' && !one.said) (one.said = true), isNow(id, message);
         // Its folder is held for something else: it leaves by itself, and that is told instead of a start that went wrong.
         if (typeof message?.away === 'string') {
           clearTimeout(late);
@@ -158,24 +169,47 @@ export function createPeople({ data, url, keys, store, limits, env = process.env
     });
   }
 
-  /** Writes down when somebody wants to be woken. */
-  function wakesAt(id, at) {
+  /**
+   * Writes in somebody's record on the server's own account, with no request to answer. When it cannot (the disk is full)
+   * that is said and everything goes on: it is looked at again soon, and an error here would end the server for everybody.
+   */
+  function note(id, edit) {
+    try {
+      store.change(id, edit);
+    } catch (error) {
+      say(`the record of ${id} could not be written: ${error.code ?? error.message}`);
+    }
+  }
+
+  /** Writes down when somebody wants to be woken, and whether they have ads on. */
+  function saysOfItself(id, { wake_at: at, ads_on = null }) {
     const when = Number.isFinite(Date.parse(at)) ? new Date(at).toISOString() : null;
     const account = store.get(id);
-    if (account && account.wake_at !== when) store.change(id, (next) => (next.wake_at = when));
+    const now = { wake_at: when, ...(typeof ads_on === 'boolean' ? { ads_on } : {}) };
+    if (account && Object.entries(now).some(([name, value]) => account[name] !== value)) note(id, (next) => Object.assign(next, now));
     return when;
   }
 
+  /** Whether somebody has ads on, as their process said the last time. In a record from before that was kept, whoever asked to be woken may have. */
+  const hasAds = (id) => {
+    const { ads_on, wake_at } = store.get(id) ?? {};
+    return ads_on ?? Boolean(wake_at);
+  };
+
   /**
    * Upload-Post gives somebody another email than the one on file: they changed it there, and their record follows, so that
-   * they find what is theirs from any browser. Not when somebody else here has that one, or when it may not come in.
+   * they find what is theirs from any browser. Not when somebody else here has that one, or when it may not come in. What
+   * their process says is only why it is looked at: with the token it gives, Upload-Post says which one it is.
+   * Whoever was in signs in again, and the people they let in are invited again: an account goes to other hands by its
+   * email being changed.
    */
-  function isNow(id, said) {
+  async function isNow(id, { email: said, access }) {
+    if (store.get(id)?.email === plainEmail(said)) return;
+    const email = await uploadPostWho(access).then((who) => plainEmail(who.email), () => null);
     const account = store.get(id);
-    const email = plainEmail(said);
-    if (!account || account.email === email || store.byEmail(email) || !open({ ...account, email })) return;
-    store.change(id, (next) => (next.email = email));
-    say(`${id} has another email at Upload-Post now, and is known by it here`);
+    if (!email || !account || account.email === email || store.byEmail(email) || !open({ ...account, email })) return;
+    note(id, (next) => changesHands(next, email));
+    if (store.get(id).email === email) say(`${id} has another email at Upload-Post now, and is known by it here`);
   }
 
   /** It is gone. One that nobody told to leave is written down, and if it had just started it waits a little before it is started again. */
@@ -190,15 +224,22 @@ export function createPeople({ data, url, keys, store, limits, env = process.env
     one.went();
   }
 
-  /** Makes room for one more when there are as many awake as the memory takes: whoever has been still for longest sleeps first. */
-  async function makeRoom() {
-    while (here.size > most) {
-      const leaving = [...here.values()].find((one) => one.leaving);
+  /**
+   * Makes room for one more when there are as many awake as the memory takes: whoever has been still for longest sleeps
+   * first. The last places are kept for whoever has ads on, who has money going out and must always get in to stop it.
+   */
+  async function makeRoom(id) {
+    for (;;) {
+      const all = [...here.values()];
+      const others = all.filter((one) => !hasAds(one.id));
+      const among = !hasAds(id) && others.length > most - keptFor(most) ? others : all.length > most ? all : null;
+      if (!among) return;
+      const leaving = among.find((one) => one.leaving);
       if (leaving) {
         await leaving.gone;
         continue;
       }
-      const still = [...here.values()].filter((one) => one.awake && !one.open && Date.now() - one.last > wait.retry).sort((a, b) => a.last - b.last);
+      const still = among.filter((one) => one.awake && !one.open && Date.now() - one.last > wait.retry).sort((a, b) => a.last - b.last);
       let slept = false;
       for (const one of still) if ((slept = await sleepIfStill(one, wait.retry))) break;
       if (!slept) throw new Away('OpenAdStudio has more people at once than it can hold. Try again in a minute.', { wait: 60 });
@@ -206,15 +247,18 @@ export function createPeople({ data, url, keys, store, limits, env = process.env
   }
 
   function start(id) {
-    const one = { id, child: null, awake: false, leaving: false, over: false, open: 0, last: Date.now(), since: Date.now(), byClock: false, deaf: null };
+    const one = { id, child: null, awake: false, leaving: false, over: false, open: 0, last: Date.now(), since: Date.now(), byClock: false, deaf: null, said: false, other: false };
     one.gone = new Promise((resolve) => (one.went = resolve));
     here.set(id, one);
     one.ready = (async () => {
       try {
-        await makeRoom();
+        await makeRoom(id);
         await run(one);
         // So that the first page it answers already says which agents there are.
-        await tellAgents(one);
+        do {
+          one.other = false;
+          await tellAgents(one);
+        } while (one.other);
         Object.assign(one, { awake: true, since: Date.now() });
         bad.delete(id);
         return one;
@@ -276,11 +320,13 @@ export function createPeople({ data, url, keys, store, limits, env = process.env
 
   /**
    * One request to a person's process, started if it sleeps. One that stopped before it answered is started again and
-   * asked once more, when asking twice does nothing twice: a GET.
+   * asked once more, when asking twice does nothing twice: a GET. `still()`: whether whoever asks may still, looked at last.
    */
   async function send(id, ask) {
     for (let again = false; ; again = true) {
       const one = await awake(id);
+      // Waking takes a while, and whoever asks may have been taken out meanwhile.
+      if (ask.still && !ask.still()) throw new Away('This is not open for you any more. Load the page again.', { status: 403 });
       one.byClock = ask.byClock === true && one.byClock;
       try {
         return await reach(one, ask);
@@ -331,7 +377,7 @@ export function createPeople({ data, url, keys, store, limits, env = process.env
    * What the rest of the server asks a person's process for: `{ status, body, text }`. Never throws for what a person can
    * be told: too many requests, somebody who may not come in or a process that does not start are answers too.
    */
-  async function callPerson(id, method, path, body = null, { headers = {}, signal = null, timeout = 120_000, secret = false } = {}) {
+  async function callPerson(id, method, path, body = null, { headers = {}, signal = null, still = null, timeout = 120_000, secret = false } = {}) {
     if (!open(store.get(id))) return words(403, NOT_OPEN);
     // Their agents wait when the page has used up what there is, and never the other way round: one that asks the same over
     // and over would leave whoever is looking at the page without a way to turn an ad off.
@@ -339,7 +385,7 @@ export function createPeople({ data, url, keys, store, limits, env = process.env
     const over = secret ? null : (limits.full(kind, id) ?? limits.take(kind, `${id} agent`));
     if (over) return words(429, `That is too many requests in a minute. Try again in ${over} seconds.`, over);
     try {
-      return await whole(await send(id, asked(method, path, body, { headers, secret, signal: within(signal, timeout) })));
+      return await whole(await send(id, asked(method, path, body, { headers, secret, still, signal: within(signal, timeout) })));
     } catch (error) {
       if (signal?.aborted) throw error;
       if (error instanceof Away) return words(error.status, error.message, error.wait);
@@ -366,7 +412,7 @@ export function createPeople({ data, url, keys, store, limits, env = process.env
   async function look(one) {
     const { status, body } = await errand(one, 'GET', '/api/panel');
     if (status !== 200) return { busy: false };
-    return { busy: body.busy === true, wake_at: wakesAt(one.id, body.wake_at) };
+    return { busy: body.busy === true, wake_at: saysOfItself(one.id, body) };
   }
 
   /** Puts it to sleep if nobody has asked for anything in that time and it is doing nothing. Answers whether it sleeps. */
@@ -383,7 +429,7 @@ export function createPeople({ data, url, keys, store, limits, env = process.env
   async function due(id) {
     if (waking.has(id) || waking.size >= WAKING) return;
     waking.add(id);
-    const later = () => store.change(id, (next) => (next.wake_at = new Date(Date.now() + 10 * 60_000).toISOString()));
+    const later = () => note(id, (next) => (next.wake_at = new Date(Date.now() + 10 * 60_000).toISOString()));
     const before = store.get(id).wake_at;
     try {
       const slept = !here.has(id);
@@ -438,6 +484,8 @@ export function createPeople({ data, url, keys, store, limits, env = process.env
     agentsChanged(id) {
       const one = here.get(id);
       if (one?.awake && !one.leaving) tellAgents(one);
+      // On its way up it is told again before anybody is let in: what it heard may be from before this.
+      else if (one) one.other = true;
     },
     /** The same, waited for: whoever was taken out has nothing going on there when this answers. A process that does not say so is ended, and hears it when it starts. */
     async tellNow(id) {

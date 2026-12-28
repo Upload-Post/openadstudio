@@ -18,7 +18,8 @@ export const siteOf = (address) => whole(address)?.hostname.replace(/^www\./, ''
 export function pageOf(address) {
   const url = whole(address);
   if (!url) return null;
-  const path = url.pathname.replace(/^\/[a-z]{2}([-_][a-z]{2})?(?=\/|$)/i, '').replace(/\/+$/, '');
+  // Only from the first of the last slashes: tried from each one of a long row, it would take the square of its length.
+  const path = url.pathname.replace(/^\/[a-z]{2}([-_][a-z]{2})?(?=\/|$)/i, '').replace(/(?<!\/)\/+$/, '');
   const id = url.searchParams.get('id');
   return `${path}${path && id ? `?id=${id}` : ''}`.toLowerCase() || null;
 }

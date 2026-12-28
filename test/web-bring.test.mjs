@@ -104,6 +104,7 @@ for (const storage of ['disk', 'bucket']) {
       const [done] = creative.videos.filter((one) => one.hook === 'quiet-phone');
       assert.ok(done?.current, 'its finished video is of the scene as it is');
       assert.equal(launch.launch.ads['first-try'].id, 'a-1');
+      assert.deepEqual([launch.launch.brought, launch.all], [true, null], 'it says where its ads are from, and nothing turns them on here');
       assert.match(runs[0].summary, /^“Slotly” came from the OpenAdStudio of their computer, with 2 scenes, 1 finished video and 1 ad\.$/);
       assert.doesNotMatch(await web.agent.call('status'), /bring_business/);
 
@@ -188,6 +189,8 @@ describe('what stops it', () => {
 
   test('the same site is on the web with scenes of its own: both stay as they are', async () => {
     const { home, root } = await onTheirComputer('again', { others: 0 });
+    // The ads that came with it are asked for as they come, and what TikTok says is written down: that is over before this.
+    await web.agent.call('status');
     const before = holds(web.here());
     const helper = await web.computer(home);
     const { text, failed } = await helper.call('begin', { ticket: await web.ask() });
@@ -315,6 +318,39 @@ test('one that was cut halfway is not seen, and is gone on with; stopped, nothin
   const came = holds(web.here());
   for (const [path, hash] of Object.entries(had)) if (/\.(?:mp4|jpg)$/.test(path) && !/theirs|preview|recording/.test(path)) assert.equal(came[path], hash, path);
   assert.deepEqual(Object.keys(holds(web.folder())).filter((path) => /^(?:uploads|tmp)\//.test(path)), [], 'nothing is left on its way');
+});
+
+test('what is written of it has an end, and sends the server nowhere', async () => {
+  const web = await onTheWeb();
+  await web.ana.connectFal('ana');
+  const inputs = { url: 'https://canoe.example', market: 'United States', language: 'English' };
+  const ticket = await web.ask();
+  const say = async (body) => (await web.asHelper(ticket, 'POST', '/helper/send', body)).body;
+  assert.equal((await say({ business: { inputs, bytes: 1, account: null } })).ok, true);
+  const here = (...path) => join(web.folder(), 'workspaces', 'canoe-example', ...path);
+  const texts = (from, to) => Object.fromEntries(Array.from({ length: to - from }, (_, n) => [`ads/a${from + n}.json`, '{}']));
+
+  let asked = 0;
+  const elsewhere = http.createServer((req, res) => ((asked += 1), res.end(film(3)))).listen(0, '127.0.0.1');
+  await new Promise((done) => elsewhere.once('listening', done));
+  ending.push(() => new Promise((done) => (elsewhere.closeAllConnections(), elsewhere.close(done))));
+  const url = `http://127.0.0.1:${elsewhere.address().port}/a.mp4`;
+  assert.equal((await say({ files: { 'creative/assets/take-0a1b2c3d4e5f.json': JSON.stringify({ hook: 'dinner', made_at: PAST, seconds: 6, usd: 0.96, url }) } })).ok, true);
+
+  assert.equal((await say({ files: texts(0, 1999) })).ok, true);
+  const over = await say({ files: texts(1999, 2001) });
+  assert.equal(over.ok, false);
+  assert.match(over.problems[0], /^A business may come with up to 2,000 texts, and with these it would be 2,002\. Whoever runs OpenAdStudio on the web can put it there whole/);
+  assert.equal(readdirSync(here('ads')).length, 1999);
+  assert.equal((await say({ files: texts(0, 200) })).ok, true, 'one that is there already is not one more');
+  const whole = await say({ files: { 'business.json': JSON.stringify({ name: 'Canoe', one_liner: 'Canoes.' }), 'inputs.json': JSON.stringify(inputs) }, done: true });
+  assert.equal(whole.ok, true, JSON.stringify(whole.problems));
+
+  // Their page is open, and what fal has of theirs is looked for: nothing is.
+  await web.state();
+  await new Promise((done) => setTimeout(done, 1500));
+  assert.equal(asked, 0);
+  assert.deepEqual(readdirSync(here('creative', 'assets')), ['take-0a1b2c3d4e5f.json']);
 });
 
 test('asked for on the first page, it is what their agent is told to do, and the page starts again on it', async () => {

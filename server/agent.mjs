@@ -2,7 +2,7 @@ import { existsSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { KINDS, countedBy, countedIn, howMany, kindOf } from './conversions.mjs';
-import { accountDay, barredFromAds, isButtonsRefused, isNotHeard, launchable, maybePublic, pageOf } from './launch.mjs';
+import { accountDay, barredFromAds, isButtonsRefused, isNotHeard, launchable, maybePublic, pageOf, restsUnread } from './launch.mjs';
 import { AD_NETWORKS, networkOfAd } from './networks.mjs';
 import { UserError, workspaceDir } from './workspace.mjs';
 
@@ -27,10 +27,11 @@ const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one :
 const listed = (items) => (items.length < 2 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
 /**
  * One line of somebody's text, cut: names and lines come from plans and research, and an answer is read line by line.
- * What cannot be seen goes too: characters that turn a text around or that a terminal takes for an order.
+ * What cannot be seen goes too: characters that turn a text around or that a terminal takes for an order, and the ones
+ * that are drawn as a blank and would push what comes after them out of sight. U+FE0F stays: an emoji is written with it.
  */
 export const short = (value, max = 80) => {
-  const flat = String(value ?? '').replace(/[\s\p{Cc}]+/gu, ' ').replace(/\p{C}/gu, '').trim();
+  const flat = String(value ?? '').replace(/(?!\uFE0F)[\p{C}\p{DI}\u2800]+/gu, (some) => (/[\p{Cc}\u2800\u3164\uFFA0\u115F\u1160]/u.test(some) ? ' ' : '')).replace(/\s+/g, ' ').trim();
   return flat.length > max ? `${flat.slice(0, max - 1).trim()}…` : flat;
 };
 /** A name or a line inside a sentence of OpenAdStudio: between quotes it cannot close, so its words are never read as ours. */
@@ -341,6 +342,12 @@ function launchNow({ launch: { launch, stale, videos, waiting = [], add = {} } }
 }
 
 /**
+ * Why it is not said of ads that read as off that they spend nothing, or null: how they stand is read before an agent is told
+ * (index.mjs freshNumbers), and TikTok may not have answered. Only in the web version.
+ */
+const unknown = (made) => (made.unread || restsUnread(made, 30 * 60_000) ? 'TikTok did not say how they stand now, so it is not known whether they spend' : null);
+
+/**
  * What there is to do about the ads that run or ran, or null (web/core.js adsCall, in its order). What they spend, and the
  * best one that could be on, come before any other step; `late` is what waits for the steps before it.
  */
@@ -616,7 +623,9 @@ export function nextFor(state) {
 
   if (made.status === 'paused' && !made.live_since) {
     const all = launch.all;
-    if (refused(state, 'turn_on_all')) return { say: `${plural(hooks.length, 'ad is', 'ads are')} ready on TikTok and paused, and the owner said no to turning ${hooks.length === 1 ? 'it' : 'them'} on today. Nothing is being spent. Look again when they say`, call: call('status') };
+    // Ones that came from a computer are not turned on from here (launch.mjs notFromHere).
+    if (made.brought) return { say: `${plural(hooks.length, 'ad')} came here from a computer, paused, and cannot be turned on from here. The owner does it in TikTok Ads Manager, or their videos go in a new campaign that is made here, paused. ${unknown(made) ?? 'Nothing is spent'}. Ask them which`, call: call('launch', { scenes: current.map((video) => video.hook) }) };
+    if (refused(state, 'turn_on_all')) return { say: `${plural(hooks.length, 'ad is', 'ads are')} ready on TikTok and paused, and the owner said no to turning ${hooks.length === 1 ? 'it' : 'them'} on today. ${unknown(made) ?? 'Nothing is being spent'}. Look again when they say`, call: call('status') };
     return { say: `${plural(hooks.length, 'ad is', 'ads are')} ready on TikTok and paused. Ask the owner whether to turn ${hooks.length === 1 ? 'it' : 'them'} on${all ? `, up to ${moneyOf(all.amount, all.currency)}` : ''}. This asks them for the yes`, call: call('turn_on') };
   }
 
@@ -635,10 +644,10 @@ export function nextFor(state) {
   if (bad && hooks.length === 1 && have.has(bad)) return { say: `${rejected}Once it is, prepare the ad again. It is made paused: nothing is spent`, call: call('launch', { scenes: [bad] }) };
   // New scenes come after what is made: not offered while a video that is paid for waits to be an ad.
   const kept = launch.waiting ?? [];
-  // Ads that look for clicks take no other beside them: a video made since gets a campaign of its own once they are off.
-  const next = made.settings?.goal === 'signups' ? [] : kept;
+  // Ads that look for clicks, or that came from a computer, take no other beside them: a video made since gets a campaign of its own once they are off.
+  const next = made.settings?.goal === 'signups' && !made.brought ? [] : kept;
   const news = kept.length ? `${listed(kept.map((hook) => called(nameOf(state, hook))))} ${kept.length === 1 ? 'is' : 'are'} made and not on TikTok yet` : null;
-  if (next.length && !on) return judgedFirst(state, next) ?? { say: `${rejected}${news}. A new campaign is prepared for ${next.length === 1 ? 'it' : 'them'}, paused, and the ads made before are put away. Nothing is spent`, call: call('launch', { scenes: next, ...forResults(state) }) };
+  if (next.length && !on) return judgedFirst(state, next) ?? { say: `${rejected}${news}. A new campaign is prepared for ${next.length === 1 ? 'it' : 'them'}, paused, which spends nothing, and the ads made before are put away${unknown(made) ? ', once TikTok says that they are off' : ''}`, call: call('launch', { scenes: next, ...forResults(state) }) };
 
   // One review a day: the numbers are read again every quarter of an hour, and what it says holds until tomorrow.
   const lately = runs.find((run) => run.task === 'review-results' && today(run.started_at));
@@ -663,13 +672,13 @@ export function nextFor(state) {
       ? `The ads run, and the best one costs ${moneyOf(each, results.currency)} a ${adsCount(state).one}, more than the ${moneyOf(dear, results.currency)} they would pay. Tell the owner, who says whether it stays on`
       : 'The ads run and nothing has to change today';
     if (enough && !fresh && !lately) return { say: `${rejected}${calm}. A review says why they did what they did and what to film next. Free, about 2 minutes`, call: work('review') };
-    return { say: `${rejected}${calm}${next.length ? `. ${news}: these ads look for clicks and take no other beside them, so ${next.length === 1 ? 'it goes' : 'they go'} in a new campaign once these are over, or once the owner wants them off` : ''}. ${also ? also.say : 'Look again tomorrow'}`, call: also ? also.call : call('status') };
+    return { say: `${rejected}${calm}${next.length ? `. ${news}: these ads ${made.brought ? 'came from a computer' : 'look for clicks'} and take no other beside them, so ${next.length === 1 ? 'it goes' : 'they go'} in a new campaign once these are over, or once the owner wants them off` : ''}. ${also ? also.say : 'Look again tomorrow'}`, call: also ? also.call : call('status') };
   }
   const over = stands.length > 0 && stands.every((standing) => standing === 'over');
-  const said = `${rejected}${over ? 'The days of every ad are over' : 'Every ad is off'}`;
-  if (results?.totals.impressions && !fresh && !lately) return { say: `${said}: nothing is being spent. A review says what they taught and what to film next. Free, about 2 minutes`, call: work('review') };
-  if (kept.length) return { say: `${said}: nothing is being spent. ${news}: add_ad puts ${kept.length === 1 ? 'it' : 'them'} there once the owner says so. Look again then`, call: call('status') };
-  return { say: `${said}: nothing is being spent. Write new scenes, free${over ? '' : ', or turn on again the one the owner names'}${goes}`, call: work('write_scenes') };
+  const said = `${rejected}${unknown(made) ? `Every ad was off when it was last read. ${unknown(made)}` : `${over ? 'The days of every ad are over' : 'Every ad is off'}: nothing is being spent`}`;
+  if (results?.totals.impressions && !fresh && !lately) return { say: `${said}. A review says what they taught and what to film next. Free, about 2 minutes`, call: work('review') };
+  if (kept.length) return { say: `${said}. ${news}: add_ad puts ${kept.length === 1 ? 'it' : 'them'} there once the owner says so. Look again then`, call: call('status') };
+  return { say: `${said}. Write new scenes, free${over || made.brought ? '' : ', or turn on again the one the owner names'}${goes}`, call: work('write_scenes') };
 }
 
 /** Whether the competitors were changed since `iso`: a search for ads that found none is made again only then. */
@@ -818,7 +827,7 @@ function onlineNotes(state) {
   const notes = [];
   // One that is an ad already is on TikTok as it is.
   const unheard = creative?.to_finish?.length ? [] : (creative?.unheard ?? []).filter((id) => !launch?.launch?.ads?.[id]?.id);
-  if (!state.workspace.business && !state.workspace.inputs?.url && !state.requests?.length) notes.push(`If they say they have used OpenAdStudio on this computer before, their business comes here whole, with its films and its ads: ${work('bring_business')}`);
+  if (!state.workspace.business && !state.workspace.inputs?.url && !state.requests?.length && !state.cloud?.guest) notes.push(`If they say they have used OpenAdStudio on this computer before, their business comes here whole, with its films and its ads: ${work('bring_business')}`);
   if (!helper) notes.push('openadstudio-helper, which does on their computer what cannot be done here, has not been heard of yet. If you have no tool begin of it, work says how they add it');
   else if (older(helper.version, web.least_helper)) notes.push(`Their openadstudio-helper is ${short(helper.version, 20)} and has to be ${web.least_helper} or newer. Tell them, and once they say yes add it again as it was added, with \`npx -y @upload-post/openadstudio@latest helper\` as its command. Then they start you again`);
   else if (!helper.ffmpeg) notes.push(`Their computer has no ffmpeg that can draw and cut the videos: ${DOCTOR} gives the command. The research and the ads that run do not need it`);

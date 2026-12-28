@@ -122,7 +122,7 @@ import { pickFace } from './cast.mjs';
 import { findChrome } from './chrome.mjs';
 import { checkFilm, checkFilms, checkLayout, checkPlan as lintPlan, checkVideo, findingsFrom, findingsOf, languageOf, measuresFrom, priceFindings, wordingRules } from './check.mjs';
 import { download, runAttempts, submissionKey, withFal } from './fal.mjs';
-import { copyKept, dropKept, holdUpload, kept as onFile, needRoom, toTake } from './files.mjs';
+import { copyKept, dropKept, headOf, holdUpload, kept as onFile, needRoom, toTake } from './files.mjs';
 import { MUSIC_CHOICE_VERSION, MUSIC_MODELS, bedStart, usualMusicModel, makeEffects, mixBounds, mixGraph, musicCostOf, musicModel, nextGain, readLevels, soundEvents, speechTimes, LEVEL } from './sound.mjs';
 import { footageDir, indexFootage, listFootage } from './footage.mjs';
 import { FINISH, finishFilm, filmAss, misheard } from './finish.mjs';
@@ -132,7 +132,7 @@ import { perspectiveFilter } from './camera.mjs';
 import { clock, contactSheets, ffmpeg, knownTools, mp4Facts, pictureFacts, probe, videoTools } from './media.mjs';
 import { columnsOf, figureBox, readLines, snapRect, snapToInk, textLines } from './screen.mjs';
 import { ACTED, FILMING, filmingCost, isActed, keepFilmed, networksIn, sketchKey, takeKey } from './script.mjs';
-import { bringTake, cutFilm, drawSketch, filmTakes, getListener, guideSound, listenerState, logoSize, readHeld, soundOf as soundOfFile, stageSheet, takeKept, takeRecord, takesDue, wordsOfTake } from './shoot.mjs';
+import { FILM_ROOM, bringTake, cutFilm, drawSketch, filmTakes, getListener, guideSound, listenerState, logoSize, readHeld, soundOf as soundOfFile, stageSheet, takeKept, takeRecord, takesDue, wordsOfTake } from './shoot.mjs';
 import { STAGE } from './stage.mjs';
 import { PROVIDED, SCENE, hyperframesFindings, inspectScene, knownSceneTools, lookAtScene, noticeBox, readSceneFolder, renderScene, roomCrop, sceneFinding, sceneHash, sceneWording, sceneSettings, sceneTextNodes, sceneTools, sceneVariables, stillFindings } from './scenes.mjs';
 import { UserError, listBusinesses, normalizeBusiness, normalizePatterns, readAds, readCompetitors, readInputs, withQuotes, workspaceDir } from './workspace.mjs';
@@ -148,8 +148,6 @@ import { UserError, listBusinesses, normalizeBusiness, normalizePatterns, readAd
 const DEFAULT_IMAGE_COST = 0.07;
 const PRICES_MAX_AGE_MS = 30 * 60_000;
 const DAY_MS = 24 * 3_600_000;
-/** The room a film has to have before it is asked for, on the server: none has come larger. */
-const FILM_ROOM = 40 * 1024 * 1024;
 
 export const creativeDir = (ws = currentWorkspace()) => join(workspaceDir(ws), 'creative');
 const assetsDir = (ws) => join(creativeDir(ws), 'assets');
@@ -840,7 +838,8 @@ function readVideos(ws, plan) {
       // The check of this very cut only: sealed with the fingerprint it was made for and the moment it was cut.
       const check = current ? readJson(join(dir, `${video.hook}.check.json`)) : null;
       const sealed = check && check.version_hash === key && check.made_at === video.made_at && Array.isArray(check.findings);
-      return { ...video, current, ...(sealed ? { check: check.findings } : {}) };
+      const still = cloud() ? stillFile(video.hook, ws) : null;
+      return { ...video, current, ...(sealed ? { check: check.findings } : {}), ...(still ? { cover: onFile(still).sha256 } : {}) };
     })
     .sort((a, b) => (place.get(a.hook) ?? place.size) - (place.get(b.hook) ?? place.size) || a.hook.localeCompare(b.hook));
 }
@@ -1214,6 +1213,12 @@ export function coverFile(hook, ws = currentWorkspace()) {
   const file = join(outDir(ws), `${hook}-cover.jpg`);
   return onFile(file) ? file : null;
 }
+
+/**
+ * The still a finished video is shown with, on the pages and beside the question of its ad. In the web version it is the
+ * very cover its ad takes: nobody says yes to one they did not see.
+ */
+export const stillFile = (hook, ws = currentWorkspace()) => (cloud() ? coverFile(hook, ws) : null) ?? posterFile(hook, ws);
 
 /** Cuts the cover of an ad from its video, at its full size: a cover smaller than the video is what TikTok turns down. */
 export const cutCover = (file, cover, { signal = null } = {}) => ffmpeg(['-ss', '1', '-i', file, '-frames:v', '1', '-q:v', '2', '-pix_fmt', 'yuvj420p', cover], { signal, timeoutMs: 60_000 });
@@ -3612,7 +3617,7 @@ async function haveFilms(plan, versions, { ws, signal, connect, spend, left, mak
   if (wanted.length) {
     needRoom(wanted.length * FILM_ROOM);
     await connect((fal) =>
-      filmTakes(plan, wanted, { fal, sketchFile: (hook) => sketchOf(hook, ws, { signal }), run: (requests) => runPieces(fal, ws, requests, { signal }), keepAll: (items, each) => keepAll(items, each, signal), spend, drop: (key) => letGo(ws, key), prices: prices.values, left, make, emit: step, signal })
+      filmTakes(plan, wanted, { fal, sketchFile: (hook) => sketchOf(hook, ws, { signal }), ...(cloud() ? { look: (hook, path) => lookAgain(ws, hook, path) } : {}), run: (requests) => runPieces(fal, ws, requests, { signal }), keepAll: (items, each) => keepAll(items, each, signal), spend, drop: (key) => letGo(ws, key), prices: prices.values, left, make, emit: step, signal })
     ).catch(async (error) => {
       if (cloud() && signal?.aborted && (await afterStop(ws, wanted.map(({ key }) => key), connect)) && error && typeof error === 'object') error.left = 'fal had it already and was told to stop. It may charge for it all the same.';
       // Cut off while fal films: the job is kept, so the owner is told it is not lost, instead of how the call failed.
@@ -3851,6 +3856,30 @@ const isVideo = ({ width, height, seconds, sound }) => (first, { bytes }) => {
   if (!(Math.abs(facts.seconds - seconds) <= 0.3)) throw new UserError(`it lasts ${round(facts.seconds ?? 0, 1)} s, and it was said to last ${round(seconds, 1)} s.`);
 };
 
+/**
+ * The same for the sketch of a scene, which fal films from: it charges the seconds that are in it, whatever its header says.
+ * So all it says of its length has to agree, with no more frames than are drawn (stage.mjs) and nothing beside them.
+ */
+const isSketch = (hook) => (first, { bytes }) => {
+  isVideo({ width: STAGE.width, height: STAGE.height, seconds: hook.seconds, sound: null })(first, { bytes });
+  const { lengths, frames, alone, bytes: said } = mp4Facts(first);
+  if (!alone || said !== bytes || lengths.length < 2 || !lengths.every((length) => Math.abs(length - hook.seconds) <= 0.3) || frames > (hook.seconds + 0.3) * STAGE.fps) throw new UserError(`what is in it does not last the ${round(hook.seconds, 1)} s of its scene.`);
+};
+
+/**
+ * The last look at a sketch, right before fal is given it: one that came with a business that was brought was looked at by
+ * nobody. One that is not of its scene goes, so that it can be drawn again.
+ */
+async function lookAgain(ws, hook, path) {
+  try {
+    isSketch(hook)(headOf(path), { bytes: statSync(path).size });
+  } catch (error) {
+    if (!(error instanceof UserError)) throw error;
+    await dropKept(sketchFile(hook, ws));
+    throw new UserError(`The drawing of “${hook.name ?? hook.id}” cannot be filmed from: ${error.message} Nothing was paid. Ask your agent to draw it again.`);
+  }
+}
+
 /** The same for a picture: a JPEG, upright, and of the size of the video when it is a cover. */
 const isStill = ({ whole = false } = {}) => (first, { bytes }) => {
   const facts = pictureFacts(first);
@@ -3907,7 +3936,7 @@ export async function acceptSketch(ws, key, upload) {
   const hook = (isActed(plan) ? plan.hooks : []).find((one) => one.stage && sketchKey(one) === key);
   if (!hook) throw new UserError('it is of no scene of the plan as it is now.');
   // Its name says what it draws: the one that is there is as good.
-  if (!sketchOn(ws, hook)) await (await holdUpload(upload, sketchFile(hook, ws), { look: isVideo({ width: STAGE.width, height: STAGE.height, seconds: hook.seconds, sound: null }) })).place();
+  if (!sketchOn(ws, hook)) await (await holdUpload(upload, sketchFile(hook, ws), { look: isSketch(hook) })).place();
   await forgetSketches(plan, ws);
 }
 

@@ -71,6 +71,8 @@ export const onPinterest = {
   titleMax: TITLE_MAX,
   notice: () => null,
   button: (asked) => (BUTTONS.includes(asked) ? asked : 'LEARN_MORE'),
+  /** The still of the film goes with it, as the cover of its Pin. */
+  covers: true,
   /** What another try keeps of one with the same film and words. */
   keeps: ['board_id', 'request_id', 'pin_id', 'pin_url', 'ai_label'],
   /** Pinterest counts no six seconds. */

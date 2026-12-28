@@ -95,11 +95,13 @@ test('a site that is not one of the internet is never asked, however it is writt
   const fetcher = async (address) => (asked.push(address), Response.json({}));
   const looked = [];
   const lookup = async (host) => (looked.push(host), [{ address: '93.184.216.34' }]);
-  for (const address of ['http://127.0.0.1/', 'http://127.1/', 'http://2130706433/', 'http://0x7f000001/', 'http://017700000001/', 'http://①②⑦.0.0.1/', 'http://0/', 'http://[::1]/', 'http://[::ffff:127.0.0.1]/', 'http://[::ffff:a9fe:a9fe]/latest/meta-data/', 'http://[64:ff9b::a9fe:a9fe]/', 'http://169.254.169.254/latest/meta-data/', 'http://10.0.0.7/', 'http://localhost/', 'http://localhost./', 'http://admin.localhost/', 'http://coolify.internal/', 'http://printer.local/', 'http://redis/', 'https://acme.example:8443/', 'http://acme.example:6379/', 'https://user:pass@acme.example/', 'http://198.18.0.4/']) {
+  for (const address of ['http://127.0.0.1/', 'http://127.1/', 'http://2130706433/', 'http://0x7f000001/', 'http://017700000001/', 'http://①②⑦.0.0.1/', 'http://0/', 'http://[::1]/', 'http://[::ffff:127.0.0.1]/', 'http://[::ffff:a9fe:a9fe]/latest/meta-data/', 'http://[64:ff9b::a9fe:a9fe]/', 'http://169.254.169.254/latest/meta-data/', 'http://10.0.0.7/', 'http://localhost/', 'http://localhost./', 'http://admin.localhost/', 'http://coolify.internal/', 'http://printer.local/', 'http://redis/', 'https://acme.example:8443/', 'http://acme.example:6379/', 'http://198.18.0.4/']) {
     site(address);
     await assert.rejects(readBrand('default', { fetcher, lookup, colours }), (error) => error instanceof UserError && /^Your site could not be read \(not a public address\)/.test(error.message), address);
   }
   assert.deepEqual([asked, looked], [[], []]);
+  // A user name and a password are not kept with the site, so they are sent to nobody.
+  assert.equal(site('https://user:pass@acme.example/').url, 'https://acme.example/');
   // A name that answers one of them, alone or beside a good one.
   site('https://acme.example/');
   for (const numbers of [['10.0.0.7'], ['93.184.216.34', '10.0.0.7'], ['93.184.216.34', '::ffff:7f00:1'], ['64:ff9b::a00:7'], ['fe80::1%en0'], []]) {

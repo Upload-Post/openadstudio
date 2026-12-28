@@ -1,9 +1,7 @@
-import { spawn } from 'node:child_process';
-
 import { LEGIBLE } from './camera.mjs';
 import { CANVAS, LOOK, PIECE_WORDS, PROOF_TOPIC, SAFE, TYPE, adTopic, adTopicWords, answerFigure, askRows, believableProof, buildAss, claimsReach, copiedRun, figuresOfText, inSafe, openingStyle, openings, ownSite, presenterLines, offTopic, proofOptions, proofParts, proofRefusal, quotesEntry, resultShot, shotSeconds, textWidth, words } from './creative.mjs';
 import { textWidth as filmTextWidth } from './finish.mjs';
-import { MediaError, ffmpeg, probe, videoTools } from './media.mjs';
+import { MediaError, ffmpeg, probe, startTool, videoTools } from './media.mjs';
 import { activity, median, readFrame, trustedHeights } from './screen.mjs';
 import { filmFindings, filmWords, plainOf } from './script.mjs';
 
@@ -208,7 +206,7 @@ async function eachFrame(args, bytes, each, { signal = null, timeoutMs = 120_000
   return new Promise((resolve, reject) => {
     let child;
     try {
-      child = spawn(tools.ffmpeg, ['-hide_banner', '-nostdin', '-loglevel', 'error', ...args], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      child = startTool(tools.ffmpeg, ['-hide_banner', '-nostdin', '-loglevel', 'error', ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (error) {
       reject(new MediaError(`Could not start ffmpeg: ${error.message}`));
       return;

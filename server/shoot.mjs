@@ -10,7 +10,7 @@ import { cardSounds, cardsScene, drawCards } from './cards.mjs';
 import { cloud, helping, home, readJson, writeJson } from './config.mjs';
 import { CANVAS, draftMark, TYPE } from './creative.mjs';
 import { download } from './fal.mjs';
-import { borrow, headOf, keep, kept } from './files.mjs';
+import { borrow, headOf, keep, kept, needRoom } from './files.mjs';
 import { closingGround, filmAss, finishFilm, lettersOf, levelsOfSound, mixFilm, pictureGraph, rulerAss, wavOf } from './finish.mjs';
 import { discard, moveFile, removeAll } from './held.mjs';
 import { lettersFrom } from './letters.mjs';
@@ -395,8 +395,8 @@ const filmOf = (answer) => {
 };
 
 /** Writes down a film fal made the moment its answer is here: what was asked, what it cost and where fal keeps it. */
-function noteTake(file, { hook, seconds, usd, prompt }, url) {
-  writeJson(file.replace(/\.mp4$/, '.json'), { hook, made_at: new Date().toISOString(), endpoint: FILMING.endpoint, seconds, usd: round(usd, 4), url, prompt });
+function noteTake(file, { hook, seconds, usd, prompt }, url, { brought = false } = {}) {
+  writeJson(file.replace(/\.mp4$/, '.json'), { hook, made_at: new Date().toISOString(), endpoint: FILMING.endpoint, seconds, usd: round(usd, 4), url, prompt, ...(brought ? { brought } : {}) });
 }
 
 /** What is kept with a film's job, in a known shape: it is what its record and its line in the ledger are written from. */
@@ -433,7 +433,7 @@ export async function readHeld(held, { fal, needed = new Set(), takeFile, paid, 
       const about = aboutOf(held[name].about);
       if (url && !takeKept(takeFile(name))) {
         paid(about);
-        noteTake(takeFile(name), about, url);
+        noteTake(takeFile(name), about, url, { brought: held[name].brought === true });
       }
       drop(name, answer);
     }
@@ -447,6 +447,8 @@ export async function readHeld(held, { fal, needed = new Set(), takeFile, paid, 
 
 /** No film of a scene is as small as this, and none is larger: an answer cut short, or a page in its place. */
 const FILM_BYTES = { least: 20_000, most: 200 * 1024 * 1024 };
+/** The room a film has to have before it is asked for, on the server: none has come larger. */
+export const FILM_ROOM = 40 * 1024 * 1024;
 
 /** Whether a file is a film, by its size and what it says of itself in its first bytes: the server has no program to open it with. */
 function isFilm(file) {
@@ -460,10 +462,12 @@ const isGone = (error, record) => /HTTP (?:404|410)\b/.test(firstLine(error)) ||
 
 /**
  * Brings a film that is paid for and is not here from where fal keeps it, asking fal for nothing. One fal has no more is
- * forgotten, with where it was written down, so its price is shown again; the error says it is `gone`.
+ * forgotten, with where it was written down, so its price is shown again; the error says it is `gone`. One whose job came
+ * with a business was not paid for from this server (brought.mjs asWritten), and waits until there is room for it.
  */
 export async function bringTake(file, { signal = null, get } = {}) {
   const record = takeRecord(file);
+  if (record.brought) needRoom(FILM_ROOM);
   try {
     await fetchTake(record.url, file, { signal, get });
   } catch (error) {
@@ -529,8 +533,9 @@ export async function takesDue(plan, hooks, { takeFile, emit = () => {}, signal 
 
 /**
  * Films `due` (takesDue) on fal, all at the same time. `sketchFile(hook)` gives the sketch each one follows (its path, or
- * where it is kept), `run(requests)` asks fal for each under its attempt, `spend(usd, kind, line)` writes a payment down,
- * `drop(key)` lets the job of one go and `left()` is what is still approved.
+ * where it is kept) and `look(hook, path)` refuses one that is not of its scene, `run(requests)` asks fal for each under its
+ * attempt, `spend(usd, kind, line)` writes a payment down, `drop(key)` lets the job of one go and `left()` is what is still
+ * approved.
  *
  * The price is asked of fal for the exact requests before they are sent, and nothing is sent when they cost more than
  * was approved. Each film is paid once: fal's answer is written down the moment it comes, before its file is fetched.
@@ -539,12 +544,15 @@ export async function takesDue(plan, hooks, { takeFile, emit = () => {}, signal 
  * The payment is written first, then the film, and only then is its job let go: closed at any moment in between, the job
  * is still there to be read, and what is written already is not written twice.
  */
-export async function filmTakes(plan, due, { fal, sketchFile, run, keepAll, spend, drop = () => {}, prices = {}, left = () => Infinity, make = null, emit = () => {}, signal = null, get }) {
+export async function filmTakes(plan, due, { fal, sketchFile, look = () => {}, run, keepAll, spend, drop = () => {}, prices = {}, left = () => Infinity, make = null, emit = () => {}, signal = null, get }) {
   if (!due.length) return;
   emit(cloud() ? 'Giving fal the drawing the camera follows.' : due.length === 1 ? 'Drawing the scene for the camera.' : 'Drawing the scenes for the camera.');
   const asked = [];
   for (const one of due) {
-    const url = await borrow(await sketchFile(one.hook), (path) => fal.upload(path, 'video/mp4'), { signal });
+    const url = await borrow(await sketchFile(one.hook), async (path) => {
+      await look(one.hook, path);
+      return fal.upload(path, 'video/mp4');
+    }, { signal });
     signal?.throwIfAborted();
     const input = filmingInput(plan, one.hook, url);
     asked.push({ ...one, input, usd: (await fal.estimate(FILMING.endpoint, input)) ?? filmingCost(one.hook, prices) });

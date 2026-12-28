@@ -219,11 +219,13 @@ async function startPanel(seed) {
     env: { ...SECRETS, OPENADSTUDIO_HOME: folderOf(seed), OPENADSTUDIO_PORT: String(port), OPENADSTUDIO_UPLOAD_POST_API: DEAD, OPENADSTUDIO_UPLOAD_POST_MCP: `${DEAD}/mcp`, OPENADSTUDIO_FAL_API: DEAD, OPENADSTUDIO_FAL_MCP: `${DEAD}/mcp`, OPENADSTUDIO_POSTERS: 'off', OPENADSTUDIO_BRAND: 'off', OPENADSTUDIO_SITE: 'https://example.com' },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
-  await new Promise((done, fail) => {
-    child.stdout.on('data', (chunk) => String(chunk).includes('running at') && done());
+  const address = await new Promise((done, fail) => {
+    child.stdout.on('data', (chunk) => /running at \S/.test(chunk) && done(/running at (\S+)/.exec(chunk)[1]));
     child.on('exit', () => fail(new Error('OpenAdStudio did not start.')));
   });
-  return { port, stop: () => child.kill('SIGINT') };
+  // The address it printed lets one browser in: the pages here come through one server, which goes in for them.
+  const cookie = (await fetch(address, { redirect: 'manual' })).headers.get('set-cookie')?.split(';')[0] ?? '';
+  return { port, cookie, stop: () => child.kill('SIGINT') };
 }
 
 // --------------------------------------------------------- the web version's half
@@ -330,7 +332,7 @@ async function standIn(panel) {
   const said = (res, status, body) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
   const pass = (req, body, { path = req.url, method = req.method } = {}) =>
     new Promise((done, fail) => {
-      const headers = { ...req.headers, host: `127.0.0.1:${panel.port}`, ...(req.headers.origin ? { origin: `http://127.0.0.1:${panel.port}` } : {}) };
+      const headers = { ...req.headers, cookie: panel.cookie, host: `127.0.0.1:${panel.port}`, ...(req.headers.origin ? { origin: `http://127.0.0.1:${panel.port}` } : {}) };
       if (method === 'GET') delete headers['content-length'];
       const out = ask({ port: panel.port, host: '127.0.0.1', path, method, headers }, (answer) => {
         const parts = [];
@@ -354,7 +356,7 @@ async function standIn(panel) {
     const { pathname } = new URL(req.url, 'http://here');
     const { now } = server;
     const route = `${req.method} ${pathname}`;
-    if (route === 'POST /auth/sign-out') {
+    if (route === 'POST /auth/sign-out' || route === 'POST /auth/sign-out-everywhere') {
       now.signedOut = true;
       return said(res, 200, { ok: true });
     }

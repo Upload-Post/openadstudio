@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -22,9 +22,9 @@ after(() => {
 });
 
 /** A raw request, so the test controls every header (fetch will not let us set Host). */
-function request(path, { method = 'GET', headers = {}, body, raw } = {}) {
+function request(path, { method = 'GET', headers = {}, body, raw, port = app.port } = {}) {
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port: app.port, path, method, headers: { host: `127.0.0.1:${app.port}`, ...headers } }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port, path, method, headers: { host: `127.0.0.1:${port}`, ...headers } }, (res) => {
       const chunks = [];
       res.on('data', (chunk) => chunks.push(chunk));
       res.on('end', () => {
@@ -49,8 +49,57 @@ test('the server only listens on loopback', () => {
   assert.equal(app.server.address().address, '127.0.0.1');
 });
 
+/** What a browser does with an address `openadstudio` opens, on the panel `of`: `{ status, location, cookie, headers }`, `headers` being what it sends from then on. */
+async function goIn(address, of = app) {
+  const { pathname, search, port } = new URL(address);
+  assert.equal(Number(port), of.port);
+  const answer = await request(`${pathname}${search}`, { port: of.port });
+  const cookie = answer.headers['set-cookie']?.[0] ?? '';
+  return { status: answer.status, location: answer.headers.location, cookie, headers: cookie ? { cookie: `other=1; ${cookie.split(';')[0]}` } : {} };
+}
+
+test('the page is only for a browser that openadstudio opened: its address is good once and leaves a cookie', async () => {
+  const shut = async (path, headers, port) => {
+    const answer = await request(path, { headers, port });
+    assert.deepEqual([answer.status, answer.headers['set-cookie']], [403, undefined], path);
+    assert.match(answer.text, /^Run openadstudio again/);
+    assert.ok(!answer.text.includes(app.token));
+  };
+  await shut('/');
+  await shut('/?key=');
+  await shut('/?key=made-up');
+  await shut('/', { cookie: 'openadstudio=; other=1' });
+
+  const address = app.address();
+  const first = await goIn(address);
+  assert.deepEqual([first.status, first.location], [200, undefined]);
+  assert.match(first.cookie, /^openadstudio-[0-9a-f]{8}=[0-9a-f]{64}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=\d+$/);
+  assert.ok((await request('/', { headers: first.headers })).text.includes(`content="${app.token}"`));
+  await shut(new URL(address).pathname + new URL(address).search);
+  await shut('/', { cookie: first.cookie.split(';')[0].slice(0, -1) });
+  // The same address again in the browser that has the cookie: it goes in.
+  assert.equal((await request(new URL(address).search.replace(/^/, '/'), { headers: first.headers })).status, 200);
+
+  // Whoever has the token (openadstudio started again, an agent) gets an address for another browser; nobody else does.
+  assert.equal((await request('/api/panel/open', { method: 'POST' })).status, 403);
+  const { json } = await request('/api/panel/open', { method: 'POST', headers: authed() });
+  assert.match((await goIn(json.url)).cookie, /^openadstudio-/);
+
+  // It is kept for its owner only, and the browser goes on after a restart, with the token of the new one.
+  assert.equal(statSync(join(dir, 'browser.json')).mode & 0o777, 0o600);
+  const next = await startServer({ port: app.port + 1 });
+  try {
+    assert.notEqual(next.token, app.token);
+    assert.ok((await request('/', { headers: first.headers, port: next.port })).text.includes(next.token));
+    await shut('/', {}, next.port);
+  } finally {
+    next.close();
+  }
+});
+
 test('the page is served with the token and a strict content policy', async () => {
-  const page = await request('/');
+  const { headers } = await goIn(app.address());
+  const page = await request('/', { headers });
   assert.equal(page.status, 200);
   assert.ok(page.text.includes(`content="${app.token}"`));
   assert.ok(!page.text.includes('__OPENADS_TOKEN__'));
@@ -104,12 +153,15 @@ test('the API refuses calls without the token or from another site', async () =>
 
 test('the sign-in callback only accepts a sign-in this dashboard started', async () => {
   assert.equal((await request('/api/connections/upload-post/oauth', { method: 'POST' })).status, 403, 'starting a sign-in needs the token');
-  const forged = await request('/oauth/upload-post/callback?state=made-up&code=stolen');
-  assert.equal(forged.status, 302);
-  assert.equal(forged.headers.location, '/?oauth=failed&service=upload-post#connections');
-  const declined = await request('/oauth/upload-post/callback?error=access_denied&state=made-up');
-  assert.equal(declined.headers.location, '/?oauth=denied&service=upload-post#connections');
-  assert.equal((await request('/oauth/fal/callback?state=made-up&code=stolen')).headers.location, '/?oauth=failed&service=fal#connections');
+  // It goes to the page by itself, not sent on: coming from another site, the browser would keep its cookie back.
+  const goesTo = async (path) => {
+    const { status, text, headers } = await request(path);
+    assert.deepEqual([status, headers.location, headers['set-cookie']], [200, undefined, undefined]);
+    return /http-equiv="refresh" content="0;url=([^"]+)"/.exec(text)[1].replace('&amp;', '&');
+  };
+  assert.equal(await goesTo('/oauth/upload-post/callback?state=made-up&code=stolen'), '/?oauth=failed&service=upload-post#connections');
+  assert.equal(await goesTo('/oauth/upload-post/callback?error=access_denied&state=made-up'), '/?oauth=denied&service=upload-post#connections');
+  assert.equal(await goesTo('/oauth/fal/callback?state=made-up&code=stolen'), '/?oauth=failed&service=fal#connections');
   assert.equal((await request('/api/connections/fal/oauth', { method: 'POST' })).status, 403);
   assert.equal((await request('/api/connections/nobody/oauth', { method: 'POST', headers: authed() })).status, 404);
   assert.equal((await request('/api/connections/fal/check', { method: 'POST', headers: authed() })).status, 404, 'nothing to check without a sign-in');
@@ -117,7 +169,7 @@ test('the sign-in callback only accepts a sign-in this dashboard started', async
   const { json } = await request('/api/state', { headers: authed() });
   assert.equal(json.connections.upload_post.connected, false);
   assert.equal(json.connections.fal.connected, false);
-  assert.equal((await request('/?oauth=failed&service=fal')).status, 200, 'the page still loads with the result in the address');
+  assert.equal((await request('/?oauth=failed&service=fal', { headers: (await goIn(app.address())).headers })).status, 200, 'the page still loads with the result in the address');
 });
 
 test('state never contains a key, and starts empty', async () => {

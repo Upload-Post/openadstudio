@@ -42,6 +42,8 @@ test('only what the server runs goes into it, and whoever runs it is not root', 
   assert.deepEqual([said('VOLUME'), said('EXPOSE'), said('USER')], [[settings.OPENADSTUDIO_DATA], [settings.OPENADSTUDIO_PORT], ['node']]);
   // Its folder is given to whoever runs it before it is a volume: what is done to a volume later is lost.
   assert.ok(placeOf('RUN') < placeOf('VOLUME') && placeOf('VOLUME') < placeOf('USER') && placeOf('USER') < placeOf('CMD'));
+  // Whatever is run in it can read all that is kept, so no signal opens a debugger in it.
+  for (const words of [...said('CMD'), /CMD (\[.*\])$/.exec(said('HEALTHCHECK')[0])[1]]) assert.deepEqual(JSON.parse(words).slice(0, 2), ['node', '--disable-sigusr1']);
   assert.match(said('RUN')[0], new RegExp(`-m 700 -o node -g node ${settings.OPENADSTUDIO_DATA}$`));
 });
 
@@ -85,7 +87,7 @@ test('the server runs with that alone: it is well, somebody signs in and their a
   assert.equal((await run(health)).code, 1, 'and is not well any more');
 
   const { home } = await onTheirComputer(join(scratch, 'computer'), { id: 'potluck', site: 'https://potluck.example/', called: 'Potluck', others: 2 });
-  const { code, words } = await run([command[0], 'import', home, '--email', 'ana@example.com']);
+  const { code, words } = await run([command.find((one) => one.endsWith('.mjs')), 'import', home, '--email', 'ana@example.com']);
   assert.equal(code, 0, words);
   assert.match(words, /“Potluck” \(potluck\.example\) is there now, with 2 scenes, 1 finished video, 2 winning ads and 1 competitor\./);
   await server.start();

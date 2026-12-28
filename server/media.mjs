@@ -17,6 +17,31 @@ import { cloud } from './config.mjs';
 export class MediaError extends Error {}
 
 let found = null;
+/**
+ * The kinds of file taken here, by ffmpeg's names for them: films, sounds and pictures, each whole in itself. ffmpeg goes
+ * by what is in a file and not by its name, and what it takes for a playlist it follows to the files that one names,
+ * wherever they are on this computer. No kind that names other files may be in this list.
+ */
+const KINDS = 'mov,matroska,mp3,wav,aac,ogg,flac,aiff,caf,image2,png_pipe,jpeg_pipe,jpeg_mpf,webp_pipe,webp_anim,gif,gif_pipe';
+
+/**
+ * The arguments of ffmpeg or ffprobe with each file they open (`-i`) held to those kinds and to the one the call itself
+ * names before it (`-f lavfi`, or `-f concat` for a list written here).
+ */
+export function heldToKinds(args) {
+  let named = '';
+  return args.flatMap((arg, at) => {
+    if (arg === '-f') named = `${args[at + 1]},`;
+    if (arg !== '-i') return [arg];
+    const kinds = `${named}${KINDS}`;
+    named = '';
+    return ['-format_whitelist', kinds, '-i'];
+  });
+}
+
+/** Starts ffmpeg or ffprobe. Nothing else in OpenAdStudio does, so no call can forget what they may open. */
+export const startTool = (bin, args, options = {}) => spawn(bin, heldToKinds(args), { ...options, windowsHide: true });
+
 const NO_TOOLS = Object.freeze({ ok: false, ffmpeg: null, ffprobe: null, version: null, problem: 'Videos are drawn and cut on your own computer, by your agent.', ocr: false, whisper: false });
 
 function run(bin, args, { signal = null, timeoutMs = 15 * 60_000, binary = false, cwd = undefined } = {}) {
@@ -24,7 +49,7 @@ function run(bin, args, { signal = null, timeoutMs = 15 * 60_000, binary = false
     if (cloud()) return void reject(new MediaError(NO_TOOLS.problem));
     let child;
     try {
-      child = spawn(bin, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      child = startTool(bin, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (error) {
       reject(new MediaError(`Could not start ${bin}: ${error.message}`));
       return;
@@ -109,7 +134,7 @@ export async function ffmpegFrom(source, args, { signal = null, timeoutMs = 15 *
   const tools = await videoTools();
   if (!tools.ffmpeg) throw new MediaError('ffmpeg is not installed.');
   signal?.throwIfAborted();
-  const child = spawn(tools.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { cwd, stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
+  const child = startTool(tools.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { cwd, stdio: ['pipe', 'ignore', 'pipe'] });
   let err = '';
   let ended = false;
   child.stderr.on('data', (chunk) => {
@@ -159,7 +184,7 @@ const ratio = (text) => {
 export async function probe(file) {
   const tools = await videoTools();
   if (!tools.ffprobe) throw new MediaError('ffprobe is not installed.');
-  const { stdout } = await run(tools.ffprobe, ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file], { timeoutMs: 60_000 });
+  const { stdout } = await run(tools.ffprobe, ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', '-i', file], { timeoutMs: 60_000 });
   let data;
   try {
     data = JSON.parse(stdout);
@@ -302,24 +327,34 @@ function isAac(bytes, { from, to }) {
 }
 
 /**
- * What an MP4 says of itself in its first bytes: `{ indexed, seconds, width, height, video, sound, frames, bytes }`. `video`
- * is `'h264'` and `sound` `'aac'`, or the four letters it gives for anything else, or null without one. `bytes`: how long
- * the file has to be by what it says, for whoever has only its beginning. Null when it is not an MP4; `indexed: false`, and
- * nothing else known, when its index is not among those bytes (it comes first in what OpenAdStudio cuts and draws).
+ * What an MP4 says of itself in its first bytes: `{ indexed, seconds, width, height, video, sound, frames, lengths, alone,
+ * bytes }`. `video` is `'h264'` and `sound` `'aac'`, or the four letters it gives for anything else, or null without one.
+ * `seconds` is what its header says, and nothing makes that true: `lengths` are the seconds its picture has by its own
+ * track, by its frames one after another and by the order they are played in, and `alone` says there is nothing beside
+ * that picture (another track, another index, pieces that come later). `bytes`: how long the file has to be by what it
+ * says, for whoever has only its beginning. Null when it is not an MP4; `indexed: false`, and nothing else known, when its
+ * index is not among those bytes (it comes first in what OpenAdStudio cuts and draws).
  */
 export function mp4Facts(bytes) {
   try {
     const top = boxesIn(bytes);
-    if (top[0]?.type !== 'ftyp') return null;
+    // The first box only says which MP4 it is, in a few letters: one that says it is longer is another kind of file.
+    if (top[0]?.type !== 'ftyp' || top[0].to > 1024) return null;
     const moov = top.find((box) => box.type === 'moov');
-    if (!moov?.whole) return { indexed: false, seconds: null, width: null, height: null, video: null, sound: null, frames: null, bytes: null };
+    if (!moov?.whole) return { indexed: false, seconds: null, width: null, height: null, video: null, sound: null, frames: null, lengths: [], alone: false, bytes: null };
     const inside = boxesIn(bytes, moov.from, moov.to);
     const long = (box) => bytes[box.from] === 1;
-    const mvhd = inside.find((box) => box.type === 'mvhd');
-    const scale = bytes.readUInt32BE(mvhd.from + (long(mvhd) ? 20 : 12));
-    const lasts = long(mvhd) ? Number(bytes.readBigUInt64BE(mvhd.from + 24)) : bytes.readUInt32BE(mvhd.from + 16);
-    const facts = { indexed: true, seconds: scale ? lasts / scale : 0, width: null, height: null, video: null, sound: null, frames: null, bytes: Math.max(...top.map((box) => box.to)) };
-    for (const trak of inside.filter((box) => box.type === 'trak')) {
+    const number = (at, wide) => (wide ? Number(bytes.readBigUInt64BE(at)) : bytes.readUInt32BE(at));
+    // The header of the file and the one of a track are written alike: how many ticks a second has, and how many it lasts.
+    const clockOf = (box) => ({ scale: bytes.readUInt32BE(box.from + (long(box) ? 20 : 12)), lasts: number(box.from + (long(box) ? 24 : 16), long(box)) });
+    const { scale, lasts } = clockOf(inside.find((box) => box.type === 'mvhd'));
+    const traks = inside.filter((box) => box.type === 'trak');
+    const alone = traks.length === 1 && !inside.some((box) => box.type === 'mvex') && top.filter((box) => ['moov', 'moof'].includes(box.type)).length === 1;
+    const facts = { indexed: true, seconds: scale ? lasts / scale : 0, width: null, height: null, video: null, sound: null, frames: null, lengths: [], alone, bytes: Math.max(...top.map((box) => box.to)) };
+    /** The rows of a table of numbers, `wide` bytes each, as many as it says it has and are there. */
+    const rows = (box, wide) => Array.from({ length: Math.min(bytes.readUInt32BE(box.from + 4), Math.floor((box.to - box.from - 8) / wide)) }, (_, index) => box.from + 8 + index * wide);
+    const sum = (list) => list.reduce((all, one) => all + one, 0);
+    for (const trak of traks) {
       const parts = boxesIn(bytes, trak.from, trak.to);
       const find = (...path) => path.reduce((box, type) => box && boxesIn(bytes, box.from, box.to).find((one) => one.type === type), parts.find((box) => box.type === 'mdia'));
       const kind = find('hdlr');
@@ -333,6 +368,14 @@ export function mp4Facts(bytes) {
         facts.video = ['avc1', 'avc3'].includes(entry.type) ? 'h264' : entry.type;
         [facts.width, facts.height] = [bytes.readUInt16BE(entry.from + 24), bytes.readUInt16BE(entry.from + 26)];
         facts.frames = sizes ? bytes.readUInt32BE(sizes.from + 8) : null;
+        const [header, stts] = [find('mdhd'), boxesIn(bytes, table.from, table.to).find((box) => box.type === 'stts')];
+        if (!header || !stts) continue;
+        const own = clockOf(header);
+        const times = rows(stts, 8).map((at) => [bytes.readUInt32BE(at), bytes.readUInt32BE(at + 4)]);
+        const timed = sum(times.map(([count, ticks]) => count * ticks)) / own.scale;
+        const edits = parts.filter((box) => box.type === 'edts').flatMap((box) => boxesIn(bytes, box.from, box.to)).find((box) => box.type === 'elst');
+        // Frames with no time of their own say nothing of how long it is.
+        facts.lengths = [own.lasts / own.scale, sum(times.map(([count]) => count)) === facts.frames ? timed : Number.NaN, ...(edits ? [sum(rows(edits, long(edits) ? 20 : 12).map((at) => number(at, long(edits)))) / scale] : [])];
       } else if (handler === 'soun' && !facts.sound) facts.sound = entry.type === 'mp4a' && isAac(bytes, entry) ? 'aac' : entry.type;
     }
     return facts;

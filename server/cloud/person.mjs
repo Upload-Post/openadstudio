@@ -9,7 +9,7 @@ import { noteOpen } from '../files.mjs';
 import { createApp, leave } from '../index.mjs';
 import { announcePanel, claimPanel, leavePanel } from '../instance.mjs';
 import { putOlderPlansAway, sweepHalfway } from './bring.mjs';
-import { emailNow, wakeAt } from './routes.mjs';
+import { anyAdsOn, emailNow, wakeAt } from './routes.mjs';
 
 /** The longest it takes to leave: the server that started it waits a little more, and whoever runs that one, 30 seconds. */
 const LEAVE_MS = 20_000;
@@ -29,7 +29,7 @@ async function go() {
     await leave(server);
     noteOpen();
     // With nothing of its own running it cannot wake itself: whoever started it is told when it has to.
-    if (process.connected) await new Promise((done) => process.send({ wake_at: wakeAt() }, done));
+    if (process.connected) await new Promise((done) => process.send({ wake_at: wakeAt(), ads_on: anyAdsOn() }, done));
   }
   process.exit(0);
 }
@@ -59,4 +59,4 @@ announcePanel({ socket, token });
 process.send?.({ ready: true });
 sweepHalfway().catch((error) => console.error(error));
 // Nobody waits for this one: when Upload-Post does not say it now, it is asked again at another start.
-emailNow().then((email) => email && process.connected && process.send({ email })).catch((error) => console.error(error));
+emailNow().then((said) => said && process.connected && process.send(said)).catch((error) => console.error(error));

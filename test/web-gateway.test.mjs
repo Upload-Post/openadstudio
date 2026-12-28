@@ -25,7 +25,7 @@ const world = await startServices({ film: join(scratch, 'none.mp4') });
 Object.assign(process.env, world.env);
 const { createGateway, pathForLog, readSettings } = await import('../server/cloud/gateway.mjs');
 const { secretBytes, serverKeys, serverSecret } = await import('../server/cloud/keys.mjs');
-const { addressOf, createLimits } = await import('../server/cloud/limits.mjs');
+const { LIMITS, addressOf, createLimits } = await import('../server/cloud/limits.mjs');
 const { claimFolder, openStore, plainEmail } = await import('../server/cloud/store.mjs');
 const { signFile } = await import('../server/files.mjs');
 const { storage } = await import('../server/storage.mjs');
@@ -335,6 +335,14 @@ describe('two people at once', () => {
     assert.equal(part.body.toString(), `of ${one.idOf('ben@example.com').slice(0, 6)}`);
   });
 
+  test('the process of a person is started with nothing that opens files or itself to others', async () => {
+    const { flags, has } = (await ana.api('GET', '/api/test/node?has=node:sqlite&has=node:fs')).body;
+    assert.deepEqual(has, ['node:fs'], 'what does not heed --permission is not there');
+    assert.ok(flags.includes('--permission'), flags.join(' '));
+    // A flag that Node does not know ends it as it starts, so only the ones that this one says it knows are given.
+    for (const flag of ['--no-experimental-sqlite', '--disable-sigusr1']) assert.equal(flags.includes(flag), process.allowedNodeEnvironmentFlags.has(flag));
+  });
+
   test('a process opens its own folder and this package, and nothing else', async () => {
     const [mine, other] = ['ana@example.com', 'ben@example.com'].map((email) => one.people.folderOf(one.idOf(email)));
     const read = async (path, list = '') => (await ana.api('GET', `/api/test/read?path=${encodeURIComponent(path)}${list}`)).body;
@@ -576,7 +584,8 @@ describe('one process a person', () => {
 
 describe('signing in', () => {
   let one;
-  before(async () => (one = await gateway()));
+  // All of these come from one place, and more often than anybody does.
+  before(async () => (one = await gateway({ limits: { ...LIMITS, sign_in: { most: 60, seconds: 600 } } })));
 
   /** To Upload-Post and back as somebody, without coming in: the address it sends the browser to. */
   async function comeBack(guest, as, path = '/auth/upload-post', url = one.url) {
@@ -659,11 +668,17 @@ describe('signing in', () => {
     assert.match(text, /You started in another browser/);
     assert.match(text, /href="&#47;auth&#47;upload-post"|href="\/auth\/upload-post"/);
     assert.equal(one.idOf('ben@example.com'), undefined);
-    assert.equal((await guest.ask('GET', back)).status, 302);
+    // It was used up there, so whoever began has to begin again.
+    const used = await guest.ask('GET', back);
+    assert.equal(used.status, 400);
+    assert.match(await used.text(), /This sign-in is over/);
+    assert.equal(one.idOf('ben@example.com'), undefined);
+    const mine = await comeBack(guest, 'ben');
+    assert.equal((await guest.ask('GET', mine)).status, 302);
     assert.ok(one.idOf('ben@example.com'));
     // Loaded again, it goes to the dashboard for whoever is in, and says it is over to anybody else.
-    assert.equal((await guest.ask('GET', back)).headers.get('location'), '/');
-    const late = await one.visitor().ask('GET', back);
+    assert.equal((await guest.ask('GET', mine)).headers.get('location'), '/');
+    const late = await one.visitor().ask('GET', mine);
     assert.equal(late.status, 400);
     assert.match(await late.text(), /This sign-in is over/);
     assert.equal((await one.visitor().ask('GET', '/auth/upload-post/callback?state=made-up&code=made-up')).status, 400);
@@ -731,9 +746,28 @@ describe('signing in', () => {
     const dan = await small.visitor().signIn('dan');
     assert.notEqual((await dan.api('GET', '/api/state')).body.person, id);
     assert.equal(small.store.get(id).email, 'cleo.new@example.com', 'her record follows her');
-    assert.equal((await cleo.api('GET', '/api/state')).body.person, id);
+    assert.equal((await cleo.api('GET', '/api/state')).status, 401, 'and she signs in again');
     const back = await small.visitor().signIn('cleo');
     assert.equal((await back.api('GET', '/api/state')).body.person, id);
+    await shut(small);
+  });
+
+  test('nobody comes into what is of another because the process of that one says it is theirs', async () => {
+    world.person({ id: 'kim', email: 'kim@example.com' });
+    const small = await gateway();
+    const kim = await small.visitor().signIn('kim');
+    const id = small.idOf('kim@example.com');
+    await kim.api('PUT', '/api/test/now', { who: 'lea@example.com' });
+    await small.visitor().signIn('kim');
+    assert.equal(small.store.get(id).email, 'kim@example.com');
+    world.person({ id: 'lea', email: 'lea@example.com' });
+    // Not in another browser, nor in the one where the other was.
+    for (const browser of [small.visitor(), kim]) {
+      const lea = await browser.signIn('lea');
+      const { person, email } = (await lea.api('GET', '/api/state')).body;
+      assert.notEqual(person, id);
+      assert.equal(email, 'lea@example.com');
+    }
     await shut(small);
   });
 
@@ -774,17 +808,24 @@ describe('signing in', () => {
     const small = await gateway({ env: { OPENADSTUDIO_ALLOW: 'gus@example.com, gus.new@example.com, ben@example.com, no@example.com' } });
     const [gus] = [await small.visitor().signIn('gus'), await small.visitor().signIn('ben')];
     const id = small.idOf('gus@example.com');
-    const says = (email) => gus.api('PUT', '/api/test/now', { email_now: email });
+    // As it does once at each start: what the process says of itself, and what Upload-Post says.
+    const says = async (said, email = said, browser = gus) => {
+      world.person({ id: 'gus', email });
+      await small.people.stop(id);
+      await browser.api('PUT', '/api/test/now', { email_now: said });
+      await pause(150);
+    };
+    await says('gus.new@example.com', 'gus@example.com');
+    assert.equal(small.store.get(id).email, 'gus@example.com', 'a process is not believed by its word: only Upload-Post says it');
+    await gus.api('PUT', '/api/test/now', { who: 'gus.new@example.com' });
     await says('Gus.New@example.com');
     await until(() => small.store.get(id).email === 'gus.new@example.com');
     world.person({ id: 'gus', email: 'gus.new@example.com' });
-    await gus.api('PUT', '/api/test/now', { who: 'gus.new@example.com' });
     // From any browser now, with nothing asked.
     const other = await small.visitor().signIn('gus');
     assert.equal((await other.api('GET', '/api/state')).body.person, id);
-    await says('ben@example.com');
-    await says('nobody.on.the.list@example.com');
-    await pause(100);
+    await says('ben@example.com', 'ben@example.com', other);
+    await says('nobody.on.the.list@example.com', 'nobody.on.the.list@example.com', other);
     assert.equal(small.store.get(id).email, 'gus.new@example.com');
     await shut(small);
   });
@@ -792,7 +833,7 @@ describe('signing in', () => {
   test('somebody who comes in and has nothing here goes straight on, and gets back what they had under another email when they ask', async () => {
     world.person({ id: 'hal', email: 'hal@example.com' });
     world.person({ id: 'ivy', email: 'ivy@example.com' });
-    const small = await gateway();
+    const small = await gateway({ times: { email: 300 } });
     const [hal] = [await small.visitor().signIn('hal'), await small.visitor().signIn('ivy')];
     const [id, ivys] = [small.idOf('hal@example.com'), small.idOf('ivy@example.com')];
     // The usual way there: out, another email at Upload-Post, and in again.
@@ -837,7 +878,7 @@ describe('signing in', () => {
     assert.deepEqual([got.status, got.to], [302, '/']);
     await hal.open();
     assert.equal((await hal.api('GET', '/api/state')).body.person, id, 'what they had');
-    assert.deepEqual([small.store.get(id).email, small.store.get(id).agents.length], ['hal.new@example.com', 1]);
+    assert.deepEqual([small.store.get(id).email, small.store.get(id).agents.length], ['hal.new@example.com', 0]);
     assert.equal(small.store.get(fresh), null);
     assert.equal(existsSync(join(small.data, 'people', fresh)), false);
     assert.equal(small.store.get(ivys).email, 'ivy@example.com');
@@ -1005,12 +1046,14 @@ describe('limits, agents, the helper and the files', () => {
     for (const name of ['cookie', 'x-openads-private']) assert.equal(headers[name], undefined);
     assert.equal((await ask(ticket, '/helper/../api/private/who')).status, 404);
     assert.equal((await ask(ticket, '/api/state')).status, 401, 'a ticket opens the helper\'s routes alone');
-    for (const bad of [null, 'x', `${'0'.repeat(12)}-0123456789abcdefghjk`]) {
+    const made = `${'0'.repeat(12)}-0123456789abcdefghjk`;
+    for (const bad of [null, 'x', made, made, made]) {
       const answer = await ask(bad);
       assert.equal(answer.status, 410);
       assert.match(JSON.parse(answer.text).error, /ticket is over/);
     }
-    assert.equal((await ask('x')).status, 429);
+    assert.equal((await ask(made)).status, 429);
+    assert.equal((await ask(null)).status, 410, 'with no ticket nothing was tried, so nothing is counted');
     assert.equal((await ask(ticket)).status, 404, 'a good one is not held back for the others');
     await shut(one);
   });
@@ -1052,6 +1095,35 @@ describe('limits, agents, the helper and the files', () => {
     // Somebody who may not come in any more has no files to give either.
     one.store.change(id, (account) => (account.blocked = true));
     assert.equal((await ask(sign({}))).status, 403);
+    await shut(one);
+  });
+
+  test('whoever stops reading a file halfway is cut, and nobody has to be woken for it', async () => {
+    const one = await gateway({ times: { half: 200 } });
+    await one.visitor().signIn('ana');
+    const id = one.idOf('ana@example.com');
+    const folder = one.people.folderOf(id);
+    mkdirSync(join(folder, 'workspaces/default/creative/out'), { recursive: true });
+    writeFileSync(join(folder, 'workspaces/default/creative/out/dinner.mp4'), Buffer.alloc(24 * 1024 * 1024));
+    const path = `/files/${signFile({ p: id, m: 'GET', e: Date.now() + 60_000, t: 'video/mp4', f: 'workspaces/default/creative/out/dinner.mp4' }, one.keys.files(id))}`;
+    // It asks for the video and never reads a byte of it.
+    const reader = http.get({ host: '127.0.0.1', port: one.port, path, agent: false });
+    reader.on('error', () => {});
+    reader.on('response', (answer) => answer.on('error', () => {}));
+    await until(() => one.lines.some((line) => / GET \/files\/… 200 cut /.test(line)));
+    reader.destroy();
+    // Whoever reads it slowly, but reads it, has it whole.
+    const slow = await new Promise((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port: one.port, path, agent: false }, async (answer) => {
+        let bytes = 0;
+        for await (const chunk of answer) {
+          if (bytes % (4 * 1024 * 1024) < chunk.length) await pause(60);
+          bytes += chunk.length;
+        }
+        resolve(bytes);
+      }).on('error', reject);
+    });
+    assert.equal(slow, 24 * 1024 * 1024);
     await shut(one);
   });
 

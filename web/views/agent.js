@@ -112,15 +112,16 @@ export const copyLines = (tone = 'primary') => button('Copy the three lines', ()
 // ------------------------------------------------------- what the computer lacks
 
 // As the helper's own doctor says it to the agent (server/helper/doctor.mjs commandsFor), by the system the helper says it
-// is on. Homebrew would build ffmpeg for an hour on a Mac with an Intel processor, and no ready-made one hears words there.
+// is on. For a Mac with an Intel processor only the doctor says it, because the command carries what its files are checked
+// against; and no ready-made ffmpeg hears words there.
 const INTEL = 'macOS on Intel';
 const FFMPEG = {
   macOS: 'brew install ffmpeg-full',
-  [INTEL]: 'mkdir -p ~/.openadstudio/bin && cd ~/.openadstudio/bin && for p in ffmpeg ffprobe; do curl -fL -o $p.zip https://evermeet.cx/ffmpeg/$p-9.1.zip && unzip -o $p.zip && rm $p.zip; done',
+  [INTEL]: null,
   Windows: 'winget install --id Gyan.FFmpeg --exact',
   Linux: 'sudo apt install ffmpeg',
 };
-const HEARS = { ...FFMPEG, [INTEL]: null, Linux: 'brew install ffmpeg-full' };
+const HEARS = { ...FFMPEG, Linux: 'brew install ffmpeg-full' };
 const CHROME = { macOS: 'brew install --cask google-chrome', [INTEL]: 'brew install --cask google-chrome', Windows: 'winget install --id Google.Chrome --exact', Linux: null };
 
 /** Whether `have` is an older version than `least`: "0.9.2" and "0.10.0". */

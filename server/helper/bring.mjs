@@ -1,13 +1,15 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { businessesIn, listed, partsOf, whatIsIn } from '../brought.mjs';
-import { home } from '../config.mjs';
-import { SENT } from '../files.mjs';
+import { businessesIn, filmsAtFal, listed, partsOf, whatIsIn } from '../brought.mjs';
+import { FAL_MCP, home } from '../config.mjs';
+import { FAL_FILES } from '../fal.mjs';
+import { SENT, headOf, safeAddress } from '../files.mjs';
 import { moveFile } from '../held.mjs';
 import { runningPanel } from '../instance.mjs';
+import { mp4Facts } from '../media.mjs';
 import { UserError } from '../workspace.mjs';
-import { Over, sendFiles } from './client.mjs';
+import { Over, bringFile, sendFiles } from './client.mjs';
 
 /**
  * Brings a business of the OpenAdStudio that runs on this computer to theirs on the web (docs/web.md, "Bringing a business"),
@@ -51,6 +53,31 @@ function groups(list, { count, most, size }) {
   return out;
 }
 
+/**
+ * Brings from fal the films that are paid for and never got here, into the folder of their business, as the OpenAdStudio of
+ * this computer would. Where fal keeps them does not go to the web (brought.mjs asWritten): left behind, one would be paid
+ * for twice. When one cannot be brought that is said before anything moves, and nothing does.
+ */
+async function bringFilms(one, { emit, signal }) {
+  const failed = [];
+  for (const { hook, url, file } of filmsAtFal(one)) {
+    emit(`Bringing the film of “${hook}”, which is paid for and still at fal.`);
+    const part = `${file}.at-fal`;
+    try {
+      if (!safeAddress(url, { beside: FAL_MCP, hosts: FAL_FILES })) throw new UserError('its address is not one of fal');
+      await bringFile({ url }, part, { signal, most: SENT.most, tries: 2 });
+      if (!mp4Facts(headOf(part))) throw new UserError('what came is not a film');
+      renameSync(part, file);
+    } catch (error) {
+      signal?.throwIfAborted();
+      failed.push(`“${hook}” (${error.reason ?? String(error.message).replace(/\.$/, '')})`);
+    } finally {
+      rmSync(part, { force: true });
+    }
+  }
+  if (failed.length) throw new UserError(`“${one.name}” was not brought, and nothing of it has left this computer. ${failed.length === 1 ? 'A film of it is' : 'Films of it are'} paid for and still at fal, and could not be brought here first: ${listed(failed)}. Call begin again with the same ticket in a while. If it goes on, tell them: without ${failed.length === 1 ? 'it' : 'them'} the business can go all the same, and on the web ${failed.length === 1 ? 'that scene has' : 'those scenes have'} to be filmed, and paid for, again. Only if they say so, begin with the same ticket and "without_films": true.`);
+}
+
 /** Puts the folder of a business that is on the web now out of the way of the OpenAdStudio of this computer. Answers where it is. */
 function putAside({ id, dir }) {
   const to = join(HERE, 'moved', `${id}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}`);
@@ -59,7 +86,7 @@ function putAside({ id, dir }) {
   return to;
 }
 
-export async function bringBusiness({ client, emit, signal }, { business: wanted = null } = {}) {
+export async function bringBusiness({ client, emit, signal }, { business: wanted = null, withoutFilms = false } = {}) {
   const all = businessesIn(HERE);
   if (!all.length) {
     // Nothing the agent does here changes that, so the work ends: left open, their page would say for half an hour that it goes on.
@@ -69,6 +96,7 @@ export async function bringBusiness({ client, emit, signal }, { business: wanted
   }
   const one = chosen(all, wanted);
   await mustBeClosed();
+  if (!withoutFilms) await bringFilms(one, { emit, signal });
   const parts = partsOf(one, { most: SENT.most, text: AT_ONCE.text });
   const texts = Object.entries(parts.texts);
   const bytes = parts.files.reduce((sum, file) => sum + file.bytes, 0);

@@ -7,7 +7,7 @@
 import { existsSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import { listed } from '../brought.mjs';
+import { FOLDERS, TEXTS, asWritten, listed } from '../brought.mjs';
 import { ensureDir, home, readJson, writeJson } from '../config.mjs';
 import { dropFolder, room, sizeOf, takeUpload } from '../files.mjs';
 import { optionsThere, recordsThere } from '../elsewhere.mjs';
@@ -97,8 +97,31 @@ export const putFile = (into, path, upload) => takeUpload(upload, placeOf(into, 
 export function putText(into, path, text) {
   const file = placeOf(into, path);
   ensureDir(dirname(file));
-  writeFileSync(`${file}.part`, text, { mode: 0o600 });
+  writeFileSync(`${file}.part`, asWritten(path, text), { mode: 0o600 });
   renameSync(`${file}.part`, file);
+}
+
+/** The texts of it that are there already, by their path. */
+export const textsIn = (into) =>
+  FOLDERS.flatMap((folder) => {
+    const dir = join(folderOf(into), folder);
+    return existsSync(dir) ? readdirSync(dir).map((name) => (folder ? `${folder}/${name}` : name)) : [];
+  }).filter((path) => TEXTS.some((is) => is.test(path)));
+
+/** What is written of ads: the ones on file, the ones before them and the ones on other networks. */
+const ADS = /^launch\/.+\.json$/;
+/**
+ * The text of ads that came from a computer, with the mark that says so over whatever the file said, or null for any other
+ * file. What it says of them (the page, the words, the currency, who they are of) was written there, and from here nobody
+ * can tell whether it is what the network has: so they are never turned on nor given money from here (launch.mjs
+ * notFromHere). When they were last read and turned off goes too: from here nobody did either, and what the network says
+ * is believed after it.
+ */
+export function asBrought(path, value) {
+  if (!ADS.test(path)) return null;
+  const is = (one) => Boolean(one) && typeof one === 'object' && !Array.isArray(one);
+  const ads = is(value?.ads) ? { ads: Object.fromEntries(Object.entries(value.ads).map(([id, ad]) => [id, is(ad) ? { ...ad, off_at: undefined, said_at: undefined } : ad])) } : {};
+  return JSON.stringify({ ...value, ...ads, checked_at: undefined, brought: true });
 }
 
 /** Whether the last of a business is of the one that was announced: a ticket brings one. */

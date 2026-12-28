@@ -3,7 +3,7 @@ import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { called, countriesSaid, filmPlan, lastDayOf, launchSettings, maybeOut, moneyOf, nameOf, short, whereOf } from './agent.mjs';
-import { filmsAreIn } from './cloud/routes.mjs';
+import { filmsAreIn, siteBefore } from './cloud/routes.mjs';
 import { cloud, currentWorkspace, getSecret, home, readJson, readSettings, writeJson } from './config.mjs';
 import { countedBy, kindOf } from './conversions.mjs';
 import { isHeard, readConversion } from './counting.mjs';
@@ -15,6 +15,7 @@ import { falOAuth } from './oauth.mjs';
 import { panelState, startDrafts, stopPanel } from './panel.mjs';
 import { busyRun, startRun } from './runs.mjs';
 import { isActed, takeKey } from './script.mjs';
+import { siteOf } from './site.mjs';
 import * as studio from './studio.mjs';
 import { creativeState, draftFile, readPlan, versionHash, videoFile } from './studio.mjs';
 import { UserError, readInputs, workspaceDir } from './workspace.mjs';
@@ -40,6 +41,8 @@ export const ASK_MS = 30 * 60_000;
 const GUEST_MS = 24 * 3_600_000;
 /** Of the questions that are over, how many are remembered, and for how long, for the agent that asked them. */
 const OVER = { most: 60, ms: 24 * 3_600_000 };
+/** Questions a business may have waiting at once. More than somebody reads one by one is a yes given without reading. */
+const MOST_OPEN = 5;
 /** How long an agent waits for a sketch before it is told to come back: Codex stops a tool after 60 seconds. */
 const SKETCH_S = 40;
 
@@ -48,12 +51,19 @@ const KINDS = ['film', 'turn_on', 'turn_on_all', 'add_ad', 'publish'];
 /** The ones a run does, and there is one run at a time. */
 const RUNS = ['film', 'add_ad', 'publish'];
 const open = new Map();
-/** What the owner said no to, by workspace: `{ what, hooks, at }`. An agent does not offer it again that day (agent.mjs nextFor). */
+/**
+ * What the owner said no to, by workspace: `{ what, hooks, at }`, and `thing` and `amount` when it was said on the page. An
+ * agent does not offer it again that day (agent.mjs nextFor), and what was refused on the page is not asked again for half
+ * an hour (`mayAsk`). A terminal may say no by itself when nobody is at it, so its no holds nothing back.
+ */
 const refusals = new Map();
-export function refusedToday(ws = currentWorkspace()) {
+const isToday = (item) => new Date(item.at).toDateString() === new Date().toDateString();
+const isRecent = (item) => Date.now() - Date.parse(item.at) < ASK_MS;
+function refused(ws) {
   recall();
-  return (refusals.get(ws) ?? []).filter((item) => new Date(item.at).toDateString() === new Date().toDateString());
+  return (refusals.get(ws) ?? []).filter((item) => isToday(item) || isRecent(item));
 }
+export const refusedToday = (ws = currentWorkspace()) => refused(ws).filter(isToday);
 
 /** How each question of the last hours ended, by its id: `{ id, what, title, answer, text, run, next, at }`. Only in the web version. */
 const over = new Map();
@@ -74,7 +84,7 @@ function recall() {
 /** A question that was being acted on when the process ended was not answered yet: it goes before anything is done. */
 function remember() {
   if (!cloud()) return;
-  writeJson(written(), { open: [...open.values()].map(({ acting: _, ...ask }) => ask), over: [...over.values()], refusals: Object.fromEntries([...refusals.keys()].map((ws) => [ws, refusedToday(ws)])) });
+  writeJson(written(), { open: [...open.values()].map(({ acting: _, ...ask }) => ask), over: [...over.values()], refusals: Object.fromEntries([...refusals.keys()].map((ws) => [ws, refused(ws)])) });
 }
 
 /** Writes down what came of a question, for whoever asked it. `answer`: yes, no, or gone when nobody gave one, `late` when its half hour went by. */
@@ -186,8 +196,23 @@ function adsAtWork() {
 
 /** Facts of a question, one a line: a terminal cuts a long line at its edge, and what starts by itself was behind the cut. */
 const facts = (...items) => items.flat().filter(Boolean).join('\n');
+/**
+ * The page an ad opens: its site first, whole however long it is, and apart from the rest, which can be written to look
+ * like another site. One that is not the business's own is said to be another.
+ */
+function opens(page, ws) {
+  const { host, pathname, search, hash } = new URL(page);
+  const [site, own] = [siteOf(page), siteOf(readInputs(ws)?.url)];
+  const rest = `${pathname}${search}${hash}`;
+  return `Page: ${host}${own && site !== own && !site.endsWith(`.${own}`) ? ', which is not the site of this business' : ''}${rest === '/' ? '' : `, at ${short(rest, 120)}`}`;
+}
+/** What `opens` goes by, when an agent changed it lately: a page of its own would else read as theirs. */
+function moved(ws) {
+  const [was, is] = [cloud() ? siteOf(siteBefore(ws)) : null, siteOf(readInputs(ws)?.url)];
+  return was && was !== is && `An agent changed the site of this business in the last 7 days: it was ${was}, and now it is ${is}.`;
+}
 /** Where the money of an ad goes: who sees it, the page it sends them to and what it says. */
-const goes = ({ shown_in, page, text }) => [shown_in && `Shown in ${shown_in}.`, page && `Page: ${short(page, 200)}`, text && `Text: ${called(short(text, 120))}`];
+const goes = ({ shown_in, page, text }, ws) => [shown_in && `Shown in ${shown_in}.`, page && opens(page, ws), page && moved(ws), text && `Text: ${called(short(text, 120))}`];
 
 /** The clock of an ad account, as people say it: its days are not everybody's. */
 const clockOf = (zone) => (!zone || /^(?:etc\/)?(?:utc|gmt)$/i.test(zone) ? 'UTC time' : `the clock of ${zone.split('/').at(-1).replace(/_/g, ' ')}`);
@@ -218,7 +243,8 @@ async function priceThere(spec, ws) {
         `It starts by itself as soon as ${name} takes it.`,
         `It comes out from ${handle ? `@${short(handle, 60)}` : `your ${name} account`}, only as an ad.${network === 'pinterest' ? ' Pinterest marks it as made with AI.' : ''}`,
         `Shown in ${countriesSaid(offer.countries)}.`,
-        `Page: ${short(offer.page, 200)}`,
+        opens(offer.page, ws),
+        moved(ws),
         `Text: ${called(short(offer.text, 900))}`,
         offer.notice && `It ends with ${called(short(offer.notice, 80))}`,
         offer.title && `${network === 'x' ? 'Its card says' : 'Title:'} ${called(short(offer.title, 120))}`,
@@ -244,7 +270,7 @@ async function priceThere(spec, ws) {
     what: running ? 'more_days' : 'turn_on',
     hooks: [spec.hook],
     title: running ? `Give ${said} ${plural(offer.days, 'more day')}` : `Turn on ${said}`,
-    line: facts(`${moneyOf(offer.daily, offer.currency)} a day${offer.days && !running ? ` for ${plural(offer.days, 'day')}` : ''}, until ${until(record.account, offer.ends_at)} by ${clockOf(record.account.timezone)}.`, goes(whereOf(record, spec.hook))),
+    line: facts(`${moneyOf(offer.daily, offer.currency)} a day${offer.days && !running ? ` for ${plural(offer.days, 'day')}` : ''}, until ${until(record.account, offer.ends_at)} by ${clockOf(record.account.timezone)}.`, goes(whereOf(record, spec.hook), ws)),
     amount: offer.amount,
     currency: offer.currency,
     yes: spend(offer.amount, offer.currency),
@@ -272,6 +298,8 @@ async function price(spec, ws) {
   // Upload-Post may take a while to answer, and another video may come meanwhile: what the yes is to is read after it.
   // What was missing at Upload-Post may have been put right a moment ago, in another tab.
   const options = spec.what === 'publish' ? await ads.launchOptions({ refresh: Boolean(cloud()) && ads.barredFromAds(readSettings().upload_post).length > 0 }) : null;
+  // And how the ads stand that a new campaign would put away: asked for first, so what follows goes by what TikTok says.
+  const unread = spec.what === 'publish' ? await ads.lookBefore({ ws }) : null;
   const creative = await creativeState(ws);
   const launch = await ads.launchState(ws, creative);
   const state = { creative, launch };
@@ -279,10 +307,11 @@ async function price(spec, ws) {
   const made = ads.readLaunch(ws);
   const spend = (amount, currency) => `Yes, spend up to ${moneyOf(amount, currency)}`;
   const videoOf = (hook) => creative.videos.find((video) => video.hook === hook && video.current);
-  // On the web a video is sent from their computer, and another of the same scene may come after it: the yes is to that very file.
-  const sealOf = (hook) => [videoOf(hook)?.version_hash ?? null, ...(cloud() ? [videoOf(hook)?.sha256 ?? null] : [])];
-  // And the work that begins with the yes is told which one, because it looks again before anything leaves.
-  const seenOf = (hooks) => Object.fromEntries(hooks.filter((hook) => cloud() && videoOf(hook)?.sha256).map((hook) => [hook, videoOf(hook).sha256]));
+  // On the web a video is sent from their computer, and another of the same scene, or another cover, may come after it: the yes is to those very files.
+  const sealOf = (hook) => [videoOf(hook)?.version_hash ?? null, ...(cloud() ? [videoOf(hook)?.sha256 ?? null, videoOf(hook)?.cover ?? null] : [])];
+  // And the work that begins with the yes is told which ones, because it looks again before anything leaves.
+  const hashes = (hooks, key) => Object.fromEntries(hooks.filter((hook) => cloud() && videoOf(hook)?.[key]).map((hook) => [hook, videoOf(hook)[key]]));
+  const seenOf = (hooks) => ({ seen: hashes(hooks, 'sha256'), covers: hashes(hooks, 'cover') });
 
   if (spec.what === 'film') {
     const work = filmPlan(creative, spec.hooks);
@@ -348,13 +377,17 @@ async function price(spec, ws) {
     const beside = settings.hooks.filter((hook) => launch.add?.[hook]);
     if (standing.some((one) => ['running', 'scheduled', 'review', 'broke'].includes(one))) throw new UserError(`Ads are on, and a new campaign would put them away. ${beside.length ? `${names(beside.map(name))} can go beside them: add_ad {"scene":"${beside[0]}"}.` : 'It can be prepared once their days are over, or once the owner wants them off.'}`);
     if (beside.length === settings.hooks.length && Object.keys(spec.launch).every((key) => ['scenes', 'daily_budget', 'days'].includes(key))) throw new UserError(`${names(beside.map(name))} can go beside the ads that ran, which stay as they are: add_ad {"scene":"${beside[0]}"}. A new campaign puts them away: for one, say its countries too.`);
-    const other = Boolean(there) && ((standing.length > 0 && standing.every((one) => ['over', 'rejected'].includes(one))) || differs(spec.launch, settings, there.settings) || (since && ['signups', 'results'].includes(spec.launch.goal)));
+    // Ones that came from a computer are never gone on with (launch.mjs notFromHere): these go in a new campaign.
+    const other = Boolean(there) && (Boolean(there.brought) || (standing.length > 0 && standing.every((one) => ['over', 'rejected'].includes(one))) || differs(spec.launch, settings, there.settings) || (since && ['signups', 'results'].includes(spec.launch.goal)));
     if (other && since) ({ wanted, currency, settings, counts } = settle(business));
     // The same that stops it halfway (launch.mjs mustBeHeard), with what to do about it.
     if (settings.goal === 'signups' && counts.kind !== 'signup' && (!there || other) && !isHeard(options.pixels?.find((pixel) => pixel.id === settings.pixel_id), business)) throw new UserError(`TikTok has not heard a ${counts.one} from their site yet, so it cannot look for ${counts.many}. Call: conversion {"action":"see"}. It says what is missing. Until then the ads can look for clicks, if they want: launch {"goal":"clicks"}`);
     if (there && !other && !['failed', 'preparing'].includes(there.status)) return { free: true, act: async () => ({ text: `That is on TikTok already, just as asked, and off: nothing was changed. ${there.live_since ? 'turn_on with one of its ads turns that one on again.' : 'turn_on asks the owner whether to turn it on.'}` }) };
 
     const before = (other || launch.stale) && Object.keys(made?.ads ?? {}).length > 0;
+    if (before && unread && !unread.go) throw new UserError(unread.why);
+    // Only of what was read it is said that it spends nothing.
+    const away = before && (unread ? 'The ads made before are put away. They were off when they were last read here, and TikTok did not say now how they stand.' : 'The ads made before are put away and spend nothing.');
     const act = async (yes = null) => {
       // One that TikTok rejected may still pass its review: put away, it has to be off there too.
       if (other && made.status === 'live') await ads.pause({ ws });
@@ -369,15 +402,16 @@ async function price(spec, ws) {
       });
       const text = [
         `Being prepared on TikTok, paused: ${names(settings.hooks.map(name))}, ${moneyOf(settings.daily_budget, currency)} a day for ${plural(settings.days, 'day')} in ${countriesSaid(settings.countries)}, looking for ${settings.goal === 'signups' ? counts.many : 'clicks'}, to ${settings.landing_url}${settings.ad_text ? `, saying ${called(settings.ad_text)}` : '.'}`,
-        before && 'The ads made before are put away and spend nothing.',
+        away,
         settings.goal === 'signups' && !counts.tried && `OpenAdStudio has not made ads that look for ${counts.many} before, so TikTok has the last word: if it refuses something, wait says what, and it costs nothing.`,
         !settings.pixel_id && `Nobody will count their ${counts.many}, because the ad account has no pixel: the owner can count them and say how many (${counts.kind === 'signup' ? 'signups' : 'conversion, with action count'}).`,
       ];
       return { run, text: text.filter(Boolean).join(' ') };
     };
     // Posts of this same launch that are out already, on this same profile, are not published again (launch.mjs prepare).
-    const mine = Boolean(made) && !launch.stale && made.settings?.profile === settings.profile;
-    const older = Boolean(made) && launch.stale && made.settings?.profile === settings.profile;
+    const gone = launch.stale || Boolean(made?.brought);
+    const mine = Boolean(made) && !gone && made.settings?.profile === settings.profile;
+    const older = Boolean(made) && gone && made.settings?.profile === settings.profile;
     const out = mine ? (made.posts ?? {}) : {};
     const posts = settings.mode === 'post' ? settings.hooks.filter((hook) => !(out[hook]?.state === 'published' && (!other || out[hook].item_id))) : [];
     if (!posts.length) return { free: true, act: () => act() };
@@ -390,19 +424,21 @@ async function price(spec, ws) {
       line: facts(
         `${names(posts.map(name))}.`,
         `Anybody can see ${it} there.`,
-        `Text: ${called(short(launch.plan.caption, 300))}`,
+        // Whole: it is what the yes is to, and what comes out in their name cannot be read afterwards.
+        `Text: ${called(short(launch.plan.caption, Infinity))}`,
         mine && maybeOut(made) && 'The last try was cut off, so it may be out already: look at the profile first.',
         // Made again since, it is another video: the one of before is not taken down for it.
         older && (maybeOut(made) ? 'The video of the last try may be public already: look at the profile first.' : Object.values(made.posts ?? {}).some((post) => post.state === 'published') && 'The video published before stays on the profile. If they do not want both, they delete it in the TikTok app.'),
         `The ads made with ${it} stay paused: nothing is spent. They look for clicks, not for ${counts.many}.`,
-        before && 'The ads made before are put away and spend nothing.'
+        away,
+        moved(ws)
       ),
       amount: posts.length,
       currency: null,
       yes: `Yes, publish ${posts.length}`,
       exactly: JSON.stringify([settings.profile, launch.plan.caption, posts.flatMap(sealOf)]),
       show: posts.map((hook) => videoFile(hook, ws)),
-      act: () => act({ seen: seenOf(posts), caption: String(launch.plan.caption ?? '') }),
+      act: () => act({ ...seenOf(posts), caption: String(launch.plan.caption ?? '') }),
     };
   }
 
@@ -420,7 +456,7 @@ async function price(spec, ws) {
       what: 'turn_on_all',
       title: count === 1 ? `Turn on ${name(offer.hooks[0])}` : `Turn on your ${count} ads`,
       hooks: offer.hooks,
-      line: facts(count > 1 && `${names(offer.hooks.map(name))}.`, `${a(offer)}${count === 1 ? '' : ' in all'}, ${apart ? 'the last one ' : ''}until ${lastDayOf(made, offer.ends_at)}.`, [...new Set(offer.hooks.flatMap((hook) => goes(whereOf(made, hook))))]),
+      line: facts(count > 1 && `${names(offer.hooks.map(name))}.`, `${a(offer)}${count === 1 ? '' : ' in all'}, ${apart ? 'the last one ' : ''}until ${lastDayOf(made, offer.ends_at)}.`, [...new Set(offer.hooks.flatMap((hook) => goes(whereOf(made, hook), ws)))]),
       amount: offer.amount,
       currency: offer.currency,
       yes: spend(offer.amount, offer.currency),
@@ -434,20 +470,21 @@ async function price(spec, ws) {
   if (spec.what === 'add_ad') {
     if (!launch.waiting.includes(spec.hook) && !made.adding?.[spec.hook]) throw new UserError(`${name(spec.hook)} cannot be put beside the ads: it has to be a finished video that is not one of them yet.`);
     const offer = ads.offerAdd({ launch: made, hook: spec.hook, ...(spec.days ? { days: spec.days } : {}), ...(spec.daily ? { daily: spec.daily } : {}) });
-    // It says what the plan of its video says now or, made already by a try that stopped halfway, what it was made with (launch.mjs addAd).
-    const now = launch.add?.[spec.hook];
-    const says = made.ads[spec.hook] && !now ? whereOf(made, spec.hook) : { shown_in: countriesSaid(made.settings.countries), page: ads.pageOf(now?.page ?? made.settings.landing_url), text: now?.text ?? made.settings.ad_text };
+    const video = creative.videos.find((item) => item.current && item.hook === spec.hook);
+    if (!video) throw new UserError(`${name(spec.hook)} has no finished video of its scene as it is now. Finish it first.`);
+    // What is said here goes with the yes: the ad that is made, or turned on, says that and opens that, or nothing is done (launch.mjs addAd).
+    const says = ads.saysBeside(made, video, creative.plan);
     return {
       what: 'add_ad',
       title: `Add ${name(spec.hook)} to your ads`,
       hooks: [spec.hook],
-      line: facts(`${a(offer)} for ${plural(offer.days, 'day')}, until ${lastDayOf(made, offer.ends_at)}.`, 'It starts by itself as soon as it is on TikTok.', goes(says)),
+      line: facts(`${a(offer)} for ${plural(offer.days, 'day')}, until ${lastDayOf(made, offer.ends_at)}.`, 'It starts by itself as soon as it is on TikTok.', goes({ shown_in: countriesSaid(made.settings.countries), page: ads.pageOf(says.page), text: says.text }, ws)),
       amount: offer.amount,
       currency: offer.currency,
       yes: spend(offer.amount, offer.currency),
-      exactly: JSON.stringify([id, now?.text ?? null, now?.page ?? null, ...sealOf(spec.hook)]),
+      exactly: JSON.stringify([id, says.text ?? null, says.page ?? null, ...sealOf(spec.hook)]),
       show: [videoFile(spec.hook, ws)],
-      act: () => startRun({ task: 'add-ad', options: { add: { hook: spec.hook, days: offer.days, daily: offer.daily, approved: offer.amount, launch: id, ...(now ? { text: now.text, page: now.page } : {}) }, yes: { seen: seenOf([spec.hook]) } }, onStart: () => stopPanel() }).then((run) => ({ run, text: `${name(spec.hook)} is being put on TikTok, up to ${moneyOf(offer.amount, offer.currency)}.` })),
+      act: () => startRun({ task: 'add-ad', options: { add: { hook: spec.hook, days: offer.days, daily: offer.daily, approved: offer.amount, launch: id, text: says.text, page: says.page }, yes: seenOf([spec.hook]) }, onStart: () => stopPanel() }).then((run) => ({ run, text: `${name(spec.hook)} is being put on TikTok, up to ${moneyOf(offer.amount, offer.currency)}.` })),
     };
   }
 
@@ -461,13 +498,13 @@ async function price(spec, ws) {
   const act = () => ads.turnOn({ hook: spec.hook, days, approved: offer.amount, ends_at: offer.ends_at, shown: id, ws }).then(() => ({ text: `${name(spec.hook)} is on${offer.amount ? `: up to ${moneyOf(offer.amount, offer.currency)} more` : ', with the budget of the ad beside it'}${until ? `, until ${until}` : ''}.` }));
   // Beside another that runs it spends from the same budget: nothing is added, so there is nothing to say yes to. On the
   // web an agent turns no ad on by itself, whatever it costs.
-  if (!offer.amount && cloud()) return { what: 'turn_on', title: `Turn on ${name(spec.hook)}`, hooks: [spec.hook], line: facts('It spends from the budget of the ad beside it: nothing is added.', until && `Until ${until}.`, goes(whereOf(made, spec.hook))), amount: 0, currency: null, yes: 'Yes, turn it on', exactly: id, act };
+  if (!offer.amount && cloud()) return { what: 'turn_on', title: `Turn on ${name(spec.hook)}`, hooks: [spec.hook], line: facts('It spends from the budget of the ad beside it: nothing is added.', until && `Until ${until}.`, goes(whereOf(made, spec.hook), ws)), amount: 0, currency: null, yes: 'Yes, turn it on', exactly: id, act };
   if (!offer.amount) return { free: true, act };
   return {
     what: running ? 'more_days' : 'turn_on',
     hooks: [spec.hook],
     title: running ? `Give ${name(spec.hook)} ${offer.days} more ${offer.days === 1 ? 'day' : 'days'}` : `Turn on ${name(spec.hook)}`,
-    line: facts(`${a(offer)}${offer.days && !running ? ` for ${plural(offer.days, 'day')}` : ''}${until ? `, until ${until}` : ''}.`, goes(whereOf(made, spec.hook))),
+    line: facts(`${a(offer)}${offer.days && !running ? ` for ${plural(offer.days, 'day')}` : ''}${until ? `, until ${until}` : ''}.`, goes(whereOf(made, spec.hook), ws)),
     amount: offer.amount,
     currency: offer.currency,
     yes: spend(offer.amount, offer.currency),
@@ -478,6 +515,13 @@ async function price(spec, ws) {
 
 /** Which thing a question is about: only one is open for each, whatever its days or its budget. */
 const thingOf = (spec, ws) => `${ws}:${spec.what}:${spec.network ? `${spec.network}:` : ''}${spec.hook ?? spec.hooks?.join(',') ?? ''}`;
+
+/** Whether one more question may be put to them now. Throws, in words, when it may not. `page`: a person asks for it on the page. */
+function mayAsk(spec, priced, { ws, page }) {
+  const thing = thingOf(spec, ws);
+  if (!page && refused(ws).some((item) => item.thing === thing && isRecent(item) && same(item.amount, cents(priced.amount)))) throw new UserError('They said no to this less than half an hour ago, so they are not asked again yet. If they want it after all, they do it themselves on the dashboard.');
+  if (current().filter((ask) => ask.ws === ws && ask.thing !== thing && !ask.acting).length >= MOST_OPEN) throw new UserError(`${MOST_OPEN} questions wait for an answer on the dashboard already, and no more are asked at once. Ask for this when one of them is answered.`);
+}
 
 function put(spec, priced, { ws, by, day = false }) {
   const thing = thingOf(spec, ws);
@@ -503,9 +547,9 @@ function put(spec, priced, { ws, by, day = false }) {
 /**
  * An agent wants something done. Answers `{ ask, files }`, the question now waiting for the owner and what they see before
  * it, or what was done at once when it neither pays nor publishes (`{ run, text }`: a film that only needs its finish,
- * ads prepared paused).
+ * ads prepared paused). `page`: a person asked for it on the page, and no agent.
  */
-export async function createAsk(body, { by = 'Your agent', day = false, ws = currentWorkspace() } = {}) {
+export async function createAsk(body, { by = 'Your agent', day = false, page = false, ws = currentWorkspace() } = {}) {
   const spec = askSpec(body);
   // Before the question, not after the yes.
   if (busyRun() && RUNS.includes(spec.what)) throw new UserError('Wait for the run in progress to finish, then ask for this.');
@@ -522,6 +566,7 @@ export async function createAsk(body, { by = 'Your agent', day = false, ws = cur
     priced = await price(spec, ws);
   }
   if (priced.free) return priced.act();
+  mayAsk(spec, priced, { ws, page });
   const files = (priced.show ?? []).filter(Boolean).slice(0, 3);
   // There is no disk in common on the web: what can be seen is an address.
   return { ask: put(spec, priced, { ws, by, day }), files: cloud() ? (await Promise.all(files.map((file) => linkTo(file, { steady: 600 })))).filter(Boolean) : files };
@@ -541,7 +586,7 @@ export async function answerAsk(id, { approve = false, amount = null, via = 'pag
   };
   if (approve !== true) {
     end('no');
-    refusals.set(ask.ws, [...refusedToday(ask.ws), { what: ask.spec.what, hooks: ask.spec.hooks ?? [ask.spec.network ? `${AD_NETWORKS[ask.spec.network].prefix}${ask.spec.hook}` : ask.spec.hook], at: new Date().toISOString() }]);
+    refusals.set(ask.ws, [...refused(ask.ws), { what: ask.spec.what, hooks: ask.spec.hooks ?? [ask.spec.network ? `${AD_NETWORKS[ask.spec.network].prefix}${ask.spec.hook}` : ask.spec.hook], at: new Date().toISOString(), ...(via === 'page' ? { thing: ask.thing, amount: ask.amount } : {}) }]);
     ends(ask, 'no', 'Nothing was done, and nothing was spent.');
     return { done: false, text: 'Not done. Nothing was spent.' };
   }

@@ -3,7 +3,7 @@
 // button says the most it may cost, and pressing it draws the question in its place with that amount on the yes. The
 // amounts are the server's (server/launch.mjs offerOn, offerAdd) and what is approved is exactly the one shown.
 
-import { BUSY, adName, adNow, addAd, failureText, fmtEnd, h, keptText, madeOf, netOf, plural, render, sharesWith, state, turnOnAd, yesOr } from '../core.js';
+import { BUSY, adName, adNow, addAd, failureText, fmtEnd, h, keptText, link, madeOf, netOf, plural, render, sharesWith, state, turnOnAd, yesOr } from '../core.js';
 import { ask, button, money } from '../parts.js';
 
 /** What it would cost now, or null when it cannot be done. `kind`: 'add' a video, 'on' again, or 'more' days. */
@@ -61,6 +61,20 @@ export function offerAsk(where, only = null) {
     busy: state.busy.has('run:add-ad') || state.busy.has(`on:${hook}`),
   });
 }
+
+/**
+ * For ads that were to be put away and whose network did not say how they stand (server/launch.mjs lookBefore): they look
+ * there and say that they are off. Without it one that never answers would keep them here for ever. Null for any other.
+ */
+export const unreadBox = (made, { name, manager, url, onYes, busy }) =>
+  made?.unread
+    ? h(
+        'section',
+        { class: 'note warn', 'aria-label': `Are these ads off on ${name}?` },
+        h('p', null, `${name} did not say whether these ads are off, so they were not put away. Look at them in ${manager}. If they are off there, put them away: they are not shown here after that, and a new campaign can be made.`),
+        h('div', { class: 'actions' }, link(url, `Open ${manager} ↗`, 'btn'), button('They are off, put them away', onYes, { busy }))
+      )
+    : null;
 
 /** Why the last video was not added, while that is the latest thing that happened: said beside the button that tries again. */
 export function addFailed() {

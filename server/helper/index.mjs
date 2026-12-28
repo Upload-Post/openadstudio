@@ -68,7 +68,7 @@ const safe = { readOnlyHint: false, destructiveHint: false, openWorldHint: false
 const tool = (name, description, properties, required, annotations) => ({ name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false }, annotations });
 
 export const TOOLS = [
-  tool('begin', 'Begins a piece of work with its ticket: brings its files to this computer and says where the brief is and what to do. For the finish of filmed scenes, and to bring a business of this computer, it does all of it by itself. Calling it again with the same ticket changes nothing you wrote. Free.', { ticket: TICKET, folder: text('Only when the files should go somewhere else than the folder you are in: its whole path. They go in a folder called openadstudio inside it.'), business: text('Only to bring a business from the OpenAdStudio of this computer when it has several: the id of the one they want.') }, ['ticket'], safe),
+  tool('begin', 'Begins a piece of work with its ticket: brings its files to this computer and says where the brief is and what to do. For the finish of filmed scenes, and to bring a business of this computer, it does all of it by itself. Calling it again with the same ticket changes nothing you wrote. Free.', { ticket: TICKET, folder: text('Only when the files should go somewhere else than the folder you are in: its whole path. They go in a folder called openadstudio inside it.'), business: text('Only to bring a business from the OpenAdStudio of this computer when it has several: the id of the one they want.'), without_films: { type: 'boolean', description: 'Only to bring a business, and only once they said so: without the films that fal has and that could not be brought here first. They would be paid for again.' } }, ['ticket'], safe),
   tool('check', 'After each save of creative/plan.json: draws the sketch of every scene and says what is wrong with the plan and what each scene costs to film, with the paths of the pictures to open. Free.', { ticket: TICKET }, ['ticket'], safe),
   tool('draft', 'Makes free drafts of the scenes as whole videos (the sketch, plain voices, captions, cards) and answers with their frames to look at. At most three rounds in one piece of work. It takes a while: call wait with the job. Free.', { ticket: TICKET, scenes: { type: 'array', items: { type: 'string' }, description: 'The ids of the scenes to draft, such as the ones you changed; all of them when left out.' } }, ['ticket'], safe),
   tool('send', 'Hands the finished work over to OpenAdStudio: sends the files you wrote and what is drawn from them. Answers that it is done, or what to put right.', { ticket: TICKET, reply: text('What the brief asks you to reply when you end.') }, ['ticket', 'reply'], safe),
@@ -178,7 +178,7 @@ export function toolbox({ client: who = { name: '' }, waitMs = WAIT_MS, beat = B
   }
 
   /** Brings the work and lays it out: the first half of `begin`. */
-  async function beginWork(ticket, { folder, business }, job) {
+  async function beginWork(ticket, { folder, business, withoutFilms }, job) {
     const client = await clientFor(ticket);
     const { job: item, files, prompt = {}, films = [] } = await client.job({ signal: job.signal });
     const step = STEPS[item?.task];
@@ -187,7 +187,7 @@ export function toolbox({ client: who = { name: '' }, waitMs = WAIT_MS, beat = B
 
     if (step.brings) {
       open.set(ticket, { ticket, client, task: item.task, brings: true, seen: Date.now() });
-      const said = await bringBusiness({ client, emit: job.emit, signal: job.signal }, { business });
+      const said = await bringBusiness({ client, emit: job.emit, signal: job.signal }, { business, withoutFilms });
       open.delete(ticket);
       return said;
     }
@@ -264,7 +264,7 @@ export function toolbox({ client: who = { name: '' }, waitMs = WAIT_MS, beat = B
   // ---------------------------------------------------------------- the tools
 
   const DO = {
-    begin: ({ ticket, folder, business }) => start({ key: `begin ${ticket}`, ticket, then: 'Reading what to do.', does: (job) => beginWork(ticket, { folder, business }, job) }),
+    begin: ({ ticket, folder, business, without_films: withoutFilms }) => start({ key: `begin ${ticket}`, ticket, then: 'Reading what to do.', does: (job) => beginWork(ticket, { folder, business, withoutFilms: withoutFilms === true }, job) }),
 
     check: async ({ ticket }) => {
       const work = await workOf(ticket);

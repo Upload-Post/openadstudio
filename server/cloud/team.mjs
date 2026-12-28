@@ -50,6 +50,8 @@ export const refusal = ({ role }) => (role === 'see' ? 'You can look at these ad
 const HEADER = 'x-openads-guest';
 /** The header a request of a guest goes on with. Only the gateway writes it: what a browser sends under that name stays outside. */
 export const guestHeader = (guest) => (guest ? { [HEADER]: `${guest.role} ${guest.id} ${encodeURIComponent(guest.email)}` } : {});
+/** Whether somebody is still who they were when they asked, on the same ads and with the same to do there: what `on` answered then, and what it answers now. */
+export const sameGuest = (now, then) => Boolean(now) && now.person === then.person && now.guest?.role === then.guest?.role;
 /** Who a request is of when it is of a guest: `{ role, id, email }`, or null for the owner. One that cannot be read may only look. */
 export function guestIn(req) {
   const said = req.headers[HEADER];
@@ -83,7 +85,7 @@ export function createTeam({ url, store, keys, allowed, isOpen, now = Date.now, 
   });
 
   /** Whether somebody who is not on the list of the server may come in all the same: to the ads of somebody who is, and to nothing else. */
-  const isGuest = ({ id = null, email }) => store.all().some((owner) => isOwner(owner) && teamOf(owner).some((one) => (one.person ? one.person === id || store.get(one.person)?.email === email : one.email === email && isWaiting(one, now()))));
+  const isGuest = ({ id = null, email }) => store.all().some((owner) => isOwner(owner) && teamOf(owner).some((one) => (one.person ? one.person === id || (Boolean(email) && store.get(one.person)?.email === email) : one.email === email && isWaiting(one, now()))));
 
   /**
    * On whose ads somebody is: `{ person, email, guest }`, `guest` null on their own and `{ role, id, email }` on another's.
@@ -110,6 +112,8 @@ export function createTeam({ url, store, keys, allowed, isOpen, now = Date.now, 
 
   /** Lets somebody in: `{ link, id }`, the link to send them. It is good for that email alone, once, and for a week. */
   function invite(owner, { email: said, role }) {
+    // Whoever they invite is told whose ads these are, and nobody can say it.
+    if (!owner.email) throw new Refused('OpenAdStudio does not know your email any more. Sign in again, and then invite them.');
     const email = plainEmail(typeof said === 'string' ? said.trim() : '');
     if (email.length > 320 || !/^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]+$/.test(email)) throw new Refused('Write the email they have at Upload-Post.');
     if (!ROLES.includes(role)) throw new Refused('Say what they can do.');
@@ -147,13 +151,16 @@ export function createTeam({ url, store, keys, allowed, isOpen, now = Date.now, 
     return true;
   }
 
-  /** Somebody is deleted: they are in nobody's ads any more, and nobody is in theirs. */
+  /** Nobody is in somebody's ads any more, nor invited, and what each had there ends. */
+  function empty(id) {
+    if (teamOf(store.get(id)).length) store.change(id, (next) => (next.team = []));
+    for (const account of store.all()) if (account.id !== id && (account.agents.some((agent) => agent.at === id) || account.sessions.some((session) => session.at === id))) leaves(account.id, id);
+  }
+
+  /** Somebody is deleted, or what they had goes to whoever has their email now: they are in nobody's ads any more, and nobody is in theirs. */
   function forget(id) {
-    for (const account of store.all()) {
-      if (account.id === id) continue;
-      takeOut(account.id, (one) => one.person === id);
-      if (account.agents.some((agent) => agent.at === id) || account.sessions.some((session) => session.at === id)) leaves(account.id, id);
-    }
+    empty(id);
+    for (const account of store.all()) if (account.id !== id) takeOut(account.id, (one) => one.person === id);
   }
 
   /** The invitation of a link: `{ owner, one }`, or null when there is none, it was used, taken back or is over. */
@@ -194,7 +201,7 @@ export function createTeam({ url, store, keys, allowed, isOpen, now = Date.now, 
     const account = store.get(session.person);
     if (account.id === owner.id) return problem(res, 400, 'This is your own invitation', 'Send the link to the person you invited. It only opens for them.', { label: 'Go to your ads' });
     // Whose email it was made for is not said: they may not be the one it was sent to.
-    if (account.email !== one.email) return problem(res, 403, 'This invitation is for another email', `You are in as ${account.email}. Sign in to Upload-Post with the email that was invited, or ask for an invitation for this one.`, { label: 'Sign in with another', href: `/auth/upload-post?next=${encodeURIComponent(`/join/${token}`)}` });
+    if (account.email !== one.email) return problem(res, 403, 'This invitation is for another email', `${account.email ? `You are in as ${account.email}. ` : ''}Sign in to Upload-Post with the email that was invited, or ask for an invitation for this one.`, { label: 'Sign in with another', href: `/auth/upload-post?next=${encodeURIComponent(`/join/${token}`)}` });
     if (!posted) return sendPage(res, 200, 'join', { owner: owner.email, can: CAN[one.role], action: `/join/${token}`, token: session.token }, { headers: { 'Referrer-Policy': 'same-origin' } });
     join(account, found);
     move(owner.id);
@@ -202,7 +209,7 @@ export function createTeam({ url, store, keys, allowed, isOpen, now = Date.now, 
     return res.end();
   }
 
-  return { isGuest, on, seen, placesOf, listed, invite, setRole, takeOut, forget, joinPage, isOwner, guestsOf: (owner) => teamOf(owner).filter((one) => one.person).map(({ person, role }) => ({ id: person, role })) };
+  return { isGuest, on, seen, placesOf, listed, invite, setRole, takeOut, empty, forget, joinPage, isOwner, guestsOf: (owner) => teamOf(owner).filter((one) => one.person).map(({ person, role }) => ({ id: person, role })) };
 }
 
 /** What somebody is told when it cannot be done. */

@@ -279,9 +279,17 @@ test('a launch publishes each version and builds the ads around the posts, all p
   assert.ok(!again.some((item) => item.tool === 'upload_video' || String(item.action).startsWith('create_')));
 });
 
+test('the page of an ad is said with all that may decide what opens, and one with a user name in it is refused', () => {
+  assert.equal(launch.pageOf('https://acme.com/a?utm_source=x&utm_medium=x&utm_campaign=x&utm_term=x&utm_content=x&ref=1&utm_id=7'), 'https://acme.com/a?ref=1&utm_id=7');
+  const given = (landing_url) => launch.normalizeSettings({ ...SETTINGS, landing_url }, { videos: [{ hook: 'h1' }], plan: { landing_url: 'https://acme.com/', caption: 'Hello' } });
+  assert.deepEqual(given('https://acme.com@other.example/').problems, ['The address of the page has a user name or a password in it. Take that out and say it again.']);
+  assert.deepEqual([given('https://acme.com/start').problems, given('https://acme.com/start').settings.landing_url], [[], 'https://acme.com/start']);
+  assert.equal(given(undefined).settings.landing_url, 'https://acme.com/');
+});
+
 test('turning the ads on needs the amount the user saw, and goes from the inside out', async () => {
   const seen = [];
-  const { tools } = world({ read: { ads: () => ({ ads: [{ ad_id: 'a1', secondary_status: 'AD_STATUS_AUDIT', operation_status: 'ENABLE' }, { ad_id: 'a2', secondary_status: 'AD_STATUS_DELIVERY_OK', operation_status: 'ENABLE' }] }) } });
+  const { tools } = world({ read: { adgroups: () => ({ adgroups: [{ adgroup_id: 'g1' }] }), ads: () => ({ ads: [{ ad_id: 'a1', secondary_status: 'AD_STATUS_AUDIT', operation_status: 'ENABLE' }, { ad_id: 'a2', secondary_status: 'AD_STATUS_DELIVERY_OK', operation_status: 'ENABLE' }] }) } });
   const fetchImpl = fakeUploadPost(tools, seen);
   await assert.rejects(launch.start({ approved: 100, fetchImpl }), /amount changed/);
   await assert.rejects(launch.start({ fetchImpl }), /amount changed/);
@@ -862,7 +870,7 @@ test('a launch that looks for signups is a Smart+ campaign through the pixel, ne
       creative_list_cta_recommendations: (args) => (cta.push(args.params), { cta_recommendations: [{ asset_content: 'Play game', asset_ids: ['202005'] }, { asset_content: 'Learn more ', asset_ids: ['201781'] }, { asset_content: 'Sign up', asset_ids: ['201902', 201404] }, { asset_content: '', asset_ids: ['1'] }] }),
       smart_plus_list_ads: () => ({ ads: made.ads }),
       // As TikTok answers (22 Dec 2026): the times in UTC, without saying so.
-      smart_plus_list_adgroups: (args) => ({ adgroups: (made.groups ?? []).filter((group) => args.params.filtering.adgroup_ids.includes(group.adgroup_id)) }),
+      smart_plus_list_adgroups: (args) => ({ adgroups: (made.groups ?? [{ adgroup_id: 'sg1' }, { adgroup_id: 'sg2' }]).filter((group) => args.params.filtering.adgroup_ids.includes(group.adgroup_id)) }),
     },
     write: {
       creative_create_portfolio: () => ({ creative_portfolio_id: '1850000000000000001' }),

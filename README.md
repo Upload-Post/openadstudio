@@ -53,10 +53,10 @@ cd openadstudio
 node bin/openadstudio.mjs
 ```
 
-The panel opens at `http://127.0.0.1:4520`. It listens on the loopback address only and needs a token created on every start.
+The panel opens in your browser, at `http://127.0.0.1:4520`. It listens on the loopback address only, needs a token created on every start, and gives its page to no browser it did not open itself: in another one, run the command again.
 
 ```bash
-node bin/openadstudio.mjs --no-open   # start without opening a browser
+node bin/openadstudio.mjs --no-open   # start without opening a browser: it prints the address, good for one browser
 node bin/openadstudio.mjs doctor      # which brains are installed and signed in
 node bin/openadstudio.mjs stop        # stop the one that is running
 ```

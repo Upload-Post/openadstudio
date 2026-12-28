@@ -19,16 +19,19 @@ import { addressOf, createLimits } from './limits.mjs';
 import { Away, agentsOf, createPeople } from './people.mjs';
 import { createSignIn } from './signin.mjs';
 import { EDITION, dated } from './pages.mjs';
-import { Refused, createTeam, guestHeader, guestMay, refusal } from './team.mjs';
+import { Refused, createTeam, guestHeader, guestMay, refusal, sameGuest } from './team.mjs';
 import { claimFolder, isOpen, openStore, plainEmail, writeWhole } from './store.mjs';
 
 const LOOPBACK = ['localhost', '127.0.0.1', '[::1]'];
 /** The most a request may bring: JSON is read whole before anybody is woken for it, a file goes through as it comes. */
 const MOST_JSON = 1024 * 1024;
 const MOST_FILE = 200 * 1024 * 1024;
-/** How long a body may stand still, and how long somebody may leave a video half read, before the connection is cut. */
+/** How long a body may stand still, and how long somebody may leave an answer half read, before the connection is cut. */
 const STILL_MS = 60_000;
 const HALF_READ_MS = 120_000;
+/** The same for a body that goes on to somebody's process as it comes, which is held awake for it: it has to bring this much in this time. One that is slower would not be done in the half hour a request may take. */
+const COMING_MS = 20_000;
+const COMING_BYTES = 16 * 1024;
 /** How long everybody has to finish when the server is told to stop. Whoever runs it gives 30 seconds. */
 const CLOSE_MS = 26_000;
 /** How long somebody who deletes their account waits for the bucket. It goes on after that, and they are told to come back. */
@@ -42,6 +45,25 @@ const TICKET_MS = 6 * 3600_000;
 const TICKETS = 5000;
 
 // ---------------------------------------------------------------- the settings
+
+const EMAIL = /^[^\s@<>"“”,;]+@[^\s@<>"“”'’,;]+\.[^\s@<>"“”'’,;]+$/;
+
+/**
+ * Who may come in, as OPENADSTUDIO_ALLOW says. One that is written and names nobody would leave the door open to everybody,
+ * and a wrong email would keep somebody out without a word, so with either it does not start. The log never has an email:
+ * which one is wrong is said by its place.
+ */
+function allowedIn(said) {
+  if (!said) return [];
+  const how = 'Write whole emails separated by commas, such as you@example.com,friend@example.com, or leave it out and anybody may come in.';
+  if (/^\s*["'“”‘’`]|["'“”‘’`]\s*$/.test(said)) throw new Error(`OPENADSTUDIO_ALLOW has quotes around it, and they would be part of an email. Take them away. ${how}`);
+  const list = said.split(',').map((email) => plainEmail(email.trim()));
+  const wrong = list.findIndex((email) => email && !EMAIL.test(email));
+  if (wrong >= 0) throw new Error(`OPENADSTUDIO_ALLOW has something that is not an email, in place ${wrong + 1} of its list. ${how}`);
+  const emails = list.filter(Boolean);
+  if (!emails.length) throw new Error(`OPENADSTUDIO_ALLOW is written and has no email in it. ${how}`);
+  return emails;
+}
 
 /** What the environment says, looked over. Throws in one line when something is missing or cannot be used. */
 export function readSettings(env = process.env) {
@@ -62,6 +84,7 @@ export function readSettings(env = process.env) {
   if (!['', 'disk', 'r2'].includes(env.OPENADSTUDIO_STORAGE ?? '')) throw new Error('OPENADSTUDIO_STORAGE has to be disk or r2.');
   const bucket = storageSettings(env);
   if (bucket?.problem) throw new Error(bucket.problem);
+  if (!['', '0', '1'].includes(env.OPENADSTUDIO_BEHIND_PROXY ?? '')) throw new Error('OPENADSTUDIO_BEHIND_PROXY has to be 1 alone when a proxy of yours is in front, and 0 or nothing when there is none.');
   const seconds = Number(env.OPENADSTUDIO_SLEEP_AFTER);
   const most = Number(env.OPENADSTUDIO_AWAKE);
   return {
@@ -70,7 +93,7 @@ export function readSettings(env = process.env) {
     host: env.OPENADSTUDIO_HOST?.trim() || '127.0.0.1',
     port,
     data: resolve(env.OPENADSTUDIO_DATA?.trim() || join(homedir(), '.openadstudio-server')),
-    allow: String(env.OPENADSTUDIO_ALLOW ?? '').split(',').map((email) => plainEmail(email.trim())).filter(Boolean),
+    allow: allowedIn(env.OPENADSTUDIO_ALLOW),
     bucket: bucket?.settings ?? null,
     clientId: env.OPENADSTUDIO_UPLOAD_POST_CLIENT?.trim() || null,
     behindProxy: env.OPENADSTUDIO_BEHIND_PROXY === '1',
@@ -129,6 +152,19 @@ function bodyOf(req, most = MOST_JSON) {
   });
 }
 
+/**
+ * Cuts a body that is passed on as it comes when it stands still. What is here and was not taken yet is ours to wait for,
+ * and so is the answer once all of it came. What came is asked of its connection: listening to the body would take it.
+ */
+function keepsComing(req, ms) {
+  let [came, at] = [req.socket.bytesRead, Date.now()];
+  const look = setInterval(() => {
+    if (req.readableLength || req.socket.bytesRead - came >= COMING_BYTES) [came, at] = [req.socket.bytesRead, Date.now()];
+    else if (Date.now() - at >= ms) req.destroy();
+  }, ms / 4);
+  for (const over of ['end', 'close']) req.once(over, () => clearInterval(look));
+}
+
 // ---------------------------------------------------------------- the page's own files
 
 const TYPES = { js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', svg: 'image/svg+xml', jpg: 'image/jpeg', mp4: 'video/mp4' };
@@ -179,7 +215,7 @@ function pageFile(req, res, address) {
 
 /** The words our addresses are made of. Any other one is somebody's (the name of a file, of a scene, of an ad) and is not written down. */
 const ROUTE_WORDS = new Set(
-  `api auth join people see upload-post callback new sign-out account oauth fal client.json authorize token register revoke agents mcp helper job say uploads check send files state panel agent status look asks businesses open
+  `api auth join people see upload-post callback new sign-out sign-out-everywhere account oauth fal client.json authorize token register revoke agents mcp helper job say uploads check send files state panel agent status look asks businesses open
   footage ads video brand read color logo drafts watch launch options connect pixel audience pause ad on off start refresh reset results signups plan presenter-photo presenter-clip voice-sample local-voice
   voice-sample-file folders videos connections settings engine workspace inputs competitors runs cancel requests posters creative piece face draft conversion installed healthz .well-known oauth-protected-resource oauth-authorization-server
   private grant who due leave`.split(/\s+/)
@@ -242,18 +278,20 @@ export function createGateway(settings, { print = console.log, times = {}, limit
   };
   /** Somebody's record changed: whoever has their agents at work, or lets them in, hears of it. */
   function tellWhoWorks(account, before) {
+    // It is of another email from now on: whoever it let in is out (store.mjs changesHands), and what they had there ends.
+    if (account.email !== before.email) team.empty(account.id);
     const of = (one) => JSON.stringify([agentsOf(one), team.guestsOf(one)]);
     if (of(account) === of(before)) return;
     const places = [...account.agents, ...before.agents].map((agent) => agent.at).filter(Boolean);
     for (const id of new Set([account.id, ...places])) people.agentsChanged(id);
   }
   const people = createPeople({ data, url, keys, store, limits, env, say, open, told, ...(program ? { program } : {}), ...(settings.most ? { most: settings.most } : {}), times: { ...(settings.sleepAfter ? { sleep: settings.sleepAfter, look: Math.min(30_000, Math.max(200, settings.sleepAfter / 4)) } : {}), ...times } });
-  const signIn = createSignIn({ url, own, clientId: settings.clientId, store, people, keys, allowed: (email) => allowed(email) || team.isGuest({ email }), open, seen: team.seen, erase, say });
+  const signIn = createSignIn({ url, own, clientId: settings.clientId, store, people, keys, allowed: (email) => allowed(email) || team.isGuest({ email }), open, seen: team.seen, alone: team.forget, erase, say, look: times.email });
   const { sessionOf } = signIn;
   const log = (req, person) => (req.person = person);
 
   /** Where the agents come in: their sign-in and `/mcp`. */
-  const door = createDoor({ url, store, keys, sessionOf, on: team.on, signInFirst: signIn.signInFirst, callPerson: people.callPerson, log });
+  const door = createDoor({ url, store, keys, sessionOf, on: team.on, signInFirst: signIn.signInFirst, callPerson: people.callPerson, tellNow: people.tellNow, log, renews: (agent) => limits.take('renewal', agent) });
 
   const host = new URL(url).host;
   const forever = url.startsWith('https:') ? { 'strict-transport-security': 'max-age=31536000' } : {};
@@ -269,9 +307,14 @@ export function createGateway(settings, { print = console.log, times = {}, limit
       ? signIn.problem(res, status, 'OpenAdStudio is not ready', message, { label: 'Try again', href: '/', headers: { 'Retry-After': wait } })
       : json(res, status, { error: message }, { 'Retry-After': wait });
 
-  /** Passes a request on and its answer back. `token`: the page's own, put in the page in place of the process's. `media`: a picture or a video, which may stop being read halfway. */
-  async function pass(req, res, person, address, { goes = GOES, token = null, media = false, guest = null } = {}) {
+  /** Whoever stops reading an answer halfway is cut in a while, whoever it is given by: a file, a connection or somebody's process stays held for each. */
+  const notForever = (res) => res.setTimeout(times.half ?? HALF_READ_MS, () => res.destroy());
+
+  /** Passes a request on and its answer back. `token`: the page's own, put in the page in place of the process's. */
+  async function pass(req, res, person, address, { goes = GOES, token = null, guest = null } = {}) {
     const headers = { ...pick(req.headers, goes), ...guestHeader(guest) };
+    /** Whether it is still of who asked: what they send takes its time to get here, and so does waking a process. A ticket is looked at there. */
+    const still = () => goes === HELPER_GOES || sameGuest(sessionOf(req)?.on, { person, guest });
     let body = null;
     if (!['GET', 'HEAD'].includes(req.method)) {
       const length = Number(req.headers['content-length']);
@@ -279,21 +322,20 @@ export function createGateway(settings, { print = console.log, times = {}, limit
         // Too much of it to let it through to nowhere: this one is cut.
         if (length > MOST_FILE) return json(res, 413, { error: 'That is too large.' }, { Connection: 'close' });
         headers['content-length'] = length;
-        req.setTimeout(STILL_MS, () => req.destroy());
+        keepsComing(req, times.coming ?? COMING_MS);
         body = req;
       } else body = await bodyOf(req);
       // It may have taken its time to get here, and whoever sent it may be gone since: nothing is started for nobody.
       if (!open(store.get(person))) return goes === HELPER_GOES ? ticketOver(res) : signedOut(res);
-      // The same for a guest who was taken out, or may do less, since.
-      const now = guest ? sessionOf(req)?.on : null;
-      if (guest && (now?.person !== person || now.guest?.role !== guest.role)) return notOfThis(res);
+      // The same for whoever signed out, and for a guest who was taken out, or may do less, since.
+      if (!still()) return sessionOf(req) ? notOfThis(res) : signedOut(res);
     }
     // Nobody is left to hear the answer, so it stops being waited for. What was being changed goes on by itself.
     const gone = new AbortController();
     res.on('close', () => res.writableFinished || gone.abort());
     let answer;
     try {
-      answer = await people.send(person, { method: req.method === 'HEAD' ? 'GET' : req.method, path: `${address.pathname}${address.search}`, headers, body, signal: gone.signal });
+      answer = await people.send(person, { method: req.method === 'HEAD' ? 'GET' : req.method, path: `${address.pathname}${address.search}`, headers, body, still, signal: gone.signal });
     } catch (error) {
       if (gone.signal.aborted) return;
       if (error instanceof Away) return awayAnswer(req, res, error);
@@ -307,7 +349,8 @@ export function createGateway(settings, { print = console.log, times = {}, limit
       res.writeHead(answer.statusCode, { ...said, ...forever, 'set-cookie': signIn.renewed(req) });
       return res.end(dated(page).replace(/(<meta name="openads-token" content=")[^"]*/, `$1${token}`));
     }
-    if (media) res.setTimeout(HALF_READ_MS, () => res.destroy());
+    // Whoever stops reading halfway would hold their process awake for as long as they like.
+    notForever(res);
     res.writeHead(answer.statusCode, { ...said, ...forever });
     // One of both ends left halfway: the other one is closed with it, and there is nobody to tell.
     await pipeline(answer, res).catch(() => {});
@@ -325,11 +368,16 @@ export function createGateway(settings, { print = console.log, times = {}, limit
     return wait ? (tooMany(res, wait), null) : session;
   }
 
-  /** Whether an agent's token is one that is known: a good one is never held back for what others send from the same address. */
+  /** The agent an agent's token is of, or null when it is nobody's: a good one is never held back for what others send from the same address. */
   function knownAgent(req) {
     const token = /^Bearer +(\S+)$/i.exec(req.headers.authorization ?? '')?.[1];
     const hash = token ? keys.hash('agent', token) : null;
-    return Boolean(hash) && store.all().some(({ agents }) => agents.some((agent) => agent.access === hash || agent.access_before === hash));
+    if (!hash) return null;
+    for (const { agents } of store.all()) {
+      const agent = agents.find(({ access, access_before }) => access === hash || access_before === hash);
+      if (agent) return agent.id;
+    }
+    return null;
   }
 
   /** The tickets that are known to be good, by their hash, and until when: their person's process took one of them for what it is. */
@@ -406,21 +454,24 @@ export function createGateway(settings, { print = console.log, times = {}, limit
    * what somebody may do and `DELETE` takes them out: only on one's own ads. `POST /auth/see` goes to the ads of another, or
    * back, and `DELETE /auth/see/<id>` leaves them.
    */
-  async function whoIsIn(req, res, session, pathname) {
+  async function whoIsIn(req, res, { token }, pathname) {
     const { method } = req;
-    const me = store.get(session.person);
-    const mine = !session.on?.guest && team.isOwner(me);
-    const answer = (more = {}) => json(res, 200, { me: me.email, own: team.isOwner(me), on: session.on?.guest ? session.on.person : null, places: team.placesOf(me.id), people: mine ? team.listed(me) : [], ...more });
     const id = /^\/auth\/(?:people|see)\/([0-9a-f]{12})$/.exec(pathname)?.[1] ?? null;
-    if (method === 'GET' && pathname === '/auth/people') return answer();
     let body = {};
     try {
-      const text = String(await bodyOf(req));
+      const text = method === 'GET' ? '' : String(await bodyOf(req));
       body = (text ? JSON.parse(text) : null) ?? {};
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
       return json(res, 400, { error: 'That is not JSON.' });
     }
+    // Looked at only now: what they send takes its time to get here, and they may have signed out since.
+    const session = sessionOf(req);
+    if (session?.token !== token) return session ? notOfThis(res) : signedOut(res);
+    const me = store.get(session.person);
+    const mine = !session.on?.guest && team.isOwner(me);
+    const answer = (more = {}) => json(res, 200, { me: me.email, own: team.isOwner(me), on: session.on?.guest ? session.on.person : null, places: team.placesOf(me.id), people: mine ? team.listed(me) : [], ...more });
+    if (method === 'GET' && pathname === '/auth/people') return answer();
     try {
       if (method === 'POST' && pathname === '/auth/see') {
         const at = body.id === null ? null : String(body.id ?? '');
@@ -481,9 +532,10 @@ export function createGateway(settings, { print = console.log, times = {}, limit
     if (origin !== undefined && origin !== url && (!reading || pathname.startsWith('/api/'))) return json(res, 403, { error: 'Not from there.' });
 
     // ---- what needs nobody
-    if (pageFile(req, res, pathname)) return undefined;
+    if (pageFile(req, res, pathname)) return void notForever(res);
     if (pathname.startsWith('/files/') && !settings.bucket) {
-      req.setTimeout(STILL_MS, () => req.destroy());
+      if (reading) notForever(res);
+      else req.setTimeout(STILL_MS, () => req.destroy());
       const { person } = await serveSigned(req, res, pathname.slice('/files/'.length), { keyOf: (id) => (open(store.get(id)) ? keys.files(id) : null), folderOf: people.folderOf });
       return log(req, person);
     }
@@ -499,7 +551,10 @@ export function createGateway(settings, { print = console.log, times = {}, limit
       if (wait) return signIn.problem(res, 429, 'Too many sign-ins', `Too many were started from your connection. Try again in ${Math.ceil(wait / 60)} minutes.`, { label: 'Back', href: '/', headers: { 'Retry-After': wait } });
       return signIn.begin(req, res, address.searchParams);
     }
-    if (method === 'GET' && pathname === '/auth/upload-post/callback') return signIn.finish(req, res, address.searchParams);
+    if (method === 'GET' && pathname === '/auth/upload-post/callback') {
+      if (!goesThere(req)) return words(res, 403, 'Not from there.');
+      return signIn.finish(req, res, address.searchParams, { mayAsk: () => !limits.take('sign_in', from) });
+    }
     if (method === 'GET' && pathname === '/auth/new') return signIn.first(req, res, address.searchParams);
     if (method === 'POST' && pathname === '/auth/new') {
       const wait = limits.take('sign_in', from);
@@ -508,6 +563,8 @@ export function createGateway(settings, { print = console.log, times = {}, limit
       return signIn.first(req, res, new URLSearchParams({ next: address.searchParams.get('next') ?? '', before: said.get('before') ?? '', token: said.get('token') ?? '' }));
     }
     if (method === 'POST' && pathname === '/auth/sign-out') return ofThePage(req, res) && json(res, 200, { ok: true }, { 'Set-Cookie': signIn.signOut(req) });
+    // Always of whoever is signed in, also on the ads of somebody else: these are never signed out by a guest.
+    if (method === 'POST' && pathname === '/auth/sign-out-everywhere') return ofThePage(req, res) && json(res, 200, { ok: true }, { 'Set-Cookie': signIn.signOutEverywhere(req) });
     if (method === 'DELETE' && pathname === '/auth/account') {
       const session = ofThePage(req, res);
       // From the ads of somebody else nobody deletes their own by mistake.
@@ -518,13 +575,15 @@ export function createGateway(settings, { print = console.log, times = {}, limit
     // ---- the people somebody lets into their ads, and whose ads a browser is on
     const token = /^\/join\/([\w-]{1,100})$/.exec(pathname)?.[1];
     if (token && ['GET', 'POST'].includes(method)) {
+      // As with the sign-in: only what somebody opens is counted.
+      if (method === 'GET' && !goesThere(req)) return words(res, 403, 'Not from there.');
       const wait = limits.take('sign_in', from);
       if (wait) return signIn.problem(res, 429, 'Too many tries', `Try again in ${Math.ceil(wait / 60)} minutes.`, { label: 'Back', href: '/', headers: { 'Retry-After': wait } });
       const session = sessionOf(req);
       if (!session) return signIn.signInFirst(req, res, address);
       log(req, session.person);
       const posted = method === 'POST' ? new URLSearchParams(String(await bodyOf(req))) : null;
-      if (posted && (origin !== url || !tokenMatches(posted.get('token'), session.token))) return signIn.problem(res, 403, 'This page is not good any more', 'Open the link of the invitation again.', { label: 'Open it again', href: pathname });
+      if (posted && (origin !== url || sessionOf(req)?.token !== session.token || !tokenMatches(posted.get('token'), session.token))) return signIn.problem(res, 403, 'This page is not good any more', 'Open the link of the invitation again.', { label: 'Open it again', href: pathname });
       return team.joinPage(req, res, token, { session, posted, move: (at) => signIn.move(req, at) });
     }
     if (pathname === '/auth/people' || pathname.startsWith('/auth/people/') || pathname === '/auth/see' || pathname.startsWith('/auth/see/')) {
@@ -534,11 +593,16 @@ export function createGateway(settings, { print = console.log, times = {}, limit
 
     // ---- the agents, by their token
     if (door.handles(pathname)) {
+      // A program asks for these, or somebody opens them: never a picture in a page of anybody's, which would use up the count of whoever looks at it.
+      if (reading && !goesThere(req)) return words(res, 403, 'Not from there.');
       const token = req.headers.authorization !== undefined;
-      const wait = token ? limits.full('refused', from) : null;
-      if (wait && !knownAgent(req)) return tooMany(res, wait);
+      const agent = knownAgent(req);
+      const wait = agent ? limits.take('agent', agent) : ((token ? limits.full('refused', from) : null) ?? limits.take('door', from));
+      if (wait) return tooMany(res, wait);
       await door.handle(req, res, address);
       if (token && res.statusCode === 401) limits.take('refused', from);
+      // Whose sign-in is renewed is only known now, and it is counted by agent (agent-auth.mjs).
+      if (!agent && pathname === '/oauth/token' && res.statusCode === 200) limits.giveBack('door', from);
       return undefined;
     }
 
@@ -546,6 +610,8 @@ export function createGateway(settings, { print = console.log, times = {}, limit
     if (pathname.startsWith('/helper/')) {
       const ticket = String(req.headers['x-openads-ticket'] ?? '').toLowerCase();
       const person = TICKET.exec(ticket)?.[1];
+      // With nothing that looks like a ticket it is no helper, and nothing was tried.
+      if (!person) return ticketOver(res);
       const hash = keys.hash('ticket', ticket);
       const known = isGood(hash);
       // Only their process knows whether the rest of the ticket is right. Until it has said so it counts as a wrong one of
@@ -555,7 +621,7 @@ export function createGateway(settings, { print = console.log, times = {}, limit
         if (wait) return tooMany(res, wait);
         limits.take('refused', from);
       }
-      if (!person || !open(store.get(person))) return ticketOver(res);
+      if (!open(store.get(person))) return ticketOver(res);
       log(req, person);
       const over = limits.take(reading ? 'read' : 'change', `helper ${hash}`);
       if (over) return tooMany(res, over);
@@ -590,7 +656,7 @@ export function createGateway(settings, { print = console.log, times = {}, limit
     if (!on) return pathname === '/' ? signIn.problem(res, 403, 'Nothing is open for you yet', `You are in as ${session.email}. Open the link of your invitation. If it does not work any more, ask for another one.`, { label: 'Sign in with another account' }) : words(res, 403, 'OpenAdStudio is not open for this account.');
     // Where fal is connected is of whoever pays it.
     if (on.guest && pathname.startsWith('/oauth/')) return words(res, 403, refusal(on.guest));
-    return pass(req, res, on.person, address, { token: session.token, media: pathname !== '/', guest: on.guest });
+    return pass(req, res, on.person, address, { token: session.token, guest: on.guest });
   }
 
   /** Answers a request that something went wrong with. */
@@ -677,6 +743,8 @@ async function tryBucket({ env, bucket, data }, say) {
 
 /** `openadstudio serve`: starts, and goes on until it is told to stop. Answers what a test needs of it. */
 export async function serve(env = process.env) {
+  // Heard, and nothing done: Node would open its debugger, to any program of this user, over everything that is kept here.
+  process.on('SIGUSR1', () => {});
   const print = (line) => console.log(line);
   const settings = readSettings(env);
   dataFolder(settings.data);

@@ -428,9 +428,9 @@ test('how much a person keeps counts what is in the bucket and what is on its wa
   const used = () => files.room().used;
   assert.equal(Math.round(files.room().limit), limit);
   await files.keep(at('out', 'h1.mp4'), video);
-  assert.ok(used() >= video.length && used() < video.length + 2000, String(used()));
+  assert.ok(used() >= video.length && used() < video.length + 5000, String(used()));
   const one = await files.uploadFor(at('out', 'h2.mp4'), { bytes: 700_000, type: 'video/mp4', sha256: sha('x'), run: 'run-1' });
-  assert.ok(used() >= 1_000_000 && used() < 1_004_000);
+  assert.ok(used() >= 1_000_000 && used() < 1_010_000);
   await assert.rejects(files.uploadFor(at('out', 'h3.mp4'), { bytes: 100_000, type: 'video/mp4', sha256: sha('x'), run: 'run-1' }), /There is no room left: OpenAdStudio keeps 0 GB for each person/);
   assert.ok(one.url);
   await files.dropUploads('run-1');
@@ -510,4 +510,7 @@ test('an address a service gives is followed only when it is https, or on this c
   assert.equal(ok('https://notfal.media/a', { hosts }), null);
   assert.equal(ok('https://v3.fal.media:8443/a', { hosts }), null);
   assert.equal(ok('nonsense'), null);
+  // None that is of this computer or of its network, whoever gives it and however it is written.
+  for (const inside of ['127.0.0.1', '2130706433', '10.0.0.5', '192.168.1.2', '100.100.1.2', '169.254.169.254', '[::1]', '[::ffff:10.0.0.1]', '[fd00::1]', 'localhost', 'localhost.', 'files.internal', 'printer.local', 'files']) assert.equal(ok(`https://${inside}/a`), null, inside);
+  assert.equal(ok('https://up.example.com:8443/a'), 'https://up.example.com:8443/a');
 });

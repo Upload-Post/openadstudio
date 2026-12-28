@@ -11,7 +11,7 @@ import { BLOCKED, BUSY, adById, adNow, anyOn, askForCode, canRunAgain, capital, 
 import { ask, button, foldRow, locked, money, nextCard, pageHead, playVideo, tag } from '../parts.js';
 import { askedBox } from './create.js';
 import { networksOnLaunch } from './networks.js';
-import { addFailed, offerAsk, offerLabel, openOffer } from './one-ad.js';
+import { addFailed, offerAsk, offerLabel, openOffer, unreadBox } from './one-ad.js';
 
 const UPLOAD_POST_APP = 'https://app.upload-post.com';
 /** What TikTok takes as the text of an ad-only post (server/launch.mjs AD_TEXT_MAX). */
@@ -680,7 +680,7 @@ function posters(videos, all = null) {
   return h(
     'div',
     { class: 'launch-posters' },
-    videos.map((video) => h('span', { class: 'launch-poster' }, h('img', { src: `${video.ran ? '/launch/video' : '/creative'}/${video.hook}.jpg`, alt: numbered(video) ? videoName(video, all) : (video.show ?? video.say), decoding: 'async' }), numbered(video) ? h('span', { class: 'launch-num', 'aria-hidden': 'true' }, String(all.indexOf(video) + 1)) : null))
+    videos.map((video) => h('span', { class: 'launch-poster' }, h('img', { src: `${video.ran ? '/launch/video' : '/creative'}/${video.hook}.jpg${video.cover ? `?v=${video.cover.slice(0, 12)}` : ''}`, alt: numbered(video) ? videoName(video, all) : (video.show ?? video.say), decoding: 'async' }), numbered(video) ? h('span', { class: 'launch-num', 'aria-hidden': 'true' }, String(all.indexOf(video) + 1)) : null))
   );
 }
 
@@ -780,7 +780,8 @@ function formCard(data, options, ready, made, base) {
             onYes: () => prepareAds(settings),
             onNo: back,
             busy: state.busy.has('run:launch-ads'),
-            fold: foldRow('launch-posted', 'What gets posted', null, () => [caption ? h('p', { class: 'launch-caption' }, caption) : null, h('p', { class: 'fine' }, 'To take a post down, delete it in the TikTok app. Its ad ends too.')]),
+            // In sight, and whole: anybody can read it from then on.
+            fold: [caption ? h('p', { class: 'launch-caption' }, caption) : null, h('p', { class: 'fine' }, 'To take a post down, delete it in the TikTok app. Its ad ends too.')],
           })
         : ask({
             title: `Set up the ${count === 1 ? 'ad' : 'ads'}, paused?`,
@@ -862,6 +863,7 @@ function stoppedCard(made, run, base) {
     button: {
       label: built ? 'Continue the launch' : 'Continue the launch…',
       run: built ? () => prepareAds(made.settings) : confirmAs('prepare'),
+      pays: built,
       busy: 'run:launch-ads',
       disabled: Boolean(state.data.active_run),
       outline: !base.ink,
@@ -884,7 +886,9 @@ export function adVideo(made, hook) {
   const ad = made?.ads?.[hook];
   const ran = made?.videos ? made.videos[hook] : made?.plan_hash;
   const video = (state.data.creative.videos ?? []).find((item) => item.hook === hook && ran && [item.version_hash, item.plan_hash].includes(ran));
-  if (ad?.kept || ad?.own_video) return { base: `/launch/video/${hook}`, stamp: made.id, say: video?.say };
+  // A launch that is tried again may take another cover, and its copy with it.
+  const { cover } = made?.creatives?.[hook] ?? {};
+  if (ad?.kept || ad?.own_video) return { base: `/launch/video/${hook}`, stamp: cover ? `${made.id}-${cover.slice(0, 12)}` : made.id, say: video?.say };
   return video ? { base: `/creative/${hook}`, stamp: Date.parse(video.made_at) || 0, say: video.say } : null;
 }
 
@@ -1059,7 +1063,7 @@ function adsBody(data, made, base, { earlier = false } = {}) {
       : [...(anyOn(made) ? [h('span', { class: 'live' }, 'Live'), `Running since ${fmtDay(made.live_since)}`] : [null, `Your ${count === 1 ? 'ad is' : 'ads are'} not running`]), refused ? `${plural(refused, 'ad')} ${refused === 1 ? 'needs' : 'need'} a look.` : null]
     : ended
       ? [h('span', { class: 'lc-mark' }, 'Ended'), `This test ended ${ends}`, 'Nothing is published twice.']
-      : [h('span', { class: base.ink ? 'lc-mark next' : 'lc-mark' }, made.live_since ? 'Paused' : base.ink ? 'Next' : 'Paused'), all || !made.live_since ? `${plural(count, 'ad')} ready, paused` : 'Your ads are off', made.live_since ? 'Nothing is being spent.' : `Nothing is spent until you turn ${made.settings.hooks.length === 1 ? 'it' : 'them'} on.`];
+      : [h('span', { class: base.ink ? 'lc-mark next' : 'lc-mark' }, made.live_since ? 'Paused' : base.ink ? 'Next' : 'Paused'), all || !made.live_since ? `${plural(count, 'ad')} ready, paused` : 'Your ads are off', made.brought ? 'They came from a computer. Turn them on in TikTok Ads Manager, or run them again from here.' : made.live_since ? 'Nothing is being spent.' : `Nothing is spent until you turn ${made.settings.hooks.length === 1 ? 'it' : 'them'} on.`];
   // Ads that end on different days have no amount a day until the last one: only what they come to is true.
   const apart = new Set((all?.hooks ?? []).map((hook) => fmtEnd(adNow(hook)?.ends_at))).size > 1;
   // They can be turned on again until something else is launched: said, so nobody looks for them here afterwards.
@@ -1068,13 +1072,15 @@ function adsBody(data, made, base, { earlier = false } = {}) {
   // The one worth running again: the only one, or the best by the numbers of these ads. With neither, they choose in the form.
   const { results, decision } = state.data.results;
   const best = [count === 1 ? Object.keys(made.ads)[0] : results?.launch_id === made.id ? decision?.best : null].find(canRunAgain);
+  // Ones that came from a computer are not turned on from here (server/launch.mjs notFromHere): their videos run again in a new campaign.
+  const anew = ended || made.brought;
   const refresh = quietButton('Refresh', () => checkAds(), state.busy.has('launch:refresh'));
   const actions = live
     ? [button('Pause the ads', () => pauseAds(), { busy: state.busy.has('launch:pause') }), refresh]
-    : ended && earlier
+    : anew && earlier
       ? []
-      : ended
-      ? [button(best && count > 1 ? `Run ${nameOf(made.ads[best], settings.hooks.indexOf(best))} again` : 'Run it again', () => (best ? runAgain(best) : resetLaunch()), { tone: base.ink ? 'primary' : '', busy: state.busy.has('launch:reset'), disabled: busy })]
+      : anew
+      ? [button(best && count > 1 ? `Run ${nameOf(made.ads[best], settings.hooks.indexOf(best))} again` : 'Run it again', () => (best ? runAgain(best) : resetLaunch()), { tone: base.ink ? 'primary' : '', busy: state.busy.has('launch:reset'), disabled: busy }), ended ? null : refresh]
       : !all
       ? // Each was turned off by itself, so turning them all on wakes none: they are turned on one by one.
         [button('Choose which to turn on…', () => go('improve')), refresh]
@@ -1083,7 +1089,9 @@ function adsBody(data, made, base, { earlier = false } = {}) {
   const theirs = launchModel(made);
   const follows = theirs?.ad ? link(theirs.ad.source_url, `Follows ${competitorName(theirs.ad)}'s ad ↗`, 'link-btn') : theirs ? link(theirs.model.source_url, 'Follows their ad ↗', 'link-btn') : null;
 
+  const there = `https://ads.tiktok.com/i18n/perf/campaign?aadvid=${encodeURIComponent(account?.id ?? '')}`;
   return [
+    unreadBox(made, { name: 'TikTok', manager: 'TikTok Ads Manager', url: there, onYes: () => resetLaunch(true), busy: state.busy.has('launch:reset') }),
     h(
       'section',
       { class: `lc-hero ${live ? 'is-live' : ended ? 'is-ended' : 'is-paused'}` },
@@ -1110,10 +1118,10 @@ function adsBody(data, made, base, { earlier = false } = {}) {
     h(
       'p',
       { class: 'lc-foot' },
-      account?.id ? link(`https://ads.tiktok.com/i18n/perf/campaign?aadvid=${encodeURIComponent(account.id)}`, 'Open TikTok Ads Manager ↗', 'link-btn') : null,
+      account?.id ? link(there, 'Open TikTok Ads Manager ↗', 'link-btn') : null,
       follows,
       // A running campaign cannot be set aside: it has to be paused first.
-      live || ended || earlier ? null : h('button', { class: 'link-btn', type: 'button', title: 'Starts a new campaign. The posts are kept.', disabled: busy || state.busy.has('launch:reset'), onclick: () => resetLaunch() }, 'Change the settings'),
+      live || anew || earlier ? null : h('button', { class: 'link-btn', type: 'button', title: 'Starts a new campaign. The posts are kept.', disabled: busy || state.busy.has('launch:reset'), onclick: () => resetLaunch() }, 'Change the settings'),
       made.checked_at ? h('span', { class: 'lc-checked' }, `Checked ${fmtTime(made.checked_at)}`) : null
     ),
   ];

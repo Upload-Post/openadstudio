@@ -42,13 +42,14 @@ async function open({ callPerson, folder = join(scratch, `data-${(count += 1)}`)
   const keys = serverKeys(Buffer.alloc(32, 7));
   const person = (email) => store.byEmail(email) ?? store.create({ email });
   const [ana, ben] = [person('ana@example.com'), person('ben@example.com')];
+  for (const account of [ana, ben]) store.change(account.id, (next) => (next.sessions = [{ hash: `browser of ${account.id}` }]));
   const calls = [];
   const signedIn = [];
   // A browser that is signed in: its cookie says whose it is, and the page's token is worked out from it, as the gateway does.
   const sessionOf = (req) => {
     const who = /openadstudio=(\w+)/.exec(req.headers.cookie ?? '')?.[1];
     const account = who && store.byEmail(`${who}@example.com`);
-    return account && !account.blocked ? { person: account.id, email: account.email, token: pageOf(who), on: { person: account.id, email: account.email, guest: null } } : null;
+    return account && !account.blocked ? { person: account.id, email: account.email, token: pageOf(who), hash: `browser of ${account.id}`, on: { person: account.id, email: account.email, guest: null } } : null;
   };
   const door = createDoor({
     url,
@@ -197,7 +198,7 @@ for (const [client_id, name, kind, redirect_uri] of [
 
     const status = await say(first.access_token, { method: 'tools/call', params: { name: 'status' } });
     assert.equal(status.json.result.content[0].text, `All is well for ${on.ana.id}.`);
-    assert.deepEqual(on.calls[0].headers, { 'x-openads-by': 'agent', 'x-openads-agent': name });
+    assert.deepEqual(on.calls[0].headers, { 'x-openads-by': 'agent', 'x-openads-agent': name, 'x-openads-agent-id': agentsOf()[0].id });
 
     const { json: second } = await renew(first.refresh_token, { client_id });
     assert.notEqual(second.access_token, first.access_token);
@@ -666,7 +667,7 @@ test('there is no stream and no session to end, and somebody who opens the addre
 test('what an agent says of itself changes nothing: its person and its name come from its token', async () => {
   const { access_token: token } = await signIn({ client_id: CODEX });
   await say(token, { method: 'tools/call', params: { name: 'signups', arguments: { ad: 'h1', count: 3 } } }, { 'x-openads-by': 'page', 'x-openads-agent': 'the owner', 'x-openads-person': on.ben.id, 'x-openads-private': 'x', 'x-openads-business': 'other' });
-  assert.deepEqual(on.calls, [{ id: on.ana.id, method: 'PUT', path: '/api/results/signups', body: { hook: 'h1', count: 3 }, headers: { 'x-openads-by': 'agent', 'x-openads-agent': 'Codex' } }]);
+  assert.deepEqual(on.calls, [{ id: on.ana.id, method: 'PUT', path: '/api/results/signups', body: { hook: 'h1', count: 3 }, headers: { 'x-openads-by': 'agent', 'x-openads-agent': 'Codex', 'x-openads-agent-id': agentsOf()[0].id } }]);
 });
 
 test('two windows of one agent keep each the business they were told about', async () => {

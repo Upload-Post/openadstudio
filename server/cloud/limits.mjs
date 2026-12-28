@@ -9,11 +9,19 @@ export const LIMITS = {
   change: { most: 60, seconds: 60 },
   // Pictures and pieces of video: a page asks for many at once, and they are no reason to stop reading the numbers.
   media: { most: 1200, seconds: 60 },
+  // The door of the agents: by address before anybody has said who they are, and by agent from then on, in all its windows.
+  // Wide for one at work, whose calls take up to 45 seconds each when it waits for something. It renews its sign-in once an
+  // hour, and that is written to the disk while everybody waits.
+  door: { most: 300, seconds: 60 },
+  agent: { most: 300, seconds: 60 },
+  renewal: { most: 30, seconds: 600 },
 };
 /** The most counts there are at once. Somebody with addresses without end would fill the memory with them otherwise: the oldest go. */
 const COUNTS = 100_000;
 
-export function createLimits({ now = Date.now, limits = LIMITS } = {}) {
+/** `limits`: the ones that are other than these, for tests. */
+export function createLimits({ now = Date.now, limits: own = {} } = {}) {
+  const limits = { ...LIMITS, ...own };
   const counts = new Map();
   let swept = now();
 

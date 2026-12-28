@@ -79,6 +79,28 @@ test('six hours is the end of a ticket, however much its agent says', async () =
   assert.deepEqual(jobs.requestsOf(), [], 'nobody had asked for it on the page');
 });
 
+test('whoever is not in any more begins nothing, also when they were put out while it was beginning', async () => {
+  const [agents, guests] = [[{ id: 'a'.repeat(12) }, { id: 'b'.repeat(12) }], [{ id: 'c'.repeat(12), role: 'run' }]];
+  const all = { agents, guests };
+  jobs.onlyThese(all);
+  const { id } = await jobs.askFor('research-business');
+  const [by, who] = [agents[0].id, guests[0].id];
+  for (const [what, left] of [[{ by }, { agents: agents.slice(1), guests }], [{ by, who }, { agents, guests: [] }], [{ by, who }, { agents, guests: [{ id: who, role: 'see' }] }]]) {
+    const beginning = jobs.beginJob({ asked: true, agent: 'Codex', ...what });
+    jobs.onlyThese(left);
+    await assert.rejects(beginning, /not connected any more, so nothing was begun/);
+    await assert.rejects(jobs.beginJob({ asked: true, agent: 'Codex', ...what }), /not connected any more, so nothing was begun/);
+    assert.deepEqual([busyRun(), jobs.requestsOf().map((one) => one.id)], [null, [id]], 'and what the owner asked for waits on');
+    jobs.onlyThese(all);
+  }
+  const { ticket } = await jobs.beginJob({ asked: true, agent: 'Codex', by });
+  jobs.onlyThese({ agents: agents.slice(0, 1), guests: [] });
+  assert.deepEqual(jobs.sayFor(ticket, 'Reading.'), { stop: false }, 'nobody else is touched');
+  jobs.onlyThese({ agents: [], guests: [] });
+  assert.equal(busyRun(), null);
+  assert.throws(() => jobs.jobOf(ticket), jobs.Over);
+});
+
 test('a request that something else is asked for after it is not put back over that', async () => {
   mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
   await jobs.askFor('research-business');

@@ -7,8 +7,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 
 import { VERSION } from '../config.mjs';
-import { guestHeader } from './team.mjs';
+import { guestHeader, sameGuest } from './team.mjs';
 import { Told, VERSIONS, addOpenAds, answerOf, toolbox } from '../mcp.mjs';
+import { UNUSED } from '../security.mjs';
 
 /** The most a message may be. */
 const MOST = 1024 * 1024;
@@ -103,6 +104,7 @@ ${body}
     'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src 'self' 'sha256-${STYLE_HASH}'; img-src 'self'; form-action ${formTo ? `'self' ${formTo}` : "'none'"}; frame-ancestors 'none'; base-uri 'none'`,
     'X-Frame-Options': 'DENY',
     'Cross-Origin-Opener-Policy': 'same-origin',
+    'Permissions-Policy': UNUSED,
     // With "no-referrer" a browser sends our own form with `Origin: null`, and its origin is how it is told from others.
     'Referrer-Policy': 'same-origin',
   });
@@ -119,10 +121,11 @@ const trouble = (error) => console.error(`mcp: ${error?.name ?? 'Error'}\n${Stri
 
 /**
  * The handler of `/mcp`. `agentOf(token)` answers `{ person, agent, guest }` of a token that is good now, or null: whose ads, and as who when they are not its own person's;
+ * `nowOf(caller)` the same of one that came in a while ago, as things are now, or null once it was disconnected;
  * `callPerson(person, method, path, body, { headers, signal })` asks that person's process; `log(req, person)` says whose
  * request it is.
  */
-export function createMcp({ url, agentOf, callPerson, log = () => {}, waitMs }) {
+export function createMcp({ url, agentOf, nowOf, callPerson, log = () => {}, waitMs }) {
   /** By agent, so one that begins thousands of conversations only makes itself forget. */
   const memories = new Map();
   /** The calls at work, for the message that cancels one. */
@@ -139,11 +142,18 @@ export function createMcp({ url, agentOf, callPerson, log = () => {}, waitMs }) 
   /** What one conversation of an agent remembers. Two windows of one agent look at things on their own. */
   const memoryOf = ({ agent }, session) => kept(kept(memories, agent.id, REMEMBERED, () => new Map()), session, TALKS, () => ({}));
 
-  /** How the tools ask this person's process, always as the agent and never with anything the agent sent about itself. */
-  const asking = ({ person, agent, guest = null }) => async (method, path, body, { signal = null, headers = {} } = {}) => {
+  /**
+   * How the tools ask this person's process, always as the agent and never with anything the agent sent about itself. A call
+   * may ask many times and wait in between, so each time it is looked up again who it works for and what it may do.
+   */
+  const asking = (caller) => async (method, path, body, { signal = null, headers = {} } = {}) => {
+    const now = nowOf(caller);
+    if (!now) throw new Told(GONE);
+    const { person, agent, guest } = now;
+    const still = () => sameGuest(nowOf(caller), now);
     let answer;
     try {
-      answer = await callPerson(person, method, path, body, { signal, headers: { ...headers, 'x-openads-by': 'agent', 'x-openads-agent': agent.name, ...guestHeader(guest) } });
+      answer = await callPerson(person, method, path, body, { signal, still, headers: { ...headers, 'x-openads-by': 'agent', 'x-openads-agent': agent.name, 'x-openads-agent-id': agent.id, ...guestHeader(guest) } });
     } catch (error) {
       if (signal?.aborted) throw error;
       // Whatever changes something may be done by now: said to have failed, it would be done twice.
@@ -195,11 +205,12 @@ export function createMcp({ url, agentOf, callPerson, log = () => {}, waitMs }) 
     // A page of somebody else in a browser. Neither program sends an origin.
     if (req.headers.origin !== undefined && req.headers.origin !== url) return sendJson(res, 403, failure(null, -32600, 'Not from there.'));
     const token = /^Bearer +(\S+)$/i.exec(req.headers.authorization ?? '')?.[1] ?? null;
-    const caller = token && agentOf(token);
-    if (!caller) {
+    const notIn = () => {
       const why = token ? `, error="invalid_token", error_description="${GONE}"` : '';
       return sendJson(res, 401, failure(null, -32001, token ? GONE : 'Sign in to OpenAdStudio first.'), { 'WWW-Authenticate': `Bearer resource_metadata="${url}/.well-known/oauth-protected-resource/mcp", scope="openadstudio"${why}` });
-    }
+    };
+    let caller = token && agentOf(token);
+    if (!caller) return notIn();
     log(req, caller.person);
     if (!/^application\/json\s*(;|$)/i.test(req.headers['content-type'] ?? '')) return sendJson(res, 415, failure(null, -32600, 'Send it as application/json.'));
     let message;
@@ -211,6 +222,9 @@ export function createMcp({ url, agentOf, callPerson, log = () => {}, waitMs }) 
       if (!(error instanceof SyntaxError)) return res.destroy();
       return sendJson(res, 400, failure(null, -32700, 'Not JSON.'));
     }
+    // What it sent may have taken its time to get here, and it may have been disconnected since.
+    caller = nowOf(caller);
+    if (!caller) return notIn();
     const problem = amiss(message);
     if (problem) return sendJson(res, problem[0], failure(null, problem[1], problem[2]));
     const version = req.headers['mcp-protocol-version'];

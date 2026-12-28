@@ -36,7 +36,9 @@ if (args[0] === 'serve' && !args.includes('--help') && !args.includes('-h')) {
 }
 
 if (args[0] === 'import' && !args.includes('--help') && !args.includes('-h')) {
-  // What somebody has in the OpenAdStudio of their computer, put into theirs on this server by whoever runs it.
+  // What somebody has in the OpenAdStudio of their computer, put into theirs on this server by whoever runs it. No signal
+  // opens a debugger in it (gateway.mjs serve): it can read what everybody has there.
+  process.on('SIGUSR1', () => {});
   try {
     const { importFolder } = await import('../server/cloud/import.mjs');
     process.exit(await importFolder(args.slice(1)));
@@ -91,7 +93,7 @@ Environment of openadstudio serve:
                               OPENADSTUDIO_R2_REGION (default auto)
   OPENADSTUDIO_SITE           the address of the page that tells what this is, linked from the sign-in and the menu
   OPENADSTUDIO_QUOTA_GB       how much each person may keep (default 5)
-  OPENADSTUDIO_BEHIND_PROXY   1 when a proxy of yours is in front, so that it says who is calling
+  OPENADSTUDIO_BEHIND_PROXY   1 when a proxy of yours is in front, so that it says who is calling (0: none)
   OPENADSTUDIO_SLEEP_AFTER    the seconds after which somebody who asks for nothing is put to sleep (default 900)
   OPENADSTUDIO_AWAKE          how many people can be awake at once (default: what the memory takes)
   OPENADSTUDIO_UPLOAD_POST_CLIENT  the client id to sign in with at Upload-Post (default: one is asked for once)`);
@@ -111,7 +113,7 @@ if (args[0] === 'doctor') {
   process.exit(0);
 }
 
-const { announcePanel, askPanel, claimPanel, closePanel, leavePanel, openBrowser, retirePanel, runningPanel, unlistedPanel } = await import('../server/instance.mjs');
+const { addressOf, announcePanel, askPanel, claimPanel, closePanel, leavePanel, openBrowser, retirePanel, runningPanel, unlistedPanel } = await import('../server/instance.mjs');
 
 if (args[0] === 'stop') {
   const running = await runningPanel();
@@ -134,8 +136,9 @@ if (said && !(said.body?.serves >= SERVES)) {
   running = await claimPanel();
 }
 if (running) {
-  console.log(`OpenAdStudio is already running at ${running.url}`);
-  if (!args.includes('--no-open')) openBrowser(running.url);
+  const address = await addressOf(running);
+  console.log(`OpenAdStudio is already running at ${address}`);
+  if (!args.includes('--no-open')) openBrowser(address);
   process.exit(0);
 }
 // Whatever ends this process takes its own file with it.
@@ -148,10 +151,12 @@ if (before) {
 
 const app = await startServer();
 announcePanel(app);
-console.log(`OpenAdStudio ${VERSION} is running at ${app.url}`);
+// This one opens in one browser, once; the browser that opened it goes on with the plain one.
+const address = app.address();
+console.log(`OpenAdStudio ${VERSION} is running at ${address}`);
 console.log(`Data folder: ${home()}`);
 console.log('Press Ctrl+C to stop.');
-if (!args.includes('--no-open')) openBrowser(app.url);
+if (!args.includes('--no-open')) openBrowser(address);
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {

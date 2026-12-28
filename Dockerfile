@@ -25,8 +25,9 @@ ENV OPENADSTUDIO_HOST=0.0.0.0 OPENADSTUDIO_PORT=4520 OPENADSTUDIO_DATA=/data
 EXPOSE 4520
 
 # There is no curl in here. A server that starts on a large bucket or a slow disk has a minute for it.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 CMD ["node", "-e", "fetch('http://127.0.0.1:' + process.env.OPENADSTUDIO_PORT + '/healthz').then((answer) => process.exit(answer.ok ? 0 : 1), () => process.exit(1))"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 CMD ["node", "--disable-sigusr1", "-e", "fetch('http://127.0.0.1:' + process.env.OPENADSTUDIO_PORT + '/healthz').then((answer) => process.exit(answer.ok ? 0 : 1), () => process.exit(1))"]
 
 # Without a shell in between, so that it hears when it is told to stop. It then lets what is on its way end, which takes up
-# to 26 seconds: whoever stops it has to wait for 30 (--stop-timeout, or `docker stop -t 30`).
-CMD ["node", "bin/openadstudio.mjs", "serve"]
+# to 26 seconds: whoever stops it has to wait for 30 (--stop-timeout, or `docker stop -t 30`). No signal opens Node's
+# debugger in it, nor in the one above: each can read all that is in /data.
+CMD ["node", "--disable-sigusr1", "bin/openadstudio.mjs", "serve"]

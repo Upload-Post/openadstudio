@@ -129,7 +129,10 @@ export function findWork(base, owner, ticket, { home = homedir() } = {}) {
 // ------------------------------------------------------------------ names that come from outside
 
 const PLAIN = /^[\p{L}\p{N}_][\p{L}\p{N} ._()&+,'’-]{0,119}$/u;
-/** What a business's folder holds. Nothing that runs, and nothing an agent takes orders from by its name. */
+/**
+ * What a business's folder holds. Nothing that runs, and nothing an agent takes orders from by its name, which is compared
+ * in plain letters: a disk that minds no capitals takes others that look the same for them.
+ */
 const KIND = /\.(json|md|txt|mp4|jpg|jpeg|png|webp)$/i;
 const ORDERS = /^(claude|agents|gemini|copilot-instructions)(\.\w+)*\.md$/i;
 
@@ -137,7 +140,7 @@ const ORDERS = /^(claude|agents|gemini|copilot-instructions)(\.\w+)*\.md$/i;
 export function placeIn(root, path) {
   const parts = typeof path === 'string' && path.length <= 240 ? path.split('/') : [];
   const last = parts.at(-1) ?? '';
-  const fine = parts.length > 0 && parts.length <= 6 && parts.every((part) => PLAIN.test(part) && !keptByWindows(part) && !/[. ]$/.test(part)) && KIND.test(last) && !ORDERS.test(last);
+  const fine = parts.length > 0 && parts.length <= 6 && parts.every((part) => PLAIN.test(part) && !keptByWindows(part) && !/[. ]$/.test(part)) && KIND.test(last) && !ORDERS.test(last.normalize('NFKC'));
   if (!fine) throw new UserError('OpenAdStudio sent a file with a name that has no place here, and nothing was written. Update the helper, or tell whoever runs OpenAdStudio.');
   let at = root;
   for (const part of parts) {

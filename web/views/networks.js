@@ -5,9 +5,9 @@
 // Every amount, date and word comes from the server. What was changed here is sent there, and what comes back is what the
 // question shows and the yes approves, with its seal: the server refuses it when anything of it is another by then.
 
-import { BUSY, act, adName, adNow, adState, api, connectThere, failureText, fmtEnd, fmtTime, h, isOn, link, loadNetworks, pauseThere, plural, putThere, readNetwork, render, state, turnOffAds, yesOr } from '../core.js';
+import { BUSY, act, adName, adNow, adState, api, connectThere, failureText, fmtEnd, fmtTime, h, isOn, link, loadNetworks, pauseThere, plural, putAwayThere, putThere, readNetwork, render, state, turnOffAds, yesOr } from '../core.js';
 import { ask, button, field, money, playVideo } from '../parts.js';
-import { offerAsk, offerButton } from './one-ad.js';
+import { offerAsk, offerButton, unreadBox } from './one-ad.js';
 
 const quiet = (label, run, props = {}) => h('button', { class: 'link-btn', type: 'button', onclick: run, ...props }, label);
 const NAMES = new Intl.DisplayNames(['en'], { type: 'region' });
@@ -87,6 +87,8 @@ const price = (net, offer) =>
       form.asked = { ...(await api('POST', '/api/networks/offer', { network: net.id, hook: offer.scene, ...more })).offer, given: more.given };
     } catch (error) {
       form.wrong = error.message;
+      // Refused, the ads there may stand in another way than this page shows.
+      await refresh().catch(() => {});
     }
   });
 
@@ -220,6 +222,7 @@ function part(net) {
     'section',
     { class: `sec nw is-${net.id}`, 'aria-label': `On ${net.name}`, 'data-network': net.id },
     h('h2', { class: 'lbl nw-title' }, `On ${net.name}`, live ? h('span', { class: 'live' }, 'Live') : null, from && !net.lacks ? h('span', { class: 'nw-from' }, `@${from}`) : null),
+    unreadBox(net.launch, { name: net.name, manager: net.manager, url: net.url, onYes: () => putAwayThere(net.id), busy: state.busy.has(`away:${net.id}`) }),
     ids.length ? h('ul', { class: `lc-ads n-${Math.min(Math.max(ids.length, 4), 6)}` }, ids.map((id) => adCard(net, id))) : null,
     body,
     ids.length

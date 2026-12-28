@@ -140,17 +140,31 @@ export function pointToListener() {
 }
 
 /**
+ * The ready-made ffmpeg for Macs with an Intel processor, and the SHA-256 of the two files it comes in. A computer runs what
+ * they hold, so nobody is told to bring them without both: a file that is not the one looked at is not even unpacked.
+ */
+export const INTEL_FFMPEG = { version: '9.1', sha256: { ffmpeg: null, ffprobe: null } };
+
+/** The command that brings it, or null while its files are not known. */
+function intelCommand({ version, sha256 }) {
+  const both = ['ffmpeg', 'ffprobe'];
+  if (!both.every((name) => /^[0-9a-f]{64}$/.test(sha256[name] ?? ''))) return null;
+  const brings = both.map((name) => `curl -fL -o ${name}.zip https://evermeet.cx/ffmpeg/${name}-${version}.zip`);
+  return ['mkdir -p ~/.openadstudio/bin', 'cd ~/.openadstudio/bin', ...brings, `printf '%s  %s\\n' ${both.map((name) => `${sha256[name]} ${name}.zip`).join(' ')} | shasum -a 256 -c -`, ...both.map((name) => `unzip -o ${name}.zip`), 'rm ffmpeg.zip ffprobe.zip'].join(' && ');
+}
+
+/**
  * What to do for each thing that is missing, by system. Every command was looked up on 23 Dec 2026: Homebrew has
  * `ffmpeg-full` ready made for Apple's processor and for Linux, and none for Intel Macs, which would build it for an hour.
  */
-export function commandsFor({ platform = process.platform, arch = machine(), exists = existsSync } = {}) {
+export function commandsFor({ platform = process.platform, arch = machine(), exists = existsSync, intel = INTEL_FFMPEG } = {}) {
   if (platform === 'darwin') {
     const brew = 'Homebrew itself comes from https://brew.sh.';
     const full = { do: '`brew install ffmpeg-full` (not plain `ffmpeg`: Homebrew makes that one without captions).', note: `OpenAdStudio finds it in its own folder: nothing else has to be set. ${brew}` };
-    const loose = {
-      do: '`mkdir -p ~/.openadstudio/bin && cd ~/.openadstudio/bin && for p in ffmpeg ffprobe; do curl -fL -o $p.zip https://evermeet.cx/ffmpeg/$p-9.1.zip && unzip -o $p.zip && rm $p.zip; done`',
-      note: 'It is the ready-made ffmpeg for Macs with an Intel processor (https://evermeet.cx/ffmpeg/). It does not hear words.',
-    };
+    const quick = intelCommand(intel);
+    const loose = quick
+      ? { do: `\`${quick}\``, note: 'It is the ready-made ffmpeg for Macs with an Intel processor (https://evermeet.cx/ffmpeg/), checked before it is unpacked. It does not hear words.' }
+      : { do: full.do, note: `On a Mac with an Intel processor Homebrew builds it there, which takes about an hour. ${full.note}` };
     return {
       ffmpeg: arch === 'arm64' ? full : loose,
       listener: arch === 'arm64' ? full : { do: 'Nothing: no ready-made ffmpeg for Intel Macs hears words.', note: null },

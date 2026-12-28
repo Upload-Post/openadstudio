@@ -18,7 +18,7 @@ import { FILES, LAST, TEXTS } from '../brought.mjs';
 import { readChat } from '../chat.mjs';
 import { cloud, currentWorkspace, home, readJson, writeJson } from '../config.mjs';
 import { normalizePlan, resolveModel } from '../creative.mjs';
-import { dropUploads, kept, linkTo, needRoom, takeUpload, uploadFor } from '../files.mjs';
+import { dropUploads, kept, linkTo, needRoom, takeUpload, takes, uploadFor } from '../files.mjs';
 import { footageDir, indexFootage, listFootage } from '../footage.mjs';
 import { bestOfOurs } from '../ours.mjs';
 import { busyRun, endOutside, getRun, noteOutside, resumeOutside, startOutside } from '../runs.mjs';
@@ -40,10 +40,12 @@ const LINK_SECONDS = 2 * 3600;
 const LEFT_MS = 48 * HOUR;
 /** Times a plan with something wrong is sent back before it is kept as it is: the page says what is wrong and nothing can be paid for. */
 const SENT_BACK = 3;
-/** The most a text may have in KB, and one ad among them: several times the largest one there has been. One of a business that is brought: what fits in a request. How many ads one work may leave, and how many lines on the page. */
-const MOST = { text: 400, ad: 40, brought: 900, ads: 60, lines: 500 };
+/** The most a text may have in KB, and one ad among them: several times the largest one there has been. One of a business that is brought: what fits in a request. How many texts such a business may come with: up to five are written of each film, so there is place for hundreds. How many ads one work may leave, and how many lines on the page. */
+const MOST = { text: 400, ad: 40, brought: 900, texts: 2000, ads: 60, lines: 500 };
 /** The work that brings a business from the OpenAdStudio of their computer (bring.mjs): it goes to a folder of its own (`job.into`) and not to the one that is open. */
 const BRING = 'bring-business';
+/** A business that comes brings ads and films with it, so it is for whoever all of it is of, and never for who they let in. */
+const NOT_THEIRS = 'Only whoever these ads are of can bring a business here.';
 
 /** This ticket is good for nothing any more; the message says why, to the agent. */
 export class Over extends Error {}
@@ -88,7 +90,8 @@ function online(taskId, options, ws) {
 }
 
 /** Keeps what the person asks for until their agent takes it up. It takes the place of what was waiting. */
-export async function askFor(taskId, options = {}, ws = currentWorkspace()) {
+export async function askFor(taskId, options = {}, ws = currentWorkspace(), { who = null } = {}) {
+  if (who && taskId === BRING) throw new UserError(NOT_THEIRS);
   const task = isBySite(taskId) ? { title: ON_THEIR_SITE[taskId] } : taskOf(taskId);
   if (!isBySite(taskId)) {
     online(taskId, options, ws);
@@ -135,17 +138,25 @@ const LETTERS = '0123456789abcdefghjkmnpqrstvwxyz';
 const newTicket = () => `${cloud().person}-${[...randomBytes(20)].map((byte) => LETTERS[byte & 31]).join('')}`;
 const plainTicket = (value) => String(value ?? '').trim().toLowerCase();
 
+/** Who is in, as the gateway last said: `{ agents, guests }`, or null when it has not yet. */
+let inside = null;
+/** Whether an agent, `by` its id, is still connected, and whoever let it in, `who` when that is a guest, may still do work here. */
+const isIn = ({ who, by }) => !inside || ((!who || inside.guests.some(({ id, role }) => id === who && role !== 'see')) && (!by || inside.agents.some(({ id }) => id === by)));
+const OUT = 'This agent is not connected any more, so nothing was begun.';
+
 /** Which of the two brains an agent is, by the name it gave when it signed in; the page draws its mark with it. */
 const engineOf = (name) => (/codex|chatgpt|openai/i.test(name ?? '') ? 'codex' : /claude/i.test(name ?? '') ? 'claude' : 'agent');
 
 /**
  * Begins a piece of work for the agent that asked: `{ run, ticket }`. `asked`: what the person asked for on the page, with
- * their words and choices, which is not waiting any more from then on. The ticket is told this once and never kept.
+ * their words and choices, which is not waiting any more from then on. The ticket is told this once and never kept. `by` is
+ * the id of that agent, and `who` the guest it works for, if any.
  */
-export async function beginJob({ task: taskId = null, options = {}, agent = null, who = null, asked = false, onStart = null }) {
+export async function beginJob({ task: taskId = null, options = {}, agent = null, by = null, who = null, asked = false, onStart = null }) {
+  if (!isIn({ who, by })) throw new UserError(OUT);
   const ws = currentWorkspace();
   const request = asked ? readRequest(ws) : null;
-  if (!request && begunBefore({ task: taskId, options, agent, who, asked })) return goOn(jobNow(), agent);
+  if (!request && begunBefore({ task: taskId, options, agent, who, asked })) return goOn(jobNow(), agent, by);
   const open = request ? null : jobNow();
   if (open) {
     const { title } = taskOf(open.task);
@@ -162,6 +173,7 @@ export async function beginJob({ task: taskId = null, options = {}, agent = null
     throw new UserError(`${stale} So what they asked for on the dashboard cannot be done as things are, and does not wait any more. Tell them, and call status.`);
   }
   const id = request?.task ?? taskId;
+  if (who && id === BRING) throw new UserError(NOT_THEIRS);
   const given = request?.options ?? options;
   online(id, given, ws);
   const task = taskOf(id);
@@ -177,7 +189,7 @@ export async function beginJob({ task: taskId = null, options = {}, agent = null
     undo,
     prepare: async (runId) => {
       const held = (await task.cloud.before?.(given)) ?? {};
-      job = { run: runId, ...(who ? { who } : {}), task: id, business: ws, options: id === 'finish-creatives' ? held : given, given, ticket: sha(ticket), begun_at: now(), heard_at: now(), ends_at: new Date(Date.now() + LIMITS.ticket).toISOString(), engine, held, wrote: [], refused: 0, request, ended: null };
+      job = { run: runId, ...(who ? { who } : {}), task: id, business: ws, options: id === 'finish-creatives' ? held : given, given, ticket: sha(ticket), ...(by ? { by: { [sha(ticket)]: by } } : {}), begun_at: now(), heard_at: now(), ends_at: new Date(Date.now() + LIMITS.ticket).toISOString(), engine, held, wrote: [], refused: 0, request, ended: null };
       try {
         saveJob(job);
       } catch (error) {
@@ -187,6 +199,11 @@ export async function beginJob({ task: taskId = null, options = {}, agent = null
     },
   });
   jobs.set(run.id, job);
+  // What goes before it takes a while, and whoever asked may have been put out meanwhile. What the owner asked for waits on.
+  if (!isIn({ who, by })) {
+    stopJob(job, 'page');
+    throw new UserError(OUT);
+  }
   if (request) rmSync(requestFile(ws), { force: true });
   watchOver(job);
   return { run, ticket };
@@ -208,10 +225,11 @@ function begunBefore({ task, options, agent, who, asked }) {
 }
 
 /** Another ticket for work that was begun: what was written for it is in their folder, and it goes on from there. The one from before is still good, for whoever has it. */
-function goOn(job, agent) {
+function goOn(job, agent, by) {
   const ticket = newTicket();
   job.older = [job.ticket, ...(job.older ?? [])].slice(0, 5);
   job.ticket = sha(ticket);
+  if (by) job.by = { ...job.by, [job.ticket]: by };
   job.heard_at = now();
   saveJob(job);
   noteOutside(job.run, `${agent ?? 'Your agent'} took it up again.`);
@@ -270,18 +288,32 @@ export function jobOf(ticket, { again = false } = {}) {
   if (!job && existsSync(runsDir())) job = readdirSync(runsDir()).filter((name) => name.endsWith('.job.json')).map((name) => readJson(join(runsDir(), name))).find(mine);
   if (!job) throw new Over(OVER.unknown);
   if (job.ended && !again) throw new Over(overOf(job.ended));
-  if (!job.ended) heard(job);
+  if (job.ended) return job;
+  // Whoever gives it up in time (watchOver) may not have come to it yet, as when this process has just begun.
+  if (!(Date.parse(job.ends_at) > Date.now())) throw new Over(OVER.late);
+  if (job.who && job.task === BRING) throw new Over(NOT_THEIRS);
+  heard(job);
   return job;
 }
 
 /** What is told of the job the person's agent is on now, for the page and the agent's status: null with none. */
 export const jobNow = () => [...jobs.values()].find((job) => !job.ended) ?? null;
 
-/** Ends what the agent of a guest was doing here once they may not any more: their ticket would go on working for hours. `guests`: who is in, `{ id, role }`. */
-export function endOfGuests(guests) {
+/**
+ * Who is in from now on: the agents that are connected, `{ id }`, and the people they let in, `{ id, role }`. The tickets of
+ * anybody else are over, because they would go on working for hours, and so is the work when none is left.
+ */
+export function onlyThese(said) {
+  inside = said;
   const job = jobNow();
-  if (!job?.who || guests.some(({ id, role }) => id === job.who && role !== 'see')) return;
-  if (job.sending) job.stopping = 'page';
+  if (!job) return;
+  const all = [job.ticket, ...(job.older ?? [])];
+  const left = all.filter((ticket) => isIn({ who: job.who, by: job.by?.[ticket] }));
+  if (left.length === all.length) return;
+  if (left.length) {
+    [job.ticket, ...job.older] = left;
+    saveJob(job);
+  } else if (job.sending) job.stopping = 'page';
   else stopJob(job, 'page');
 }
 
@@ -686,9 +718,12 @@ async function takeBusiness(job, { body, given, sent, reply, said, open }) {
   const early = [...given.keys()].filter((path) => LAST.includes(path));
   if (early.length && !done) return refused([`${listed(early)} ${early.length === 1 ? 'goes' : 'go'} last, with done.`]);
   if (done && !coming.isOf(job, given.get('inputs.json')?.value)) return refused(['inputs.json has to come with it, and be of the business that was said at first.']);
-  const texts = [...given];
+  // Who said yes to what is written here, by this server, and never comes from a computer.
+  const texts = [...given].filter(([path]) => path !== 'approvals.jsonl');
+  const all = new Set([...coming.textsIn(job.into), ...[...given.keys()].filter((path) => !LAST.includes(path))]).size;
+  if (all > MOST.texts) return refused([`A business may come with up to ${MOST.texts.toLocaleString('en-US')} texts, and with these it would be ${all.toLocaleString('en-US')}. Whoever runs OpenAdStudio on the web can put it there whole, with openadstudio import.`]);
   try {
-    needRoom(texts.reduce((sum, [, { text }]) => sum + Buffer.byteLength(text), 0));
+    needRoom(texts.reduce((sum, [, { text }]) => sum + takes(Buffer.byteLength(text)), 0));
   } catch (error) {
     return refused([wordsOf(error)]);
   }
@@ -703,7 +738,7 @@ async function takeBusiness(job, { body, given, sent, reply, said, open }) {
     }
   }
   // What is said last is written last, in its order, whatever order it came in.
-  for (const [path, { text }] of texts.sort(([one], [other]) => LAST.indexOf(one) - LAST.indexOf(other))) coming.putText(job.into, path, text);
+  for (const [path, { text, value }] of texts.sort(([one], [other]) => LAST.indexOf(one) - LAST.indexOf(other))) coming.putText(job.into, path, coming.asBrought(path, value) ?? text);
   if (wrong.length) return refused(wrong, 'Some of it was left out.');
   if (!done) {
     const told = { ok: true, text: 'Kept.', problems: [] };
@@ -727,9 +762,11 @@ async function takeBusiness(job, { body, given, sent, reply, said, open }) {
 function tooMuch(job, dir, given) {
   const ads = new Set([...job.wrote, ...given.keys()].filter((path) => path.startsWith('ads/')));
   if (ads.size > MOST.ads) return `One search may leave up to ${MOST.ads} ads, and with these it would be ${ads.size}. Send the strongest ones.`;
-  const sizeOf = (path) => statSync(join(dir, path), { throwIfNoEntry: false })?.size ?? 0;
   // What takes no more room than what it takes the place of is always kept.
-  const more = [...given].reduce((sum, [path, { text }]) => sum + Math.max(0, Buffer.byteLength(text) - sizeOf(path)), 0);
+  const more = [...given].reduce((sum, [path, { text }]) => {
+    const [there, bytes] = [statSync(join(dir, path), { throwIfNoEntry: false }), Buffer.byteLength(text)];
+    return sum + (there ? Math.max(0, bytes - there.size) : takes(bytes));
+  }, 0);
   try {
     if (more) needRoom(more);
     return null;

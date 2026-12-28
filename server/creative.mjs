@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { CAMERA, FIRST_MARK, LEGIBLE, ROOM, TAIL, cameraMoves, cameraPath, shapeView, viewAt, wideView } from './camera.mjs';
 import { editFilms, filmKey, filmWords, filmingItems, isActed, normalizeActed } from './script.mjs';
 import { MUSIC_CHOICE_VERSION, MUSIC_MODELS, musicCostOf, musicModel, usualMusicModel } from './sound.mjs';
-import { PROOF_WHERE, UserError, list, oneOf, referenceAds, safeHttpUrl, slugify, str } from './workspace.mjs';
+import { PROOF_WHERE, UserError, list, oneOf, referenceAds, safeHttpUrl, slugify, str, withoutLogin } from './workspace.mjs';
 
 /**
  * The plan of an ad, and the arithmetic that turns it into a cut: which
@@ -1088,7 +1088,7 @@ export function normalizePlan(raw, footage = []) {
     hook_visual: hookVisual,
     beats,
     caption: str(raw.caption, 2000),
-    landing_url: safeHttpUrl(raw.landing_url),
+    landing_url: safeHttpUrl(withoutLogin(raw.landing_url)),
     call_to_action: oneOf(raw.call_to_action, CALLS_TO_ACTION, 'LEARN_MORE'),
     needs: list(raw.needs, 8, (item) => str(item, 600)),
     notes: list(raw.notes, 8, (item) => str(item, 600)),

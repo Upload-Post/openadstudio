@@ -397,6 +397,8 @@ function createOAuth({ id, label, resource, secret, authorizeExtras = {} }) {
   async function signOut({ fetchImpl = fetch } = {}) {
     const current = stored();
     deleteSecret(secret);
+    // On the web what they have here may go to somebody else after this: one that was halfway does not end up there.
+    if (cloud()) pending = new Map(), keepBegun();
     await revoke(current, { fetchImpl });
   }
 

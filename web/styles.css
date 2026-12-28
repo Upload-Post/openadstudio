@@ -1105,9 +1105,12 @@ input.big {
   font-size: 16px;
 }
 
-/* One fact a line, as in the terminal. */
+/* One fact a line, as in the terminal. The text of a public post is there whole, and its answer stays in sight. */
 .askbar-text > span:last-child {
+  max-height: 40vh;
+  overflow-y: auto;
   white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 
 .askbar-by {
@@ -11131,6 +11134,7 @@ ul.lab-list {
   display: grid;
   gap: 4px;
   max-width: 52ch;
+  overflow-wrap: anywhere;
   color: var(--ink-2);
 }
 

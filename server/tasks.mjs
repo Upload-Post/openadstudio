@@ -323,15 +323,15 @@ export const TASKS = {
       return problems[0] ?? otherSince({ ...state, videos, settings, ...options?.yes, launch: state.stale ? null : state.launch });
     },
     worker: async ({ options, signal, emit }) => {
-      const { seen, caption } = options.yes ?? {};
-      const launch = await prepare({ settings: options.launch, seen, caption, signal, emit });
+      const { seen, covers, caption } = options.yes ?? {};
+      const launch = await prepare({ settings: options.launch, seen, covers, caption, signal, emit });
       const count = Object.keys(launch.ads).length;
       return { summary: `${count} ${count === 1 ? 'ad is' : 'ads are'} ready on TikTok, paused. Nothing is spent until you turn them on.` };
     },
   },
   // One more video beside the ads that run, in a campaign of its own. `options.add` is `{ hook, days, daily, approved }`,
   // the amount the owner said yes to: it is made paused and then turned on, because the yes was for that. What it was read
-  // with goes too, where it was said: `launch`, `text` and `page`, and the video in `options.yes`.
+  // with goes too, where it was said: `launch`, `text` and `page`, and the video and its cover in `options.yes`.
   'add-ad': {
     title: 'New ad',
     started: 'Putting the new ad on TikTok.',
@@ -439,7 +439,7 @@ function unfilmable(plan, hooks) {
 export const NOT_ONLINE = 'This is not in the web version.';
 
 /** One more ad as launch.mjs takes it: what was asked for, and what the yes was read with. */
-const added = ({ add: { launch: shown, ...asked } = {}, yes } = {}) => ({ ...asked, shown, seen: yes?.seen });
+const added = ({ add: { launch: shown, ...asked } = {}, yes } = {}) => ({ ...asked, shown, seen: yes?.seen, covers: yes?.covers });
 
 /** An ad for another network as elsewhere.mjs takes it. */
 const putIn = ({ put = {} } = {}) => put;

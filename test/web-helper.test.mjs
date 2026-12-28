@@ -99,8 +99,16 @@ test('the ffmpeg that can draw is the one used, wherever it is on the list', { s
 test('each system is told its own command, and what works without each thing', () => {
   const does = (platform, arch, there = []) => doctor.commandsFor({ platform, arch, exists: (file) => there.includes(file) });
   assert.match(does('darwin', 'arm64').ffmpeg.do, /^`brew install ffmpeg-full`/);
-  // Homebrew has none ready made for an Intel Mac.
-  assert.match(does('darwin', 'x64').ffmpeg.do, /evermeet\.cx/);
+  // Homebrew has none ready made for an Intel Mac. The one there is comes only with what its files are checked against.
+  const intel = (sha256) => doctor.commandsFor({ platform: 'darwin', arch: 'x64', intel: { version: '9.1', sha256 } }).ffmpeg;
+  const [one, two] = ['a'.repeat(64), 'b'.repeat(64)];
+  for (const known of [{ ffmpeg: null, ffprobe: null }, { ffmpeg: one, ffprobe: null }, { ffmpeg: one, ffprobe: 'b' }]) {
+    assert.match(intel(known).do, /^`brew install ffmpeg-full`/);
+    assert.match(intel(known).note, /about an hour/);
+  }
+  const { do: brings } = intel({ ffmpeg: one, ffprobe: two });
+  assert.match(brings, new RegExp(`ffmpeg-9\\.1\\.zip .*ffprobe-9\\.1\\.zip && printf .* ${one} ffmpeg\\.zip ${two} ffprobe\\.zip \\| shasum -a 256 -c - && unzip`));
+  for (const known of Object.values(doctor.INTEL_FFMPEG.sha256)) assert.ok(known === null || /^[0-9a-f]{64}$/.test(known));
   assert.match(does('win32', 'x64').ffmpeg.do, /^`winget install --id Gyan\.FFmpeg --exact`/);
   assert.match(does('linux', 'x64', ['/usr/bin/apt-get']).ffmpeg.do, /^`sudo apt install ffmpeg`/);
   assert.match(does('linux', 'x64', ['/usr/bin/dnf']).ffmpeg.do, /ffmpeg-free ffmpeg --allowerasing/);
@@ -193,7 +201,7 @@ test('a folder that cannot be written sends the work to the home folder', { skip
 test('a name that comes from outside never leads out of the folder, nor to something that gives orders or runs', () => {
   const root = scratch('root');
   for (const good of ['business.json', 'creative/plan.json', 'creative/assets/take-0a1b2c.mp4', 'footage/brand-logo.png', 'ads/meta-123.json', 'launch/history/2026-12-23.json', 'footage/Mi vídeo (2).mp4']) assert.equal(mirrors.placeIn(root, good), join(root, ...good.split('/')), good);
-  const bad = ['../business.json', 'creative/../../x.json', '/etc/passwd', '/x.json', 'C:\\x.json', 'creative\\plan.json', './x.json', 'a//b.json', '', null, undefined, 7, 'x', 'run.sh', 'x.command', 'x.exe', 'x.json.exe', '.env', '.claude/settings.json', '.mcp.json', 'CLAUDE.md', 'claude.local.md', 'AGENTS.md', 'creative/AGENTS.override.md', 'GEMINI.md', 'con.json', 'NUL.txt', 'creative/lpt1.json', 'x.json ', 'x.json.', 'creative /x.json', 'a/b/c/d/e/f/g.json', `${'x'.repeat(300)}.json`, 'x\u0000.json', 'x\n.json', '%1.png', 'x:y.json', '~/x.json', '-rf.json'];
+  const bad = ['../business.json', 'creative/../../x.json', '/etc/passwd', '/x.json', 'C:\\x.json', 'creative\\plan.json', './x.json', 'a//b.json', '', null, undefined, 7, 'x', 'run.sh', 'x.command', 'x.exe', 'x.json.exe', '.env', '.claude/settings.json', '.mcp.json', 'CLAUDE.md', 'claude.local.md', 'AGENTS.md', 'creative/AGENTS.override.md', 'GEMINI.md', 'AGENT\u017f.md', 'creative/copilot-in\u017ftructions.md', '\uff23LAUDE.md', 'con.json', 'NUL.txt', 'creative/lpt1.json', 'x.json ', 'x.json.', 'creative /x.json', 'a/b/c/d/e/f/g.json', `${'x'.repeat(300)}.json`, 'x\u0000.json', 'x\n.json', '%1.png', 'x:y.json', '~/x.json', '-rf.json'];
   for (const name of bad) assert.throws(() => mirrors.placeIn(root, name), UserError, String(name));
   if (!windows) {
     // A link that was put there leads outside, whoever put it.

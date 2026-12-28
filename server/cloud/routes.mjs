@@ -9,17 +9,18 @@ import { join } from 'node:path';
 import { ROOT, cloud, currentWorkspace, home, readJson, readSettings, updateSettings, writeJson } from '../config.mjs';
 import { uploadPostWho } from '../connections.mjs';
 import { kept, lateAt, linkTo, sweepLate } from '../files.mjs';
-import { filmThere, mayRunThere, numbersThere, recordsThere, refreshThere, resultsThere } from '../elsewhere.mjs';
-import { fileToGive, ownVideoFile, readAccount, readLaunch, refresh, standingOf } from '../launch.mjs';
+import { filmThere, mayRunThere, numbersThere, readThere, recordsThere, refreshThere, resultsThere } from '../elsewhere.mjs';
+import { fileToGive, ownVideoFile, readAccount, readLaunch, refresh, restsUnread, standingOf } from '../launch.mjs';
 import { OAUTH, falOAuth, uploadPostOAuth } from '../oauth.mjs';
 import { fetchResults, readResults } from '../results.mjs';
 import { busyRun } from '../runs.mjs';
 import { tokenMatches } from '../security.mjs';
 import { FILMING, isActed, sketchKey } from '../script.mjs';
+import { siteOf } from '../site.mjs';
 import * as studio from '../studio.mjs';
 import { UserError, listBusinesses, workspaceDir } from '../workspace.mjs';
 import { guestIn, guestMay, refusal } from './team.mjs';
-import { LEAST_HELPER, Over, askFor, checkFor, describeJob, dropRequest, endOfGuests, isBySite, jobNow, jobOf, placesFor, requestsOf, sayFor, sendFor, sendingNow } from './jobs.mjs';
+import { LEAST_HELPER, Over, askFor, checkFor, describeJob, dropRequest, isBySite, jobNow, jobOf, onlyThese, placesFor, requestsOf, sayFor, sendFor, sendingNow } from './jobs.mjs';
 
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
@@ -106,6 +107,24 @@ const outsideFile = () => join(home(), 'cloud.json');
 const outside = () => readJson(outsideFile(), {}) ?? {};
 const learn = (change) => writeJson(outsideFile(), { ...outside(), ...change });
 
+/** For how long a question says that an agent changed the site of a business. */
+const SITE_MS = 7 * 24 * HOUR;
+/**
+ * An agent may put right the site of a business, and it is by that site that a question tells whether an ad leads somewhere
+ * else (asks.mjs opens). So which one it was is kept here, where no agent writes: the one before its first change of the
+ * week. Changed on the page it is theirs, and nothing is kept.
+ */
+export function noteSite(was, is, { agent, ws = currentWorkspace() }) {
+  if (!was || siteOf(was) === siteOf(is)) return;
+  const { [ws]: before, ...others } = outside().sites ?? {};
+  learn({ sites: agent ? { ...others, [ws]: { was: siteBefore(ws) ?? was, at: now() } } : others });
+}
+/** The site a business had before an agent changed it in the last days, or null. */
+export function siteBefore(ws = currentWorkspace()) {
+  const { was, at } = outside().sites?.[ws] ?? {};
+  return was && Date.now() - Date.parse(at) < SITE_MS ? was : null;
+}
+
 const short = (value, most) => (typeof value === 'string' ? value.replace(/[\u0000-\u001f]/g, '').slice(0, most) : null);
 const stamp = (value) => (Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null);
 
@@ -157,10 +176,16 @@ function filmsOut(ws) {
 const ON = new Set(['running', 'scheduled', 'review']);
 const adsOn = (launch) => Object.values(launch?.ads ?? {}).some((ad) => ad?.id && ON.has(standingOf(launch, ad)));
 
+/**
+ * When ads that came from a computer and read as off are looked at with nobody there: as they come, and then once a day
+ * until they are put away. Their file says how they stood there, and somebody may turn them on where they are. Null for any other.
+ */
+const offDue = (record, key) => (record?.brought && restsUnread(record, 0) ? Math.max((Date.parse(record.checked_at ?? '') || 0) + 24 * HOUR, (Date.parse(outside().tried?.[key] ?? '') || 0) + 6 * HOUR) : null);
+
 /** When the ads of a business have to be read again with nobody looking: 6 hours after the last time, and an hour after a try that failed. */
 function numbersDue(ws) {
   const launch = readLaunch(ws);
-  if (!adsOn(launch)) return null;
+  if (!adsOn(launch)) return offDue(launch, ws);
   const last = readResults(ws);
   const read = Date.parse((last?.launch_id === launch.id ? last.fetched_at : null) ?? launch.live_since ?? '') || Date.now();
   const tried = Date.parse(outside().tried?.[ws] ?? '') || 0;
@@ -168,10 +193,17 @@ function numbersDue(ws) {
 }
 
 /** The same for its ads on each of the other networks: `[{ network, at }]`. */
-const thereDue = (ws) => recordsThere(ws).filter(mayRunThere).map((record) => ({
+const thereDue = (ws) => recordsThere(ws).map((record) => ({
   network: record.network,
-  at: Math.max((Date.parse(resultsThere(record.network, ws)?.fetched_at ?? record.live_since ?? '') || Date.now()) + 6 * HOUR, (Date.parse(outside().tried?.[`${ws}/${record.network}`] ?? '') || 0) + HOUR),
-}));
+  at: !mayRunThere(record) ? offDue(record, `${ws}/${record.network}`) : Math.max((Date.parse(resultsThere(record.network, ws)?.fetched_at ?? record.live_since ?? '') || Date.now()) + 6 * HOUR, (Date.parse(outside().tried?.[`${ws}/${record.network}`] ?? '') || 0) + HOUR),
+})).filter(({ at }) => at !== null);
+
+/** Ads that came from a computer, only the ones that the network said it has, read from here: of the others there is nothing but what their file says, whoever wrote it. */
+const known = (record) => (record?.brought ? { ...record, ads: Object.fromEntries(Object.entries(record.ads ?? {}).filter(([, ad]) => ad?.said_at)) } : record);
+
+/** Whether this person has ads that run or are about to, on any network: the server keeps a place for them (people.mjs), so nobody gets one by writing that they have (`known`). */
+export const anyAdsOn = () =>
+  folders().some((ws) => adsOn(known(readLaunch(ws))) || recordsThere(ws).some((record) => mayRunThere(known(record))));
 
 /** When this process wants to be woken if it sleeps, or null. */
 export function wakeAt() {
@@ -236,8 +268,9 @@ async function doWhatIsDue() {
     for (const { network } of thereDue(ws).filter(({ at }) => at <= Date.now())) {
       learn({ tried: { ...(outside().tried ?? {}), [`${ws}/${network}`]: now() } });
       try {
-        await refreshThere(network, { ws });
-        await numbersThere(network, { ws });
+        // Of ads that are off, and were, there are no numbers to read.
+        const on = mayRunThere(readThere(network, ws));
+        if (mayRunThere(await refreshThere(network, { ws })) || on) await numbersThere(network, { ws });
         if (!read.includes(ws)) read.push(ws);
       } catch (error) {
         if (!(error instanceof UserError)) console.error(error);
@@ -247,8 +280,8 @@ async function doWhatIsDue() {
     if (due === null || due > Date.now()) continue;
     learn({ tried: { ...(outside().tried ?? {}), [ws]: now() } });
     try {
-      await refresh({ ws });
-      await fetchResults({ ws });
+      const on = adsOn(readLaunch(ws));
+      if (adsOn(await refresh({ ws })) || on) await fetchResults({ ws });
       if (!read.includes(ws)) read.push(ws);
     } catch (error) {
       if (!(error instanceof UserError)) console.error(error);
@@ -292,8 +325,9 @@ export async function privateRoute(req, pathname, body) {
   if (route === 'GET empty') return { status: 200, value: { empty: nothingYet() } };
   if (route === 'PUT agents') {
     const agents = (Array.isArray(body.agents) ? body.agents : []).slice(0, 50).map((agent) => ({ id: short(agent?.id, 60), name: short(agent?.name, 80) || 'An agent', since: stamp(agent?.since), last: stamp(agent?.last), ...(short(agent?.who, 12) ? { who: short(agent.who, 12) } : {}) }));
+    // First what ends, and then what the page shows: with the disk full the second is not written.
+    onlyThese({ agents: Array.isArray(body.agents) ? body.agents : [], guests: Array.isArray(body.guests) ? body.guests : [] });
     learn({ agents: agents.filter((agent) => agent.id) });
-    endOfGuests(Array.isArray(body.guests) ? body.guests : []);
     return { status: 200, value: { ok: true } };
   }
   if (route === 'POST due') return { status: 200, value: await doWhatIsDue() };
@@ -315,29 +349,30 @@ function nothingYet(dir = join(home(), 'workspaces')) {
 /** How often Upload-Post is asked whose the sign-in is when nobody signs in. */
 const WHOSE_MS = 6 * HOUR;
 /**
- * The email they have at Upload-Post now, or null when that was asked not long ago or nobody can say. They may change it
- * there at any time, and it is what the server knows them by when they come in from another browser.
+ * The email they have at Upload-Post now, as whoIsIt answers it, or null when that was asked not long ago or nobody can say.
+ * They may change it there at any time, and it is what the server knows them by when they come in from another browser.
  */
 export async function emailNow() {
   if (!uploadPostOAuth.connected() || Date.now() - Date.parse(readSettings().upload_post?.checked_at) < WHOSE_MS) return null;
-  return (await whoIsIt()).value.email ?? null;
+  const { value } = await whoIsIt();
+  return value.email ? value : null;
 }
 
-/** Whose the sign-in on file is now, as Upload-Post says it: null when it cannot be used any more, and 503 when nobody knows. */
+/** Whose the sign-in on file is now, as Upload-Post says it, with the token that says so (`access`), for the server to ask by itself: null when it cannot be used any more, and 503 when nobody knows. */
 async function whoIsIt() {
   const gone = { status: 200, value: { email: null } };
   const later = { status: 503, value: { error: 'Upload-Post did not answer. Try again in a minute.' } };
   /** `least`: a token that is good for that long; more than any lives asks for a new one, which says whether the sign-in itself holds. */
   const token = (least) => uploadPostOAuth.accessToken({ minValidMs: least });
   try {
-    const held = await token(MINUTE);
-    if (!held) return gone;
-    const { email, plan } = await uploadPostWho(held).catch(async (error) => {
+    let access = await token(MINUTE);
+    if (!access) return gone;
+    const { email, plan } = await uploadPostWho(access).catch(async (error) => {
       if (error?.status !== 401) throw error;
-      return uploadPostWho(await token(400 * 24 * HOUR));
+      return uploadPostWho((access = await token(400 * 24 * HOUR)));
     });
     updateSettings({ upload_post: { ...(readSettings().upload_post ?? {}), email, plan: short(plan, 60), checked_at: now() } });
-    return { status: 200, value: { email } };
+    return { status: 200, value: { email, access } };
   } catch (error) {
     return uploadPostOAuth.connected() && error?.status !== 401 ? later : gone;
   }

@@ -35,16 +35,34 @@ export function oneOf(value, allowed, fallback) {
   return allowed.includes(value) ? value : fallback;
 }
 
-/** Only http(s) links ever reach the page: a `javascript:` URL from a scraped ad must not. */
+/**
+ * Only http(s) links ever reach the page: a `javascript:` URL from a scraped ad must not. Nor one with a user name or a
+ * password in it: they come before the site and look like another one.
+ */
 export function safeHttpUrl(value) {
   const text = str(value, 1000);
   if (!text) return null;
   try {
     const url = new URL(text);
-    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
+    return (url.protocol === 'http:' || url.protocol === 'https:') && !hasLogin(url) ? url.href : null;
   } catch {
     return null;
   }
+}
+
+/** Whether an address carries a user name or a password. */
+export const hasLogin = (value) => URL.canParse(value ?? '') && Boolean(new URL(value).username || new URL(value).password);
+
+/** What whoever writes one down as the page of an ad is told. */
+export const NO_LOGIN = 'The address of the page has a user name or a password in it. Take that out and say it again.';
+
+/** The same page without them: what was on file before they were refused goes on being the page it was. */
+export function withoutLogin(value) {
+  if (!hasLogin(value)) return value;
+  const url = new URL(value);
+  url.username = '';
+  url.password = '';
+  return url.href;
 }
 
 const int = (value) => (Number.isFinite(value) ? Math.max(0, Math.round(value)) : null);
@@ -79,7 +97,7 @@ export function normalizeInputs(raw) {
   if (url && !/^https?:\/\//i.test(url)) url = `https://${url}`;
   const quotes = quoteList(input.quotes);
   return {
-    url: safeHttpUrl(url),
+    url: safeHttpUrl(withoutLogin(url)),
     notes: str(input.notes, 2000) ?? '',
     market: str(input.market, 60) ?? 'United States',
     language: str(input.language, 40) ?? 'English',

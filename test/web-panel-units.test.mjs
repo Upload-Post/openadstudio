@@ -270,6 +270,7 @@ test('an ad that adds nothing to the budget is asked about too: an agent turns n
   assert.deepEqual([ask.what, ask.amount, ask.currency, ask.yes, ask.hooks, files], ['turn_on', 0, null, 'Yes, turn it on', ['vows'], []]);
   assert.match(ask.line, /It spends from the budget of the ad beside it: nothing is added\./);
   assert.deepEqual(calls, []);
+  answers.smart_plus_list_adgroups = { adgroups: [{ adgroup_id: '8801' }, { adgroup_id: '8802' }] };
   const yes = await answerAsk(ask.id, { approve: true, amount: 0 });
   assert.equal(yes.done, true, JSON.stringify(yes));
   assert.equal(readLaunch().ads.vows.off, undefined);
@@ -303,6 +304,7 @@ test('a question is there for the process that comes next, with how the others e
   assert.deepEqual(asksState().map(({ id }) => id), [last.id]);
   assert.deepEqual([askNow(second.id).answer, askNow(first.id).next], ['no', second.id]);
   assert.deepEqual(refusedToday().map(({ what, hooks }) => [what, hooks]), [['turn_on', ['chairs']]]);
+  await assert.rejects(createAsk({ what: 'turn_on', hook: 'chairs', days: 3 }, { by: 'Codex' }), /said no to this less than half an hour ago/, 'the process that comes next holds it back too');
   assert.throws(() => askNow('0'.repeat(12)), /no question with that id/);
   // In the local panel nothing of this is written: its questions live in memory.
   delete process.env.OPENADSTUDIO_CLOUD;

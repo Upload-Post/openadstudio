@@ -22,7 +22,7 @@ const MAX_BATCH = 8;
 /** fal's storage takes a single PUT of up to 90 MB. */
 export const MAX_UPLOAD_BYTES = 90 * 1024 * 1024;
 /** Where fal keeps what its models make (its own files, and Google's storage under some of them): the server asks nowhere else. */
-const FAL_FILES = ['fal.media', 'fal.ai', 'fal.run', 'storage.googleapis.com'];
+export const FAL_FILES = ['fal.media', 'fal.ai', 'fal.run', 'storage.googleapis.com'];
 
 export class FalError extends Error {
   constructor(message, code = 'failed') {

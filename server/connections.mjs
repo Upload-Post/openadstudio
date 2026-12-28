@@ -97,7 +97,9 @@ export async function uploadPostWho(accessToken, { fetchImpl = fetch } = {}) {
   // As it is written there: one with a space around it is another account of theirs, and is not let in as the one without.
   const email = typeof me?.email === 'string' ? me.email : '';
   if (!/^[^\s@]+@[^\s@]+$/.test(email)) throw new McpError('Upload-Post answered with an unexpected response.');
-  return { email, plan: String(me.plan ?? '') };
+  // Upload-Post does not say it yet. An email changes hands and this would not, so it is kept from the day it does.
+  const id = typeof me.account_id === 'string' && me.account_id.length <= 100 ? me.account_id : '';
+  return { email, plan: String(me.plan ?? ''), ...(id ? { account_id: id } : {}) };
 }
 
 const FAL_BILLING = 'https://fal.ai/dashboard/billing';

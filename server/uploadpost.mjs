@@ -337,7 +337,8 @@ function client(call, fetchImpl) {
         // once sends the file as it reads it, and to that address alone.
         const sent = cloud() ? { redirect: 'error', duplex: 'half', body: createReadStream(here) } : { body: readFileSync(here) };
         const headers = { ...stageHeaders(contentType, created.headers), ...(cloud() ? { 'content-length': String(size) } : {}) };
-        const put = await fetchImpl(target, { method: 'PUT', headers, ...sent, signal: AbortSignal.timeout(10 * 60_000) });
+        // One that fails halfway would leave the file open.
+        const put = await fetchImpl(target, { method: 'PUT', headers, ...sent, signal: AbortSignal.timeout(10 * 60_000) }).finally(() => sent.body.destroy?.());
         if (!put.ok) throw new UploadPostError(`The upload of ${basename(file)} failed (HTTP ${put.status}).`);
         const done = await ask('complete_media_upload', { uploadId });
         const address = followed(done?.media_url);

@@ -300,7 +300,7 @@ test('with the videos in a bucket: they go there, only their own person sees the
   await again.stop();
 });
 
-test('somebody who changed their email at Upload-Post gets back their business, fal and agents, and what was made for the new one goes', async () => {
+test('somebody who changed their email at Upload-Post gets back their business and fal, and what was made for the new one goes', async () => {
   const world = await services('five');
   const server = await serve(world);
   const ana = await visitor(server.url).signIn('ana');

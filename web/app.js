@@ -1,7 +1,7 @@
 // OpenAdStudio dashboard: the frame around the views, and the start-up.
 
 import { SERVICE_NAME, STEPS, VIEWS, adSteps, addBusiness, anyOn, businessNow, cloud, connectedCount, fmtTimecode, freshenFal, go, guest, h, isHome, keepTyped, launchNow, loadPeople, loadRun, lookAgain, nextAction, openBusiness, refresh, saysYes, schedulePoll, setRenderer, setTheme, signInAgain, signOut, state, stepStatus, steps, takeReturnView, takeTyped, toast, tooNew } from './core.js';
-import { askBar, button, runBar } from './parts.js';
+import { askBar, button, hasCome, runBar } from './parts.js';
 import { activity } from './views/activity.js';
 import { ads } from './views/ads.js';
 import { business } from './views/business.js';
@@ -318,10 +318,13 @@ setInterval(() => {
 setInterval(() => {
   if (!document.hidden) lookAgain();
 }, 3000);
-// Back from the terminal: at once.
+// Back from the terminal: at once. What pays waits until whoever comes back has seen it (parts.js wasRead).
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) lookAgain({ now: true });
+  if (document.hidden) return;
+  hasCome();
+  lookAgain({ now: true });
 });
+window.addEventListener('focus', hasCome);
 
 // With no engine yet, the reader is in a terminal installing one: look again by ourselves so the page moves on when it is there.
 setInterval(async () => {
@@ -350,14 +353,15 @@ async function start() {
     state.view = takeReturnView() ?? 'connections';
     history.replaceState(null, '', `/#${state.view}`);
   } else if (location.search) history.replaceState(null, '', `/${location.hash}`);
-  if (outcome && service) toast(...outcome(service));
   if (!VIEWS.includes(state.view)) state.view = 'home';
   render();
   try {
     await refresh();
+    // Now it is known where this is (on the web there is no key to use instead), and what is connected: anybody can write
+    // an address that ends in "connected", so that is only said when it is.
+    const { fal, upload_post: up } = state.data.connections;
+    if (outcome && service && (outcome !== OAUTH_RESULT.connected || (query.get('service') === 'fal' ? fal : up)?.connected)) toast(...outcome(service));
     if (cloud()) {
-      // Now it is known where this is: on the web there is no key to use instead.
-      if (outcome && service) toast(...outcome(service));
       // Back from signing in: what was typed and the page it was on, or the one the sign-in was asked for from.
       const from = query.has('oauth') || location.hash.length > 1 ? null : takeReturnView();
       if (from) {
