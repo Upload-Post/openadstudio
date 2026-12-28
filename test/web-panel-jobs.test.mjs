@@ -220,6 +220,13 @@ test('no path of the server leaves it, whoever wrote it down', () => {
   assert.equal(readInputs().url, 'https://canoe.example/');
 });
 
+test('where the program is does not take a piece out of an address, nor of what somebody wrote', () => {
+  const keeps = { lines: 'claude mcp add openadstudio-web https://app.openadstudio.example/mcp', up: 'https://app.openadstudio.example/files/x', page: 'https://slotly.example/app/pay', at: 'Page: slotly.example, at /app/pay', store: 'https://apps.apple.example/app', said: 'It opens /app and /application.' };
+  assert.deepEqual(JSON.parse(scrubbed(JSON.stringify(keeps), { root: '/app' })), keeps);
+  const says = { stack: 'at it (file:///app/server/index.mjs:1:2)\n/app/web/core.js', file: '/app/assets/cards.html' };
+  assert.deepEqual(JSON.parse(scrubbed(JSON.stringify(says), { root: '/app' })), { stack: 'at it (file:///server/index.mjs:1:2)\n/web/core.js', file: '/assets/cards.html' });
+});
+
 test('a yes to put a video on TikTok says which video it saw', () => {
   assert.equal(unseen({ launch: { hooks: ['a'] } }, undefined), null, 'a page that does not say it is as before');
   assert.match(unseen({ launch: { hooks: ['a'] } }, { a: '0'.repeat(64) }), /The video of a was made again since you opened this page/);

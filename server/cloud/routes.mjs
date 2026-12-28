@@ -57,10 +57,14 @@ const AGENTS = [
 export const agentMay = (method, pathname) => AGENTS.some((one) => one.test(`${method} ${pathname}`));
 export const ON_THE_DASHBOARD = 'That is done on the dashboard, by them.';
 
-/** An answer as text, with no path of this server in it. */
-export function scrubbed(text) {
-  const places = [ROOT, home()].flatMap((path) => [path, real(path)]).filter((path, index, all) => path && path.length > 1 && all.indexOf(path) === index).sort((one, other) => other.length - one.length);
-  return places.reduce((left, path) => left.split(JSON.stringify(path).slice(1, -1)).join(''), text);
+/**
+ * An answer as text, with no path of this server in it. The folder of the program is taken out only before what is in it:
+ * in a container it is "/app", which is also in the address of a site ("https://app.…") and in the pages of many.
+ */
+export function scrubbed(text, { root = ROOT } = {}) {
+  const places = (...paths) => [...new Set(paths.flatMap((path) => [path, real(path)]))].filter((path) => path && path.length > 1).sort((one, other) => other.length - one.length).map((path) => JSON.stringify(path).slice(1, -1));
+  const left = places(home()).reduce((all, path) => all.split(path).join(''), text);
+  return places(root).reduce((all, path) => all.replace(new RegExp(`(?<=file://|\\\\[nrt]|[^\\w./-]|^)${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=[/\\\\]+(?:bin|server|agent|assets|web|node_modules|package\\.json)\\b)`, 'g'), ''), left);
 }
 const real = (path) => {
   try {
