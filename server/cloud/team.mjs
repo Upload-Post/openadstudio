@@ -196,12 +196,12 @@ export function createTeam({ url, store, keys, allowed, isOpen, now = Date.now, 
    */
   function joinPage(req, res, token, { session, posted = null, move }) {
     const found = invitationOf(token);
-    if (!found) return problem(res, 404, 'This invitation is over', 'It was used already, it was taken back, or more than a week went by. Ask for another one.');
+    if (!found) return problem(res, 404, 'This invitation is over', 'It was used already, it was taken back, or more than a week went by. If you are in already, go on. If not, ask for another one.', { label: 'Go on', href: '/' });
     const { owner, one } = found;
     const account = store.get(session.person);
-    if (account.id === owner.id) return problem(res, 400, 'This is your own invitation', 'Send the link to the person you invited. It only opens for them.', { label: 'Go to your ads' });
+    if (account.id === owner.id) return problem(res, 400, 'This is your own invitation', 'Send the link to the person you invited. It only opens for them.', { label: 'Go to your ads', href: '/' });
     // Whose email it was made for is not said: they may not be the one it was sent to.
-    if (account.email !== one.email) return problem(res, 403, 'This invitation is for another email', `${account.email ? `You are in as ${account.email}. ` : ''}Sign in to Upload-Post with the email that was invited, or ask for an invitation for this one.`, { label: 'Sign in with another', href: `/auth/upload-post?next=${encodeURIComponent(`/join/${token}`)}` });
+    if (account.email !== one.email) return problem(res, 403, 'This invitation is for another email', `${account.email ? `You are in as ${account.email}. ` : ''}Sign in to Upload-Post with the email that was invited, or ask for an invitation for this one.`, { label: 'Sign in with another', href: `/auth/upload-post?next=${encodeURIComponent(`/join/${token}`)}&again=1` });
     if (!posted) return sendPage(res, 200, 'join', { owner: owner.email, can: CAN[one.role], action: `/join/${token}`, token: session.token }, { headers: { 'Referrer-Policy': 'same-origin' } });
     join(account, found);
     move(owner.id);

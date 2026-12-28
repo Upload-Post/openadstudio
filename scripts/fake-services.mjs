@@ -1428,7 +1428,7 @@ export function visitor(url) {
     },
     /** Signs in with Upload-Post as `who` and opens the dashboard. Throws with what the page says when that did not go well. */
     async signIn(who) {
-      const last = await (await self.go('/auth/upload-post', { as: who })).text();
+      const last = await (await self.go('/auth/upload-post?again=1', { as: who })).text();
       await self.open();
       if (!self.token) throw new Error(`${who} is not signed in. The page says: ${/<h1>([^<]*)/.exec(last)?.[1] ?? last.slice(0, 300)} ${/door-(?:note|line)"[^>]*>([^<]+)/.exec(last)?.[1] ?? ''}`);
       return self;

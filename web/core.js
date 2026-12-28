@@ -2578,10 +2578,13 @@ export function keepTyped() {
   }
 }
 
-/** Signs in to the web version with Upload-Post, in this tab. What was typed here is there again afterwards. */
-export function signInAgain() {
+/**
+ * Signs in to the web version with Upload-Post, in this tab. What was typed here is there again afterwards. `connect`: they
+ * are in, and it is Upload-Post that has to be connected again; without it, whoever is in by now goes straight in.
+ */
+export function signInAgain({ connect = false } = {}) {
   keepTyped();
-  location.assign('/auth/upload-post');
+  location.assign(connect ? '/auth/upload-post?again=1' : '/auth/upload-post');
 }
 
 /** Puts back what keepTyped kept, once, and only for the same person on the same business. */
@@ -2659,7 +2662,7 @@ export const signIn = (service) =>
   act(`oauth:${service}`, async () => {
     if (guest()) throw new Error(`Only ${cloud().email} can connect that.`);
     // On the web, signing in with Upload-Post is how one comes in.
-    if (cloud() && service === 'upload-post') return signInAgain();
+    if (cloud() && service === 'upload-post') return signInAgain({ connect: true });
     const { url } = await api('POST', `/api/connections/${service}/oauth`);
     if (!/^https:\/\//i.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1)[:/]/i.test(url)) throw new Error(`${SERVICE_NAME[service]} sent an unusable sign-in address.`);
     try {

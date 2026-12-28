@@ -547,6 +547,7 @@ export function createGateway(settings, { print = console.log, times = {}, limit
     if (method === 'GET' && pathname === '/auth/upload-post') {
       // Another page may ask for this one as a picture, and would use up the sign-ins of whoever looks at it.
       if (!goesThere(req)) return words(res, 403, 'Not from there.');
+      if (signIn.straightIn(req, res, address.searchParams)) return undefined;
       const wait = limits.take('sign_in', from);
       if (wait) return signIn.problem(res, 429, 'Too many sign-ins', `Too many were started from your connection. Try again in ${Math.ceil(wait / 60)} minutes.`, { label: 'Back', href: '/', headers: { 'Retry-After': wait } });
       return signIn.begin(req, res, address.searchParams);

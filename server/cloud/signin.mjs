@@ -75,7 +75,7 @@ export function createSignIn({ url, own, clientId = null, store, people, keys, a
   /** One sign-in at a time of the same person: two at once would make them two. */
   const turns = new Map();
 
-  const problem = (res, status, title, line, { label = 'Sign in', href = START, headers = {} } = {}) => sendPage(res, status, 'problem', { title, line, label, href }, { headers });
+  const problem = (res, status, title, line, { label = 'Sign in', href = startOf('/', true), headers = {} } = {}) => sendPage(res, status, 'problem', { title, line, label, href }, { headers });
   const goTo = (res, address, cookies = []) => {
     res.writeHead(302, { Location: address, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', ...(cookies.length ? { 'Set-Cookie': cookies } : {}) });
     res.end();
@@ -90,7 +90,8 @@ export function createSignIn({ url, own, clientId = null, store, people, keys, a
     return next.origin === url && next.pathname === '/oauth/authorize' && path.length <= NEXT ? path : '/';
   }
   const withNext = (path, next) => (next === '/' ? path : `${path}?next=${encodeURIComponent(next)}`);
-  const startOf = (next) => withNext(START, next);
+  /** Where a sign-in starts. `again`: also when this browser is signed in, to connect Upload-Post again or to come in as somebody else. */
+  const startOf = (next, again = false) => (again ? `${withNext(START, next)}${next === '/' ? '?' : '&'}again=1` : withNext(START, next));
 
   // ---------------------------------------------------------------- the browser
 
@@ -164,8 +165,8 @@ export function createSignIn({ url, own, clientId = null, store, people, keys, a
 
   // ---------------------------------------------------------------- going to Upload-Post and coming back
 
-  function signInPage(res, { note = '', next = '/', status = 200, headers = {} } = {}) {
-    sendPage(res, status, 'signin', { note, href: startOf(next), site: site() ?? '' }, { headers });
+  function signInPage(res, { note = '', next = '/', again = false, status = 200, headers = {} } = {}) {
+    sendPage(res, status, 'signin', { note, href: startOf(next, again), site: site() ?? '' }, { headers });
   }
 
   /** The client this server is known by at Upload-Post: the one it is given, or one that is asked for once for this address. */
@@ -183,6 +184,17 @@ export function createSignIn({ url, own, clientId = null, store, people, keys, a
       .filter(({ one }) => typeof one?.state === 'string')
       .sort((a, b) => a.one.at - b.one.at);
 
+  /**
+   * Whoever is signed in already goes straight to where they were going, as they would by opening that page: the button of
+   * the landing leads here every time. It gives nothing: the same cookie is looked at as anywhere else, and none is made.
+   * Answers whether it did. With `again=1` it never does.
+   */
+  function straightIn(req, res, params) {
+    if (params.get('again') === '1' || !sessionOf(req)) return false;
+    goTo(res, nextOf(params.get('next')));
+    return true;
+  }
+
   /** Sends the browser to Upload-Post, and gives it what finishing needs. */
   async function begin(req, res, params) {
     const next = nextOf(params.get('next'));
@@ -192,7 +204,7 @@ export function createSignIn({ url, own, clientId = null, store, people, keys, a
       begun = await uploadPostOAuth.begin({ redirectUri: url + BACK, clientId: known });
     } catch (error) {
       say(`a sign-in could not begin: ${error instanceof UserError ? error.message : error.name}`);
-      return problem(res, 503, 'Upload-Post does not answer', 'You sign in there, so OpenAdStudio has to wait for it. Try again in a minute.', { label: 'Try again', href: startOf(next) });
+      return problem(res, 503, 'Upload-Post does not answer', 'You sign in there, so OpenAdStudio has to wait for it. Try again in a minute.', { label: 'Try again', href: startOf(next, true) });
     }
     if (!known) own.write({ upload_post: { client_id: begun.clientId, redirect_uri: url + BACK } });
     const { url: there, ...one } = begun;
@@ -230,7 +242,7 @@ export function createSignIn({ url, own, clientId = null, store, people, keys, a
     const code = params.get('code');
     if (params.get('error') || !code) {
       const said = params.get('error') === 'access_denied' ? 'You did not let OpenAdStudio use your Upload-Post account, so nothing was connected.' : 'Upload-Post did not finish the sign-in. Try again.';
-      return signInPage(res, { note: said, next: one.next, headers: { 'Set-Cookie': over(key) } });
+      return signInPage(res, { note: said, next: one.next, again: true, headers: { 'Set-Cookie': over(key) } });
     }
 
     let grant = null;
@@ -248,7 +260,7 @@ export function createSignIn({ url, own, clientId = null, store, people, keys, a
     } catch (error) {
       if (grant) await uploadPostOAuth.revoke(grant);
       say(`a sign-in was not finished: ${error instanceof Refused || error instanceof UserError ? error.message : `${error.name}${error.status ? `, Upload-Post answered HTTP ${error.status}` : ''}`}`);
-      return problem(res, error instanceof Refused ? error.status : 503, 'You are not signed in yet', error instanceof Refused ? error.message : 'Upload-Post did not finish the sign-in. Try again in a minute.', { label: 'Try again', href: startOf(one.next) });
+      return problem(res, error instanceof Refused ? error.status : 503, 'You are not signed in yet', error instanceof Refused ? error.message : 'Upload-Post did not finish the sign-in. Try again in a minute.', { label: 'Try again', href: startOf(one.next, true) });
     }
   }
 
@@ -403,6 +415,7 @@ export function createSignIn({ url, own, clientId = null, store, people, keys, a
     move,
     signInPage,
     problem,
+    straightIn,
     begin,
     finish,
     first,

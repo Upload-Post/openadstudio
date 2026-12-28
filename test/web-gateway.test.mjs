@@ -588,7 +588,7 @@ describe('signing in', () => {
   before(async () => (one = await gateway({ limits: { ...LIMITS, sign_in: { most: 60, seconds: 600 } } })));
 
   /** To Upload-Post and back as somebody, without coming in: the address it sends the browser to. */
-  async function comeBack(guest, as, path = '/auth/upload-post', url = one.url) {
+  async function comeBack(guest, as, path = '/auth/upload-post?again=1', url = one.url) {
     const begin = await guest.ask('GET', path);
     assert.equal(new URL(new URL(begin.headers.get('location')).searchParams.get('redirect_uri')).origin, url);
     const consent = new URL(begin.headers.get('location'));
@@ -666,7 +666,7 @@ describe('signing in', () => {
     assert.equal(other.status, 400);
     const text = await other.text();
     assert.match(text, /You started in another browser/);
-    assert.match(text, /href="&#47;auth&#47;upload-post"|href="\/auth\/upload-post"/);
+    assert.match(text, /href="\/auth\/upload-post\?again=1"/);
     assert.equal(one.idOf('ben@example.com'), undefined);
     // It was used up there, so whoever began has to begin again.
     const used = await guest.ask('GET', back);
@@ -792,7 +792,7 @@ describe('signing in', () => {
     const id = small.idOf('fay@example.com');
     world.person({ id: 'fay', email: 'fay.new@example.com' });
     await fay.api('PUT', '/api/test/now', { who: 'fay.new@example.com', down: true });
-    const answer = await fay.go('/auth/upload-post', { as: 'fay' });
+    const answer = await fay.go('/auth/upload-post?again=1', { as: 'fay' });
     assert.equal(answer.status, 503);
     assert.match(await answer.text(), /You are not signed in yet/);
     assert.equal(small.store.all().length, 1, 'nobody new was made');

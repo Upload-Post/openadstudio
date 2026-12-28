@@ -458,6 +458,12 @@ test('the brand is read with the business and not from here, and no presenter, c
 
 // ---------------------------------------------------------------- 6. signed out, and another sign-in
 
+test('Upload-Post is connected again there, though this browser is signed in: without saying so it would come straight back', async () => {
+  await open('fal', 'connections', (data) => Object.assign(data.connections, { upload_post: { connected: false, expired: true } }));
+  await page.press('Sign in to Upload-Post again');
+  assert.deepEqual(page.gone, ['/auth/upload-post?again=1']);
+});
+
 test('signed out in the middle the page says so, and what was typed is there after signing in again', async () => {
   await open('fal', 'create');
   await page.type('.chat-input', 'Shorter, please');

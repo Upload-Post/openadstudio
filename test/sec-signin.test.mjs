@@ -68,7 +68,7 @@ const press = (who, path, fields) => who.ask('POST', path, { body: String(new UR
 const statusOf = async (who, path = '/api/state') => (await who.api('GET', path)).status;
 /** To Upload-Post and back as somebody, without coming in: the address it sends the browser to. */
 async function comeBack(guest, as) {
-  const consent = new URL((await guest.ask('GET', '/auth/upload-post')).headers.get('location'));
+  const consent = new URL((await guest.ask('GET', '/auth/upload-post?again=1')).headers.get('location'));
   consent.searchParams.set('as', as);
   return (await guest.ask('GET', consent.href)).headers.get('location');
 }
@@ -363,4 +363,74 @@ test('whether an email is here is not told by how long it takes to say that noth
     assert.ok(said.ms >= TIME - 5 && said.ms < TIME + 500, `${said.ms}`);
   }
   assert.ok(existsSync(join(server.data, 'people', server.idOf('ben@example.com'))));
+});
+
+// ---------------------------------------------------------------- signed in already
+
+test('whoever is in is not sent to sign in again, and nobody else gets in by it', async () => {
+  const server = await gateway();
+  const ana = await server.visitor().signIn('ana');
+  const id = server.idOf('ana@example.com');
+  const goes = async (who, path = '/auth/upload-post', headers = {}) => {
+    const answer = await who.ask('GET', path, { headers });
+    return { status: answer.status, to: answer.headers.get('location'), cookies: answer.headers.getSetCookie() };
+  };
+  const outside = ({ status, to }) => status === 302 && new URL(to, server.url).origin !== server.url;
+
+  // More often than anybody may start one: none is started, and nothing is made nor changed.
+  const before = JSON.stringify(server.store.get(id).sessions);
+  for (let i = 0; i < 25; i += 1) assert.deepEqual(await goes(ana), { status: 302, to: '/', cookies: [] });
+  assert.equal(JSON.stringify(server.store.get(id).sessions), before);
+
+  // Where they were going is one of our own places.
+  const join = `/join/${'a'.repeat(43)}`;
+  for (const [next, to] of [[join, join], ['/oauth/authorize?client_id=x', '/oauth/authorize?client_id=x'], ['https://evil.example/', '/'], ['//evil.example', '/'], ['/\\evil.example', '/'], ['/api/state', '/'], ['/oauth/authorize\r\nx: y', '/']]) {
+    assert.equal((await goes(ana, `/auth/upload-post?next=${encodeURIComponent(next)}`)).to, to, next);
+  }
+
+  // An agent gets nothing by it: the question is there, and it waits for their yes.
+  const asked = new URLSearchParams({ response_type: 'code', client_id: 'https://claude.ai/oauth/claude-code-client-metadata', redirect_uri: 'http://127.0.0.1:41999/callback', state: 's', code_challenge: 'a'.repeat(43), code_challenge_method: 'S256' });
+  const page = await ana.go(`/auth/upload-post?next=${encodeURIComponent(`/oauth/authorize?${asked}`)}`);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /name="token" value="/);
+
+  // To connect Upload-Post again, or to come in as somebody else, it goes there; and a picture goes nowhere.
+  assert.ok(outside(await goes(ana, '/auth/upload-post?again=1')));
+  assert.ok(outside(await goes(ana, `/auth/upload-post?next=${encodeURIComponent(join)}&again=1`)));
+  assert.equal((await goes(ana, '/auth/upload-post', { 'sec-fetch-dest': 'image' })).status, 403);
+
+  // With no cookie, or with one that is nobody's.
+  assert.ok(outside(await goes(server.visitor())));
+  const stranger = server.visitor();
+  stranger.cookies.set('openadstudio', randomBytes(32).toString('base64url'));
+  assert.ok(outside(await goes(stranger)));
+  assert.equal(server.store.all().length, 1);
+});
+
+test('a session that is over is not a way in: too old, not used, signed out, blocked or being deleted', async () => {
+  const DAY = 24 * 3600_000;
+  const ago = (days) => new Date(Date.now() - days * DAY).toISOString();
+  const server = await gateway();
+  const ways = {
+    'not used for 91 days': (account) => account.sessions.forEach((one) => (one.last_at = ago(91))),
+    'made 181 days ago': (account) => account.sessions.forEach((one) => Object.assign(one, { created_at: ago(181), last_at: ago(0) })),
+    'signed out': (account) => (account.sessions = []),
+    blocked: (account) => (account.blocked = true),
+    'being deleted': (account) => (account.deleting = ago(0)),
+  };
+  for (const [why, change] of Object.entries(ways)) {
+    const who = await server.visitor().signIn('ana');
+    const id = server.idOf('ana@example.com');
+    assert.equal((await who.ask('GET', '/auth/upload-post')).headers.get('location'), '/', why);
+    const kept = structuredClone(server.store.get(id));
+    server.store.change(id, change);
+    const answer = await who.ask('GET', '/auth/upload-post');
+    assert.ok(answer.status === 302 && new URL(answer.headers.get('location'), server.url).origin !== server.url, why);
+    server.store.change(id, (account) => Object.assign(account, { blocked: kept.blocked, deleting: kept.deleting, sessions: [] }));
+  }
+  // Used now and then it lasts: 80 days without coming, and 170 since it was made.
+  const who = await server.visitor().signIn('ana');
+  server.store.change(server.idOf('ana@example.com'), (account) => account.sessions.forEach((one) => Object.assign(one, { created_at: ago(170), last_at: ago(80) })));
+  assert.equal((await who.ask('GET', '/auth/upload-post')).headers.get('location'), '/');
+  assert.equal(await statusOf(who), 200);
 });

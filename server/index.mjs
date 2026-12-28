@@ -831,7 +831,7 @@ async function api(req, res, url, port) {
 
   if (method === 'POST' && (match = pathname.match(/^\/api\/connections\/([a-z-]{1,20})\/oauth$/)) && Object.hasOwn(OAUTH, match[1])) {
     // In the web version signing in to Upload-Post is signing in to OpenAdStudio, which the server does for everybody.
-    if (cloud() && match[1] === 'upload-post') return json(res, 200, { url: `${cloud().url}/auth/upload-post` });
+    if (cloud() && match[1] === 'upload-post') return json(res, 200, { url: `${cloud().url}/auth/upload-post?again=1` });
     return json(res, 200, { url: await OAUTH[match[1]].beginSignIn({ port }) });
   }
 
