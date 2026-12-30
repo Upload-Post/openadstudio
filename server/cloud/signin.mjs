@@ -9,7 +9,7 @@
 import { randomBytes } from 'node:crypto';
 import { rmSync } from 'node:fs';
 
-import { site } from '../config.mjs';
+import { privacy, site, terms } from '../config.mjs';
 import { uploadPostWho } from '../connections.mjs';
 import { uploadPostOAuth } from '../oauth.mjs';
 import { tokenMatches } from '../security.mjs';
@@ -166,7 +166,7 @@ export function createSignIn({ url, own, clientId = null, workshop = false, stor
   // ---------------------------------------------------------------- going to Upload-Post and coming back
 
   function signInPage(res, { note = '', next = '/', again = false, status = 200, headers = {} } = {}) {
-    sendPage(res, status, 'signin', { note, href: startOf(next, again), site: site() ?? '', ai: workshop ? 'Claude, ChatGPT or Codex' : 'Claude Code, Codex or Cursor' }, { headers });
+    sendPage(res, status, 'signin', { note, href: startOf(next, again), site: site() ?? '', terms: terms() ?? '', privacy: privacy() ?? '', ai: workshop ? 'Claude, ChatGPT or Codex' : 'Claude Code, Codex or Cursor' }, { headers });
   }
 
   /** The client this server is known by at Upload-Post: the one it is given, or one that is asked for once for this address. */

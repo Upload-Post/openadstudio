@@ -27,16 +27,26 @@ export const FAL_MCP = process.env.OPENADSTUDIO_FAL_MCP || 'https://mcp.fal.ai/m
  */
 export const HOSTED = null;
 
-/**
- * Where OpenAdStudio is told about, for whoever is in it and wants to read or to show it: the address of its landing, or
- * null, and then no page has a link to it. `OPENADSTUDIO_SITE`, https, or http only on this same computer.
- */
-export function site(env = process.env) {
-  const said = String(env.OPENADSTUDIO_SITE ?? '').trim();
+/** The address of a page that whoever runs this server has somewhere else, or null: https, or http only on this same computer. */
+function pageOf(address) {
+  const said = String(address ?? '').trim();
   if (!URL.canParse(said)) return null;
   const { protocol, hostname, href, username } = new URL(said);
   return !username && (protocol === 'https:' || (protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(hostname))) ? href : null;
 }
+
+/**
+ * Where OpenAdStudio is told about, for whoever is in it and wants to read or to show it: the address of its landing, or
+ * null, and then no page has a link to it. `OPENADSTUDIO_SITE`.
+ */
+export const site = (env = process.env) => pageOf(env.OPENADSTUDIO_SITE);
+
+/**
+ * The terms of whoever runs this server, and what they keep of people: `OPENADSTUDIO_TERMS` and `OPENADSTUDIO_PRIVACY`. The
+ * sign-in page links to them. Null, and then it says nothing of them: the ones of openadstudio.com are not anybody else's.
+ */
+export const terms = (env = process.env) => pageOf(env.OPENADSTUDIO_TERMS);
+export const privacy = (env = process.env) => pageOf(env.OPENADSTUDIO_PRIVACY);
 
 /**
  * What this process is in the web version (docs/web.md): the one of a person behind `openadstudio serve`, `{ url, person }`,

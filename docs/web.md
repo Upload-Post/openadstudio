@@ -81,6 +81,7 @@ $OPENADSTUDIO_DATA/                    0700, default ~/.openadstudio-server
 | `OPENADSTUDIO_UPLOAD_POST_CLIENT` | The client id to sign in with at Upload-Post. Without it one is registered once and kept in `server.json`. |
 | `OPENADSTUDIO_BEHIND_PROXY` | `1` when a proxy of ours is in front, `0` or nothing when there is none, and it does not start with anything else. With `1` the last entry of `X-Forwarded-For` says who is calling, and `CF-Connecting-IP` when that entry is an address of Cloudflare. |
 | `OPENADSTUDIO_SITE` | The address of the landing. The sign-in page and the foot of the menu link to it; without one there is no link. Best on another host than this one (`example.com` beside `app.example.com`): what runs on a landing is not ours alone, and the session cookie is of this host only. |
+| `OPENADSTUDIO_TERMS`, `OPENADSTUDIO_PRIVACY` | The addresses of the terms of whoever runs this server and of what they keep of people. The sign-in page links to them, each one only when it is there: the ones of openadstudio.com are of the server at app.openadstudio.com and of no other. |
 | `OPENADSTUDIO_QUOTA_GB` | What each person may keep: 5 unless told. |
 | `OPENADSTUDIO_SLEEP_AFTER` | Seconds with no request after which a person's process is put to sleep: 900 unless told. |
 | `OPENADSTUDIO_AWAKE` | How many people can be awake at once. Without it, what the memory of the machine (or of its container) takes, at 80 MB a person. Of them, two are only for people with ads on, or a tenth when that is more, and never more than half. |

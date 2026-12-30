@@ -111,6 +111,19 @@
   display: none;
 }
 
+/* The terms of whoever runs this server, and what they keep. The same: no address, no link. */
+.door-legal {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin-top: 10px;
+  font-size: 0.875rem;
+}
+
+.door-legal a[href=''] {
+  display: none;
+}
+
 /* What only a few are here for: under the next thing to do, and quieter than it. */
 .door-back {
   display: grid;

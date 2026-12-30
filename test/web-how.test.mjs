@@ -1,6 +1,6 @@
 // How it works (web/views/how.js): what whoever is new reads before anything is asked of them, and where it is after that.
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -14,7 +14,7 @@ globalThis.fetch = async (to) => {
 
 const { BROKEN, NOT_HERE, openPage, wordsOf } = await import('./fixtures/web-page/page.mjs');
 const { at, standIn } = await import('./fixtures/web-page/states.mjs');
-const { site } = await import('../server/config.mjs');
+const { privacy, site, terms } = await import('../server/config.mjs');
 const { page: door } = await import('../server/cloud/pages.mjs');
 
 let server = standIn(at('arrived'));
@@ -87,6 +87,20 @@ test('the way to the landing is there only when the server is told where it is',
   // The sign-in page is the server's own. With no address its link has none, and its style takes it away.
   assert.match(door('signin', { href: '/auth/upload-post', site: 'https://example.com/' }), /<a href="https:\/\/example\.com\/">What is OpenAdStudio\?<\/a>/);
   assert.match(door('signin', { href: '/auth/upload-post' }), /<a href="">What is OpenAdStudio\?<\/a>/);
+});
+
+test('the sign-in names the terms and the privacy of whoever runs the server, and of nobody else', () => {
+  assert.deepEqual([terms({}), privacy({})], [null, null]);
+  const env = { OPENADSTUDIO_TERMS: 'https://example.com/terms/', OPENADSTUDIO_PRIVACY: 'https://example.com/privacy/' };
+  assert.deepEqual([terms(env), privacy(env)], [env.OPENADSTUDIO_TERMS, env.OPENADSTUDIO_PRIVACY]);
+  for (const wrong of ['example.com/terms', 'http://example.com/terms', 'javascript:alert(1)']) assert.deepEqual([terms({ OPENADSTUDIO_TERMS: wrong }), privacy({ OPENADSTUDIO_PRIVACY: wrong })], [null, null], wrong);
+
+  const said = door('signin', { href: '/auth/upload-post', terms: terms(env), privacy: privacy(env) });
+  assert.match(said, /<a href="https:\/\/example\.com\/terms\/">By signing in you accept the terms<\/a>/);
+  assert.match(said, /<a href="https:\/\/example\.com\/privacy\/">What is kept about you<\/a>/);
+  // With no address a link has none, and the style of the page takes it away.
+  assert.match(door('signin', { href: '/auth/upload-post' }), /<a href="">By signing in you accept the terms<\/a> <a href="">What is kept about you<\/a>/);
+  assert.match(readFileSync(new URL('../web/cloud/cloud.css', import.meta.url), 'utf8'), /\.door-legal a\[href=''\] \{\s*display: none;/);
 });
 
 test('the way back to what somebody had under another email is a link in Connections, while there is nothing here', async () => {

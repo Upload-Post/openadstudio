@@ -106,6 +106,8 @@ Environment of openadstudio serve:
                               OPENADSTUDIO_R2_BUCKET, OPENADSTUDIO_R2_KEY_ID, OPENADSTUDIO_R2_SECRET and
                               OPENADSTUDIO_R2_REGION (default auto)
   OPENADSTUDIO_SITE           the address of the page that tells what this is, linked from the sign-in and the menu
+  OPENADSTUDIO_TERMS          the address of your terms, and OPENADSTUDIO_PRIVACY the one of what you keep of people:
+                              the sign-in links to them (without them it says nothing)
   OPENADSTUDIO_QUOTA_GB       how much each person may keep (default 5)
   OPENADSTUDIO_BEHIND_PROXY   1 when a proxy of yours is in front, so that it says who is calling (0: none)
   OPENADSTUDIO_SLEEP_AFTER    the seconds after which somebody who asks for nothing is put to sleep (default 900)
