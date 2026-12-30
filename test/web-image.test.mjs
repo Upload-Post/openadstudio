@@ -14,6 +14,7 @@ import { startServices, visitor } from '../scripts/fake-services.mjs';
 import { findTools } from '../server/helper/doctor.mjs';
 import { LISTENER } from '../server/shoot.mjs';
 import { onTheirComputer } from './fixtures/web-bring/computer.mjs';
+import { endAll, follow, terminal } from './fixtures/web-whole/folder.mjs';
 import { ROOT, openServer, signInAgent } from './fixtures/web-whole/programs.mjs';
 
 const scratch = mkdtempSync(join(tmpdir(), 'oag-'));
@@ -21,6 +22,7 @@ for (const name of ['FAL_KEY', 'UPLOAD_POST_API_KEY', 'OPENADSTUDIO_CLOUD', 'OPE
 process.env.OPENADSTUDIO_HOME = join(scratch, 'nobody');
 const ending = [];
 after(async () => {
+  await endAll();
   for (const end of ending.reverse()) await end();
   rmSync(scratch, { recursive: true, force: true });
 });
@@ -84,7 +86,16 @@ test('the server runs with that alone: it is well, somebody signs in and their a
   for (const path of ['/app.js', '/styles.css', '/views/create.js']) assert.equal((await ana.go(path)).status, 200, path);
   const agent = await signInAgent(server.url, ana);
   await agent.call('business', { action: 'add', site: 'slotly.example' });
-  assert.match(await agent.call('work', { what: 'research_business' }), /\{"ticket":"[^"]+"\}/);
+  // What a piece of work takes comes from there whole, and so does the program that draws, which runs on their computer.
+  const place = join(scratch, 'project');
+  const sh = terminal({ home: join(scratch, 'ana') });
+  const text = await follow(await agent.call('work', { what: 'research_business' }), { place, sh });
+  assert.match(text.brief(), /https:\/\/slotly\.example/);
+  await agent.call('stop', { run: text.run });
+  const drawn = await follow(await agent.call('work', { what: 'bring_business' }), { place, sh, most: 2 });
+  assert.deepEqual([drawn.last.failed, drawn.lines.length], [false, 3], drawn.last.told);
+  assert.match((await drawn.node('doctor')).text, /ffmpeg/);
+  await agent.call('stop', { run: drawn.run });
   await agent.call('conversion', { action: 'set', kind: 'signup' });
   assert.match(await agent.call('conversion', { action: 'see' }), /ttq\.load\(/, 'what it is told to do is read from the image too');
 

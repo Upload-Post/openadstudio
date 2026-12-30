@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 /**
  * The proxy of a company's network, which may be the only way out of it. The agents, npm and git take it from these
  * variables. Node goes straight out all the same, unless it is told as it starts (`NODE_USE_ENV_PROXY`), and then only from
- * 22.21 and 24.5 on. So the helper is started once more, told so (bin/openadstudio.mjs), and where that cannot be done it is said.
+ * 22.21 and 24.5 on. So the program is started once more, told so (line.mjs), and where that cannot be done it is said.
  */
 const SAID = ['https_proxy', 'HTTPS_PROXY', 'http_proxy', 'HTTP_PROXY'];
 const HERE = ['localhost', '127.0.0.1', '::1'];

@@ -3,13 +3,13 @@ import { isAbsolute, join } from 'node:path';
 
 import { BRAND, readBrandQuietly } from '../brand.mjs';
 import { onServer, readJson, writeJson } from '../config.mjs';
-import { CUT } from '../cut.mjs';
 import { indexFootage } from '../footage.mjs';
 import { normalizeJudge, prepareJudging } from '../judge.mjs';
 import { pictureFacts } from '../media.mjs';
 import { layOutOurs } from '../ours.mjs';
 import { ACTED, isActed, sketchKey, takeKey } from '../script.mjs';
 import { LISTENER, drawSketch, listenerState } from '../shoot.mjs';
+import { textFrom, whereWrong } from '../plain.mjs';
 import * as studio from '../studio.mjs';
 import { adToFollow } from '../tasks.mjs';
 import { prepareTheirs } from '../theirs.mjs';
@@ -19,9 +19,9 @@ import { LISTENER_FILE, listenerDir, needTools, noteListener, pointToListener } 
 import { hashText, withLock, writtenSince } from './mirror.mjs';
 
 /**
- * The helper's half of each piece of work (docs/web.md, "Who does which half of a task"): what is laid out for the agent
- * before it starts, and what is drawn, measured and sent once it has written. The agent does the thinking in between, and
- * cuts the films; the server does the rest. Everything here is free.
+ * The half of each piece of work that is done where it is drawn (docs/web.md, "Who does which half of a task"): what is laid out for the agent
+ * before it starts, and what is drawn, measured and sent once it has written. The agent does the thinking in between; the server does
+ * the rest. Everything here is free.
  *
  * `at` is the piece of work these functions are given: `{ ws, root, mirror, state, save, task, title, options, prompt,
  * films, client, sent, signal, emit, hears, watches, far }`. What goes wrong comes as a UserError an agent can act on.
@@ -35,42 +35,10 @@ const ends = (at, error) => at.signal?.aborted || error instanceof Over;
 
 // ------------------------------------------------------------------ what the agent wrote
 
-/** Where in `text` the parser stopped: it says the position, or quotes ten characters to each side of it, or that the text ended. */
-function placeOf(text, said) {
-  const position = / at position (\d+)/.exec(said)?.[1];
-  if (position !== undefined) return Number(position);
-  if (/end of JSON input/.test(said)) return text.trimEnd().length;
-  const [, cut, quoted] = /, (\.\.\.)?"([\s\S]*)"(?:\.\.\.)? is not valid JSON$/.exec(said) ?? [];
-  const from = quoted ? text.indexOf(quoted) : -1;
-  return from < 0 || text.indexOf(quoted, from + 1) >= 0 ? null : from + (cut ? 10 : 0);
-}
-
-/** A mistake in a JSON file, from what the parser says of it: its line, what is wrong and what is there. */
-export function whereWrong(text, error) {
-  const said = String(error.message);
-  const why = said.replace(/(?:(?: in JSON)? at position |, (?:\.\.\.)?"[\s\S]*"(?:\.\.\.)? is not valid JSON)[\s\S]*$/, '').slice(0, 160);
-  const at = placeOf(text, said);
-  if (at === null) return why;
-  return `line ${text.slice(0, at).split('\n').length}: ${why}, near ${JSON.stringify(text.slice(Math.max(0, at - 30), at + 30))}`;
-}
-
-/**
- * A text the agent wrote, left in the folder as everything that reads it expects it: UTF-8, with no mark at its start. The
- * PowerShell that comes with Windows writes one, or writes in UTF-16, which says of itself what it is; or in the letters of
- * that computer, which says nothing, and read as ours each accent of it would be lost without a word.
- */
+/** A text the agent wrote, left in the folder as everything that reads it expects it (plain.mjs). */
 export function plainText(file, path) {
   const bytes = readFileSync(file);
-  const wide = [[0xff, 0xfe, 'utf-16le'], [0xfe, 0xff, 'utf-16be']].find(([one, two]) => bytes[0] === one && bytes[1] === two)?.[2];
-  let text;
-  try {
-    text = new TextDecoder(wide ?? 'utf-8', { fatal: true }).decode(bytes);
-  } catch {
-    throw new UserError(`${path} is not saved as UTF-8, and its accents would be lost. Save it as UTF-8 and call the same tool again.`);
-  }
-  if (/\0/.test(text)) throw new UserError(`${path} is not saved as UTF-8. Save it as UTF-8 and call the same tool again.`);
-  // Written where a letter was lost. The page of somebody else can hold it, and an ad is kept as it is.
-  if (text.includes('\ufffd') && !path.startsWith('ads/')) throw new UserError(`Some letters of ${path} were lost: they read as “\ufffd”. Write them again, save it as UTF-8 and call the same tool again.`);
+  const text = textFrom(bytes, path);
   if (!bytes.equals(Buffer.from(text))) writeFileSync(file, text, { mode: 0o600 });
   return text;
 }
@@ -369,7 +337,7 @@ async function brandAfter(at) {
     await at.aside(() => readBrandQuietly(at.ws, { signal: at.signal ? AbortSignal.any([at.signal, AbortSignal.timeout(90_000)]) : AbortSignal.timeout(90_000) }));
   } catch (error) {
     if (ends(at, error)) throw error;
-    says.push('The colours and the logo could not be read from their site. If they have the logo as a picture, call add_file with it.');
+    says.push('The colours and the logo could not be read from their site. If they have the logo as a picture, it can be given with the first scenes.');
   }
   if (kept) {
     const dir = join(at.root, 'footage');
@@ -496,85 +464,7 @@ function planThere(at) {
   return read.plan;
 }
 
-// A film is cut by the agent itself, with its own tools (docs/web.md, "Who cuts the film"): here it is only given what it
-// needs, told what is measured in what it made, and its video sent. One scene at a time.
-
-/** The scene of this work whose film its agent cuts, or null: what is left of it is only to be drawn, or it is done where the agent is not. */
-export const filmToCut = (at) => (at.far ? null : (at.options.hooks?.[0] ?? null));
-
-/** Before a film is cut: the scenes that have no sketch are drawn and sent, the film is brought and listened to, and all of it is laid out in a folder of its own. */
-async function layOutFilm(at) {
-  await needTools();
-  const plan = planThere(at);
-  const id = filmToCut(at);
-  const hook = plan.hooks.find((one) => one.id === id);
-  /** Nothing the agent does changes that: the work ends, or their page would say for half an hour that it goes on. */
-  const end = async (why) => {
-    await goes(at, {}, { failed: why });
-    at.save({ done: true });
-    throw new Over(`${why} Tell them, and call status of openadstudio-web: it says what comes next.`);
-  };
-  if (!hook) await end('That scene is not in the plan any more.');
-  const draw = (at.options.draw ?? []).filter((one) => plan.hooks.some((other) => other.id === one));
-  if (draw.length && !at.state.drawn) {
-    const drawn = await drawnFor(at, plan, draw);
-    if (drawn.uploads.length) await goes(at, drawn, { done: false });
-    at.save({ drawn: true });
-  }
-  const missed = await bringFilms(at, plan, [id]);
-  if (missed.size) throw new UserError(`The film of ${nameOf(hook)} could not be brought: ${missed.get(id)} It is not lost: call begin again with the same ticket.`);
-  const listener = await bringListener(at);
-  at.emit(`Listening to ${nameOf(hook)} and laying out its frames.`);
-  const cut = await studio.layOutFilm(id, { ws: at.ws, signal: at.signal });
-  const heard = Array.isArray(readJson(join(at.root, ...`${takeOf(plan, id)}.json`.split('/')))?.heard);
-  return { cut, deaf: heard ? null : `This computer could not listen to the film, so the brief gives the times of the script. ${listener?.why ? `The listener (${LISTENER_FILE}) could not be brought: ${listener.why}` : 'The tool doctor says what is missing.'} The film can be cut all the same: look at the mouths.` };
-}
-
-/** What a video is told by: another one made since is not the one that was looked at. */
-const videoThere = async (at, id) => {
-  const file = join(at.root, 'creative', 'cut', id, 'video.mp4');
-  return existsSync(file) ? hashOf(file) : null;
-};
-
-/** How much of a line is heard in the video, in words. The listener does not know the names of products, so a part of one is no fault by itself. */
-const heardOf = (match) => (match === null ? 'nobody could listen to it' : match >= 0.75 ? 'heard' : match >= 0.4 ? 'heard in part: a name the listener does not know, or a word that was cut' : 'NOT HEARD: listen to that stretch again');
-
-/** What is measured in the video the agent made, and its frames, for it to look at. */
-export async function checkFilm(at) {
-  await needTools();
-  const id = filmToCut(at);
-  const seal = await videoThere(at, id);
-  at.emit('Measuring the video and laying out its frames.');
-  const look = await studio.lookAtFilm(id, { ws: at.ws, signal: at.signal });
-  const { measures: m } = look;
-  const span = (list) => list.map(({ from, to }) => `${from} to ${to} s`).join(', ');
-  if (m) at.save({ looked: seal });
-  const fails = look.findings.filter((one) => one.level === 'fail');
-  return [
-    look.problems.length ? `It cannot be sent as it is:\n${look.problems.map((text) => `- ${text}`).join('\n')}` : '',
-    m ? `It lasts ${look.seconds} s, ${m.width}x${m.height}, ${m.fps} frames a second. Loudness ${m.loudness ?? 'not measured'} LUFS, highest peak ${m.peak ?? 'not measured'} dB. Silences over 1.5 s: ${m.silence?.length ? span(m.silence) : 'none'}. A picture that stands still: ${m.still?.length ? span(m.still) : 'none'}.` : '',
-    look.findings.length ? `Checks:\n${some(look.findings.map(findingLine), 20).join('\n')}` : m ? 'The checks found nothing.' : '',
-    look.lines.length ? `Where each line is in the video, and how much of it is heard:\n${look.lines.map((line) => `- ${line.start} s “${line.say}”: ${heardOf(line.match)}`).join('\n')}${look.heard ? `\nAll that is heard in it: “${look.heard.slice(0, 1500)}”` : ''}` : '',
-    look.out?.length ? `Not in it: ${listed(look.out.map((line) => `“${line.say}”`))}.` : '',
-    look.sheets.length ? `Its frames, two a second, with what TikTok leaves clear inside the red line. Open every one:\n${look.sheets.map((sheet) => `- ${sheet}`).join('\n')}` : '',
-    look.problems.length || fails.length ? 'Put that right, make the video again and call check.' : 'What is measured is right. What it looks like only your eyes can say: look at it as the brief asks. When you would put your own money on it, call send.',
-  ].filter(Boolean).join('\n\n');
-}
-
-/** What an agent's cut goes with, when it is one that can be taken and was looked at. */
-async function filmGoes(at) {
-  await needTools();
-  const plan = planThere(at);
-  const id = filmToCut(at);
-  const seal = await videoThere(at, id);
-  if (seal && at.state.looked !== seal) throw new UserError('Nobody has looked at this video yet. Call check, open its frames, and send it when it is right.');
-  const look = await studio.lookAtFilm(id, { ws: at.ws, signal: at.signal });
-  if (look.problems.length) throw new UserError(`It cannot be sent as it is:\n${look.problems.map((text) => `- ${text}`).join('\n')}\nPut that right, make the video again, call check, and then send.`);
-  await studio.keepFilm(id, look, { ws: at.ws, signal: at.signal });
-  return videoFiles(at, plan, id);
-}
-
-/** Finishes every film that is ready, one after the other, and draws the scenes that have no sketch. Needs nobody: it ends the work by itself. For the sketches, and for the workshop (docs/web.md): a film is cut by its owner's agent. */
+/** Draws the scenes that have no sketch and, in the workshop, finishes every film that is ready, one after the other. Needs nobody: it ends the work by itself. On somebody's own computer a film is cut by their agent, in a folder of its own and with nothing of this (docs/web.md, "The work in a folder"). */
 export async function finishScenes(at) {
   await needTools();
   const plan = planThere(at);
@@ -623,7 +513,7 @@ export async function finishScenes(at) {
     `${done.length ? `${done.length} ${done.length === 1 ? 'video is' : 'videos are'} finished and on their dashboard (${at.client.base}). ` : ''}${sketched.length ? `${sketched.length} ${sketched.length === 1 ? 'scene is' : 'scenes are'} drawn. ` : ''}Nothing was paid.`,
     ...done.map((id) => videoReport(at, plan, id)),
     ...(why.length ? [`Not done:\n${why.map((text) => `- ${text}`).join('\n')}`] : []),
-    ...(unheard.length && onServer() ? [`Nobody could listen to ${named(unheard)}, so its captions follow the script and may come a little before or after the word.`] : unheard.length ? [`This computer could not listen to ${named(unheard)}, so the captions follow the script and may come a little before or after the word. ${listener?.why ? `The listener (${LISTENER_FILE}) could not be brought: ${listener.why}` : 'The tool doctor says what is missing.'} Once it can, call work of openadstudio-web with {"what":"finish"}: the captions go on the words, for nothing.`] : []),
+    ...(unheard.length && onServer() ? [`Nobody could listen to ${named(unheard)}, so its captions follow the script and may come a little before or after the word.`] : unheard.length ? [`This computer could not listen to ${named(unheard)}, so the captions follow the script and may come a little before or after the word. ${listener?.why ? `The listener (${LISTENER_FILE}) could not be brought: ${listener.why}` : 'doctor says what is missing.'} Once it can, call work of openadstudio-web with {"what":"finish"}: the captions go on the words, for nothing.`] : []),
     ...(answer.text ? [answer.text] : []),
     'Call status of openadstudio-web for what comes next.',
     ...(done.length ? ['Open the frames of each and look at them as somebody who has never seen it: words over a face, a caption that comes late, a card nobody can read. Tell them what you see, and that they can watch it on the dashboard.'] : []),
@@ -660,7 +550,7 @@ export async function goes(at, { files = {}, uploads = [] }, { reply = '', done 
   return answer;
 }
 
-/** What each piece of work writes, what it cannot do without, and the helper's half before and after it. */
+/** What each piece of work writes, what it cannot do without, and what is done here before and after it. */
 export const STEPS = {
   'research-business': { writes: ['business.json', 'business.md'], needs: ['business.json'], after: brandAfter },
   'research-competitors': { writes: ['competitors.proposed.json'], needs: ['competitors.proposed.json'] },
@@ -670,8 +560,8 @@ export const STEPS = {
   'revise-creatives': { writes: ['creative/plan.json'], draws: true, before: layOutAds, after: planGoes },
   'judge-creatives': { writes: ['creative/judge.json'], needs: ['creative/judge.json'], before: layOutVideos, after: opinionGoes },
   'review-results': { writes: ['results/review.json'], needs: ['results/review.json'] },
-  // Its files are the video and what is said of it, in the folder of the scene (cut.mjs). With no film to cut, or where the agent cannot reach the files, nobody has to do anything.
-  'finish-creatives': { writes: [], alone: (at) => (filmToCut(at) ? null : finishScenes), before: layOutFilm, look: checkFilm, after: filmGoes, works: (at) => [CUT.folder(filmToCut(at))] },
+  // Nobody has to write anything: what is not drawn is drawn.
+  'finish-creatives': { writes: [], alone: () => finishScenes },
   // Out of the OpenAdStudio of this computer, and never through the folder the rest is done in (bring.mjs).
   'bring-business': { writes: [], brings: true },
 };
@@ -689,13 +579,14 @@ async function notTaken(at, { text, problems }) {
   return new UserError(`OpenAdStudio did not take it yet.${text ? ` ${text}` : ''}\n${some(merged(problems ?? []).map((one) => `- ${one}`), 30).join('\n')}\nPut it right in the same files and call send again.`);
 }
 
-/** Sends the work: what the agent wrote, and what the helper drew from it. Answers what the server said. */
-export async function sendWork(at, { reply }) {
+/** Sends the work: what the agent wrote, and what was drawn from it. Answers what the server said. `done` false: all of it is there, and somebody else ends the work. */
+export async function sendWork(at, { reply = '', done = true }) {
   const step = STEPS[at.task];
   const texts = at.task === 'judge-creatives' || step.draws ? {} : textsOf(at, step);
   const after = (await step.after?.(at)) ?? {};
-  const answer = await goes(at, { files: { ...texts, ...after.files }, uploads: after.uploads ?? [] }, { reply, done: true });
+  const answer = await goes(at, { files: { ...texts, ...after.files }, uploads: after.uploads ?? [] }, { reply, done });
   if (answer.ok === false) throw await notTaken(at, answer);
+  if (!done) return [`Handed over: the plan is on OpenAdStudio with its drawings, and nothing of it is on their dashboard yet.${answer.text ? ` ${answer.text}` : ''}`, ...(after.says ?? []), 'Now call the tool send of openadstudio-web with the ticket and your reply: it ends the work.'].join('\n\n');
   at.save({ done: true });
   return [`Done: “${at.title}” is on their dashboard.${answer.text ? ` ${answer.text}` : ''}`, ...(after.says ?? []), 'Tell them in few and plain words what you did. Then call status of openadstudio-web: it says what comes next.'].join('\n\n');
 }

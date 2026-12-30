@@ -122,8 +122,8 @@ import { pickFace } from './cast.mjs';
 import { findChrome } from './chrome.mjs';
 import { checkFilm, checkFilms, checkLayout, checkPlan as lintPlan, checkVideo, findingsFrom, findingsOf, languageOf, measuresFrom, priceFindings, wordingRules } from './check.mjs';
 import { download, runAttempts, submissionKey, withFal } from './fal.mjs';
-import { CUT, cutBrief, layOutCut, lookAtCut, mostOf } from './cut.mjs';
-import { copyKept, dropKept, headOf, holdUpload, kept as onFile, needRoom, toTake } from './files.mjs';
+import { CUT, cutBrief, faultsOf, linesOf, mostOf, packCut, readCut, shotsOfCut } from './cut.mjs';
+import { copyKept, dropKept, firstOf, headOf, holdUpload, kept as onFile, needRoom, toTake } from './files.mjs';
 import { MUSIC_CHOICE_VERSION, MUSIC_MODELS, bedStart, usualMusicModel, makeEffects, mixBounds, mixGraph, musicCostOf, musicModel, nextGain, readLevels, soundEvents, speechTimes, LEVEL } from './sound.mjs';
 import { footageDir, indexFootage, listFootage } from './footage.mjs';
 import { FINISH, colourOf, finishFilm, filmAss, misheard } from './finish.mjs';
@@ -132,7 +132,7 @@ import { localVoiceStatus, makeReference, sayLocally } from './localvoice.mjs';
 import { perspectiveFilter } from './camera.mjs';
 import { clock, contactSheets, ffmpeg, knownTools, mp4Facts, pictureFacts, probe, videoTools } from './media.mjs';
 import { columnsOf, figureBox, readLines, snapRect, snapToInk, textLines } from './screen.mjs';
-import { ACTED, FILMING, filmingCost, isActed, keepFilmed, networksIn, sketchKey, takeKey } from './script.mjs';
+import { ACTED, FILMING, FILMS, filmingCost, isActed, keepFilmed, networksIn, sketchKey, takeKey } from './script.mjs';
 import { FILM_ROOM, bringTake, cutFilm, drawSketch, filmTakes, getListener, guideSound, listenerState, logoSize, readHeld, soundOf as soundOfFile, stageSheet, takeKept, takeRecord, takesDue, wordsOfTake } from './shoot.mjs';
 import { STAGE } from './stage.mjs';
 import { PROVIDED, SCENE, hyperframesFindings, inspectScene, knownSceneTools, lookAtScene, noticeBox, readSceneFolder, renderScene, roomCrop, sceneFinding, sceneHash, sceneWording, sceneSettings, sceneTextNodes, sceneTools, sceneVariables, stillFindings } from './scenes.mjs';
@@ -1216,7 +1216,7 @@ export function posterFile(hook, ws = currentWorkspace()) {
   return onFile(file) ? file : null;
 }
 
-/** The still of a finished video at its full size, for the cover of its ad: the helper leaves it beside the video. Null without one. */
+/** The still of a finished video at its full size, for the cover of its ad: whoever cuts it leaves it beside the video. Null without one. */
 export function coverFile(hook, ws = currentWorkspace()) {
   if (!/^[a-z0-9-]{1,40}$/.test(hook)) return null;
   const file = join(outDir(ws), `${hook}-cover.jpg`);
@@ -3164,8 +3164,8 @@ function freshWork(work) {
   return work;
 }
 
-/** Why nothing can be cut here, and what to do about it: in the helper, its own tool knows the right words for each computer. */
-const cannotCut = (tools) => new UserError(cloud() ? tools.problem : `${tools.problem} ${helping() ? 'Call doctor of openadstudio-helper: it says what to install and how.' : 'OpenAdStudio cuts the videos with ffmpeg: install it (brew install ffmpeg) and try again.'}`);
+/** Why nothing can be cut here, and what to do about it: the program that draws has a command that knows the right words for each computer. */
+const cannotCut = (tools) => new UserError(cloud() ? tools.problem : `${tools.problem} ${helping() ? 'Run `node openadstudio.mjs doctor`: it says what to install and how.' : 'OpenAdStudio cuts the videos with ffmpeg: install it (brew install ffmpeg) and try again.'}`);
 
 /** The plan on file as something that can be made; throws, in words, when it is not. */
 function readyPlan(ws) {
@@ -3796,9 +3796,9 @@ export async function filmScenes({ cap, hooks = null, scripts = null, ws = curre
 }
 
 /**
- * The other half, on the person's computer (helper/steps.mjs): the scenes of `hooks`, or every one that is ready, cut from
- * the films that came with the work. For nothing and asking nobody: no price, no payment, no connection. The listener is the
- * helper's to bring.
+ * The other half, in the workshop of whoever has one (helper/steps.mjs): the scenes of `hooks`, or every one that is ready,
+ * cut from the films that came with the work. For nothing and asking nobody: no price, no payment, no connection. The
+ * listener is for whoever calls it to bring.
  */
 export async function finishScenes({ hooks = null, ws = currentWorkspace(), signal = null, emit = () => {} } = {}) {
   return whileMaking(ws, async () => {
@@ -3831,70 +3831,75 @@ function iconsOf(hook, networks) {
 }
 
 /**
- * Leaves in the folder of a filmed scene all that whoever cuts it needs, and answers its brief. What an agent left there
- * before stays: a change is made from its own files. The video there is of it, when it is of this very film, is beside them.
+ * What whoever cuts the film of a scene is given, as what goes in its folder (`given`), and its brief (`brief(told)`, with
+ * what the server says of working there). No program is started for it: the film is here, and what it is like is read in its
+ * first bytes. The video there is of it, when it is of this very film, goes beside it: a change is made from there.
  */
-export async function layOutFilm(id, { ws = currentWorkspace(), signal = null } = {}) {
+export async function filmToCut(id, { ws = currentWorkspace() } = {}) {
   const { plan, hook } = sceneOf(ws, id);
-  const take = takeFile(ws)(takeKey(plan, hook));
-  if (!onFile(take)) throw new UserError(`“${hook.name ?? hook.id}” is not filmed yet.`);
-  await videoTools();
-  const work = freshWork(workDir(ws));
-  let heard;
-  try {
-    heard = await wordsOfTake(take, { language: plan.language, work, signal });
-  } finally {
-    discard(work);
-  }
+  const take = takeKey(plan, hook);
+  const film = takeFile(ws)(take);
+  const first = await firstOf(film);
+  if (!first) throw new UserError(`“${hook.name ?? hook.id}” is not filmed yet.`);
+  // One whose index is not among them is as every film is asked for.
+  const facts = mp4Facts(first);
+  const seen = facts?.seconds && facts.frames ? { width: facts.width, height: facts.height, seconds: facts.seconds, fps: Math.round(facts.frames / facts.seconds) } : { width: 720, height: 1280, seconds: takeRecord(film)?.seconds ?? hook.seconds, fps: 24 };
   const { name, color, logo, networks } = brandOn(plan, hook, ws);
-  const dir = cutDir(ws, id);
-  const given = await layOutCut(hook, { dir, film: take, heard, logo: logo && existsSync(logo) ? logo : null, networks: iconsOf(hook, networks), signal });
+  const video = join(outDir(ws), `${id}.mp4`);
   const made = readJson(join(outDir(ws), `${id}.json`));
-  const file = join(outDir(ws), `${id}.mp4`);
-  const same = made?.take === takeKey(plan, hook);
-  if (same && existsSync(file)) copyOver(file, join(dir, 'before.mp4'));
-  else discard(join(dir, 'before.mp4'));
+  const same = made?.take === take;
+  const before = same && onFile(video) ? video : null;
+  const said = same ? (made.said ?? []) : [];
+  const given = packCut(hook, { film, before, said, seconds: seen.seconds, logo: logo && existsSync(logo) ? logo : null, networks: iconsOf(hook, networks) });
   const { one_liner: does } = normalizeBusiness(readJson(join(workspaceDir(ws), 'business.json'))) ?? {};
-  return cutBrief(hook, {
-    folder: CUT.folder(id),
+  return {
     given,
-    brand: { name, color: colourOf(plan, { color }), about: does ?? null },
-    before: same && (made.how || existsSync(join(dir, 'before.mp4'))) ? { how: made.how ?? null, video: existsSync(join(dir, 'before.mp4')) ? 'before.mp4' : null } : null,
-    notice: aiNotice(plan, id),
-    language: plan.language,
-  });
+    brief: (told = {}) =>
+      cutBrief(hook, {
+        film: seen,
+        given,
+        brand: { name, color: colourOf(plan, { color }), about: does ?? null },
+        before: same && (made.how || before) ? { how: made.how ?? null, video: before ? 'before.mp4' : null } : null,
+        found: said.length > 0,
+        notice: aiNotice(plan, id),
+        language: plan.language,
+        ...told,
+      }),
+  };
 }
 
-/** What is measured in the video an agent made of a scene, as it is in its folder now (cut.mjs lookAtCut). */
-export const lookAtFilm = (id, { ws = currentWorkspace(), signal = null } = {}) => {
-  const { plan, hook } = sceneOf(ws, id);
-  return lookAtCut(hook, { dir: cutDir(ws, id), language: plan.language, signal });
-};
+/** Whether what came as the video of a scene can be one, by its first bytes: throws a UserError that says all that is wrong with it. */
+export function lookAtVideo(id, first, { bytes }, { ws = currentWorkspace() } = {}) {
+  const faults = faultsOf(first, sceneOf(ws, id).hook, { bytes });
+  if (faults.length) throw new UserError(faults.join(' '));
+  return { seconds: mp4Facts(first).seconds };
+}
 
-/** Puts the video an agent made of a scene in the place of its finished one, with what is written down of it. `look`: what lookAtFilm said of that very file. */
-export async function keepFilm(id, look, { ws = currentWorkspace(), signal = null } = {}) {
+/** The same for its cover: a picture of the size of the video. */
+export const lookAtCover = (first, facts) => isStill({ whole: true })(first, facts);
+
+/** What an agent says of its cut (cut.mjs readCut), with the seconds of the film it cut. Throws a UserError that says what is wrong with it. */
+export async function readCutOf(id, raw, { ws = currentWorkspace() } = {}) {
   const { plan, hook } = sceneOf(ws, id);
-  const dir = outDir(ws);
+  const film = takeFile(ws)(takeKey(plan, hook));
+  const seconds = mp4Facts((await firstOf(film)) ?? Buffer.alloc(0))?.seconds ?? hook.seconds;
+  const { problem, ...cut } = readCut(raw, { film: round(seconds), lines: hook.lines.length });
+  if (problem) throw new UserError(problem);
+  return { ...cut, seconds };
+}
+
+/**
+ * What is written down of a video an agent cut and handed over: `video` is what came of it, `{ bytes, sha256, seconds, at }`,
+ * and `raw` what the agent says of its cut. It is the record `acceptVideo` takes.
+ */
+export async function recordCut(id, { ws = currentWorkspace(), video, raw }) {
+  const { plan, hook } = sceneOf(ws, id);
+  const { pieces, lines, how, seconds } = await readCutOf(id, raw, { ws });
   const hash = versionHash(plan, id, { ws });
-  const cut = join(cutDir(ws, id), 'video.mp4');
-  const was = readJson(join(dir, `${id}.json`));
-  if (was?.how && was.version_hash !== hash && was.sha256 === createHash('sha256').update(readFileSync(cut)).digest('hex')) throw new UserError(`This is the very video there was of “${hook.name ?? id}” before what was asked of it. Change it as the brief says, call check, and then send.`);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const file = join(dir, `${id}.mp4`);
-  copyOver(cut, file);
-  await Promise.all([
-    ffmpeg(['-ss', '0.7', '-i', file, '-frames:v', '1', '-vf', 'scale=540:-2', '-q:v', '3', join(dir, `${id}.jpg`)], { signal, timeoutMs: 60_000 }),
-    cutCover(file, join(dir, `${id}-cover.jpg`), { signal }),
-  ]);
-  const bytes = readFileSync(file);
-  const sent = { seconds: look.seconds, bytes: bytes.length, made_at: new Date().toISOString(), version_hash: hash, shots: look.shots, pieces: look.pieces, how: look.how };
-  const video = { ...recordOf(plan, hook, sent), sha256: createHash('sha256').update(bytes).digest('hex') };
-  Object.assign(video, firstMade(video, dir));
-  writeJson(join(dir, `${id}.json`), video);
-  const { change: _, ...measures } = look.measures;
-  const dumb = look.lines.filter((line) => line.match !== null && line.match < 0.4).map((line) => ({ id: 'misheard', level: 'warn', shot: line.id, at: round(line.start, 1), what: `Line ${line.id.slice(1)}, “${line.say}”, cannot be made out in the video.`, fix: 'Listen to it before you launch it. If a word was cut, ask for that cut again. If it was said wrong, film it again.' }));
-  writeJson(join(dir, `${id}.check.json`), { hook: id, version_hash: video.version_hash, made_at: video.made_at, checked_at: new Date().toISOString(), findings: [...look.findings, ...dumb], measures });
-  return video;
+  const was = readJson(join(outDir(ws), `${id}.json`));
+  if (was?.how && was.version_hash !== hash && was.sha256 === video.sha256) throw new UserError('`video.mp4` is the very video there was before what was asked of it. Change it as the brief says and hand it over again.');
+  const said = linesOf(hook, { said: lines, seconds }).lines;
+  return { seconds: video.seconds, bytes: video.bytes, sha256: video.sha256, made_at: video.at, version_hash: hash, shots: shotsOfCut(hook, { pieces, said, seconds: video.seconds }), pieces, said: lines, how };
 }
 
 /** The scenes in the test whose film is here and whose finished video is not of the plan as it is: what is left to do, for nothing. */
@@ -4048,12 +4053,14 @@ function recordOf(plan, hook, sent) {
     pieces: listOf(sent.pieces, 200)
       .filter(({ at, from, to }) => [at, from, to].every(Number.isFinite))
       .map(({ at, from, to }) => ({ at, from, to })),
+    // Where it found that each line is said, in seconds of the film: whoever changes it next starts from there.
+    ...(listOf(sent.said, FILMS.lines).length ? { said: listOf(sent.said, FILMS.lines).filter(({ line, from, to }) => [line, from, to].every(Number.isFinite)).map(({ line, from, to }) => ({ line, from, to })) } : {}),
     // Cut by an agent: how it did it, in its words, for whoever changes it next.
     ...(text(sent.how, CUT.how) ? { how: text(sent.how, CUT.how) } : {}),
   };
 }
 
-/** What was found wrong in it, kept beside it: what the helper said, and what this server finds by itself in the measures that came. */
+/** What was found wrong in it, kept beside it: what was said of it where it was cut, and what this server finds by itself in the measures that came. */
 function writeCheck(dir, video, sent) {
   const file = join(dir, `${video.hook}.check.json`);
   // The check of another cut says nothing of this one.
@@ -4101,15 +4108,19 @@ export async function acceptVideo(ws, id, { uploads = {}, record, check = null }
   const dir = outDir(ws);
   await keepLaunched(ws);
   const video = recordOf(plan, hook, { ...record, sketch: false });
-  await keepCut(dir, 'creative/out', { ...video, ...firstMade(video, dir) }, { uploads, record, check, stills: { [`${id}.jpg`]: isStill(), [`${id}-cover.jpg`]: isStill({ whole: true }) } });
+  // Whoever cuts it by hand sends one picture of it, and the page shows that one small too.
+  const [still, cover] = [`${id}.jpg`, `${id}-cover.jpg`];
+  const one = Boolean(uploads[`creative/out/${cover}`]) && !uploads[`creative/out/${still}`];
+  await keepCut(dir, 'creative/out', { ...video, ...firstMade(video, dir) }, { uploads, record, check, stills: { ...(one ? {} : { [still]: isStill() }), [cover]: isStill({ whole: true }) }, same: one ? { [still]: cover } : {} });
 }
 
 /**
  * Puts a cut that came in its place: its pictures, the video, and only then what is written down of it. All of it is looked
  * at first, so one that is not right leaves what was there as it was. A file nobody sent is here already, to the byte
  * (cloud/jobs.mjs placesFor); so are all of them when the same cut comes again because an answer was lost on its way.
+ * `same`: a picture that is the copy of another, by their names.
  */
-async function keepCut(dir, folder, video, { uploads, record, check, stills }) {
+async function keepCut(dir, folder, video, { uploads, record, check, stills, same = {} }) {
   const name = `${video.hook}.mp4`;
   if (!Number.isFinite(record.seconds) || !/^[0-9a-f]{64}$/.test(record.sha256 ?? '')) throw new UserError('its record does not say how long it is and which file it is about.');
   const again = onFile(join(dir, name))?.sha256 === record.sha256;
@@ -4126,6 +4137,7 @@ async function keepCut(dir, folder, video, { uploads, record, check, stills }) {
     throw error;
   }
   for (const one of held) await one.place();
+  for (const [to, from] of Object.entries(same)) await copyKept(join(dir, from), join(dir, to));
   const { bytes, sha256 } = onFile(join(dir, name));
   const made = { ...video, bytes, sha256 };
   writeJson(join(dir, `${video.hook}.json`), made);

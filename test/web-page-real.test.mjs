@@ -1,7 +1,7 @@
 // A person's whole way through the web version, on the page itself: from the sign-in to an ad that runs, and out again. The
 // page is the real one over the least document (fixtures/web-page/page.mjs) and so are the gateway and the process of the
 // person (fixtures/web-panel/drive.mjs); Upload-Post and fal are the made-up ones, and the agent is this test, which signs
-// in at the door as Claude Code does and sends what an agent and its helper would.
+// in at the door as Claude Code does and sends what an agent would.
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -73,7 +73,7 @@ describe('the whole way, on the page', { skip: noFfmpeg() }, () => {
   const tells = () => page.all('.tell').length === 1 && page.words('.tell').includes(SENTENCE);
   const asked = async () => (await it.state()).requests.map(({ task, words }) => [task, words]);
   const raw = () => JSON.parse(readFileSync(join(it.ws, 'creative/plan.json'), 'utf8'));
-  /** What the helper writes of a video it cut. */
+  /** What is written of a video that was cut. */
   const record = (of, more = {}) => ({ hook: scene, say: 'x', show: 'x', seconds: plan.hooks[0].seconds - 1, bytes: made.cut.length, sha256: sha(made.cut), made_at: new Date().toISOString(), version_hash: read.hash(of), kind: 'acted', shots: [{ id: 'l1', kind: 'scene', who: 'client', say: 'Hello', start: 0, seconds: 3 }], pieces: [{ at: 0, from: 0, to: plan.hooks[0].seconds - 1 }], ...more });
   const send = async (ticket, files, more) => {
     const { body, text } = await it.send(ticket, files, more);
@@ -108,13 +108,13 @@ describe('the whole way, on the page', { skip: noFfmpeg() }, () => {
 
   test('whoever is new is told how it works first, and goes on from there to connecting their agent', async () => {
     assert.match(page.words('main'), /^From your website to your first ad, in four steps/);
-    assert.equal(page.find('Copy the three lines'), null);
+    assert.equal(page.find('Copy the two lines'), null);
     await page.press('Connect your agent');
   });
 
   test('the lines carry this address, and the ticks fill in when the agent signs in', async () => {
     assert.match(page.words('main'), /^First \| Which AI do you use\?/);
-    assert.deepEqual(page.all('.link-text code').map((one) => one.textContent), [`claude mcp add --transport http --scope user openadstudio-web ${it.url}/mcp`, `claude mcp add --scope user openadstudio-helper -e OPENADSTUDIO_URL=${it.url} -- npx -y @upload-post/openadstudio helper`, 'claude mcp login openadstudio-web']);
+    assert.deepEqual(page.all('.link-text code').map((one) => one.textContent), [`claude mcp add --transport http --scope user openadstudio-web ${it.url}/mcp`, 'claude mcp login openadstudio-web']);
     await signsIn();
     await page.until(() => page.all('.is-done').length === 2, 'the ticks of the agent');
     assert.match(page.words('main'), /^Done \| Claude Code is connected/);

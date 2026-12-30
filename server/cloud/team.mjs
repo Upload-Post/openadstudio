@@ -24,7 +24,7 @@ const SEE = [/^GET \/api\/(?!private(?:\/|$))/, /^POST \/api\/(?:results\/read|l
 const RUN = [
   /^POST \/api\/runs(?:\/[a-z0-9-]{6,40}\/cancel)?$/,
   /^POST \/api\/asks$/,
-  /^POST \/api\/agent\/agency$/,
+  /^POST \/api\/agent\/(?:agency|say|send)$/,
   /^POST \/api\/agency\/stop$/,
   /^(?:POST \/api\/requests|DELETE \/api\/requests\/[0-9a-f]{12})$/,
   /^PATCH \/api\/plan$/,

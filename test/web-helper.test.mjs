@@ -1,4 +1,4 @@
-// The helper's own parts (server/helper): what it finds and says of a computer, the folder it works in, and the brief it
+// The parts of what draws (server/helper): what it finds and says of a computer, the folder it works in, and the brief it
 // gives the agent. The work itself, from the ticket to what is sent, is in test/web-helper-work.test.mjs.
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
@@ -6,13 +6,14 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 
-import { dir, homeDir, sweep } from './fixtures/web-helper/sealed.mjs';
+import { dir, sweep } from './fixtures/web-helper/sealed.mjs';
 
 const doctor = await import('../server/helper/doctor.mjs');
 const mirrors = await import('../server/helper/mirror.mjs');
 const { briefText, changed } = await import('../server/helper/brief.mjs');
 const { linesAtOnce } = await import('../server/helper/index.mjs');
-const { pictureAt, plainText, whereWrong } = await import('../server/helper/steps.mjs');
+const { pictureAt, plainText } = await import('../server/helper/steps.mjs');
+const { whereWrong } = await import('../server/plain.mjs');
 const { renderPrompt } = await import('../server/tasks.mjs');
 const { UserError, readWorkspace, workspaceDir } = await import('../server/workspace.mjs');
 const { businessIn, planOf, scene } = await import('./fixtures/web-helper/business.mjs');
@@ -127,7 +128,7 @@ test('each system is told its own command, and what works without each thing', (
   assert.doesNotMatch(whole, /Missing:|Needed|say yes/);
   // The listener's file did not come: what kept it from coming, and how to put it there by hand.
   const deaf = doctor.doctorText({ ...here, ffmpeg: { file: '/x/ffmpeg', version: '9.1', ok: true, lacks: [] }, hears: true, model: false, tried: { at: '2026-12-23T09:00:00.000Z', why: 'There is no room on this disk.' }, chrome: '/Applications/Chrome' });
-  assert.match(deaf, /Missing:\n- The file of the listener \(148 MB, from huggingface\.co\)\. It could not be brought the last time, on 2026-12-23: There is no room on this disk\. Without it captions/);
+  assert.match(deaf, /Missing:\n- The file of the listener \(148 MB, from huggingface\.co\)\. It could not be brought the last time, on 2026-12-23: There is no room on this disk\. Without it nobody writes down what is said in a competitor's video/);
   assert.match(deaf, /If they want it: download https:\/\/huggingface\.co\/\S+ in a browser and put it at \S+\.openadstudio\/whisper\/\S+\.bin\. It is also tried again by itself/);
   assert.doesNotMatch(deaf, /Nothing is missing/);
   // The way out of a company's network: gone through, or why it cannot be.
@@ -146,57 +147,6 @@ test('each system is told its own command, and what works without each thing', (
 });
 
 // ---------------------------------------------------------------- the folder
-
-test('the files go inside the folder the agent has open, and in the home folder when that is no place for them', () => {
-  const project = scratch('My ads (2), it’s');
-  const at = (env, cwd = project, folder = null) => mirrors.baseFor(folder, { env, cwd, home: homeDir });
-  assert.equal(at({}), project);
-  assert.equal(at({ CLAUDE_PROJECT_DIR: project }, '/'), project);
-  assert.equal(at({ CLAUDE_PROJECT_DIR: join(project, 'gone') }), project);
-  assert.equal(at({}, project, project), project);
-  // The home folder itself, the root of a disk, and a % (ffmpeg reads one as the number of a picture).
-  assert.equal(at({}, homeDir), null);
-  assert.equal(at({}, '/'), null);
-  assert.equal(at({}, scratch('100% mine')), null);
-  assert.throws(() => at({}, project, join(project, 'gone')), UserError);
-  assert.throws(() => at({}, project, 'relative/folder'), UserError);
-});
-
-const ANA = { url: 'https://openadstudio.example', person: 'aaaaaaaaaaaa' };
-const BEN = { url: 'https://openadstudio.example', person: 'bbbbbbbbbbbb' };
-
-test('our folder is marked and kept out of repositories, and one of that name that is not ours is left alone', () => {
-  const project = scratch('project');
-  // A checkout of OpenAdStudio itself is called that.
-  mkdirSync(join(project, 'openadstudio'));
-  writeFileSync(join(project, 'openadstudio', 'README.md'), 'mine');
-  const own = mirrors.openMirror(project, ANA, { home: homeDir });
-  assert.equal(own, join(project, 'openadstudio-2'));
-  assert.equal(readFileSync(join(own, '.gitignore'), 'utf8'), '*\n');
-  assert.deepEqual(readdirSync(join(project, 'openadstudio')), ['README.md']);
-  assert.equal(mirrors.openMirror(project, ANA, { home: homeDir }), own, 'the same one again');
-  assert.equal(mirrors.openMirror(project, BEN, { home: homeDir }), join(project, 'openadstudio-3'), 'two people never share one');
-  assert.equal(mirrors.openMirror(project, { ...ANA, url: 'https://other.example' }, { home: homeDir }), join(project, 'openadstudio-4'));
-  // Opened inside it: that very one, never one within another.
-  assert.equal(mirrors.baseFor(null, { env: {}, cwd: own, home: homeDir }), project);
-  // A link of that name leads somewhere else.
-  if (!windows) {
-    const other = scratch('project');
-    symlinkSync(scratch('elsewhere'), join(other, 'openadstudio'));
-    assert.equal(mirrors.openMirror(other, ANA, { home: homeDir }), join(other, 'openadstudio-2'));
-  }
-});
-
-test('a folder that cannot be written sends the work to the home folder', { skip: windows || process.getuid?.() === 0 ? 'nothing is closed to this one' : false }, () => {
-  const closed = scratch('closed');
-  chmodSync(closed, 0o500);
-  try {
-    assert.equal(mirrors.openMirror(closed, ANA, { home: homeDir }), join(homeDir, 'OpenAdStudio'));
-  } finally {
-    chmodSync(closed, 0o700);
-    rmSync(join(homeDir, 'OpenAdStudio'), { recursive: true, force: true });
-  }
-});
 
 test('a name that comes from outside never leads out of the folder, nor to something that gives orders or runs', () => {
   const root = scratch('root');
@@ -358,7 +308,7 @@ test('a folder that is closed is said, and not waited for as if somebody worked 
   try {
     await assert.rejects(mirrors.withLock(folder, async () => assert.fail('it went in'), { emit: (line) => said.push(line), times: { file: 'busy.json', stale: 60_000, beat: 60, look: 10, shut: 50 } }), (error) => {
       assert.ok(error instanceof UserError);
-      assert.match(error.message, /^OpenAdStudio cannot write in .+ \(EACCES\): something closed that folder\. .+call begin with the same ticket and \{"folder":"<the whole path>"\}\.$/);
+      assert.match(error.message, /^OpenAdStudio cannot write in .+ \(EACCES\): something closed that folder\. Look at who may write in it, or do the work in another one: nothing is lost\.$/);
       return true;
     });
   } finally {
@@ -367,16 +317,16 @@ test('a folder that is closed is said, and not waited for as if somebody worked 
   assert.deepEqual(said, []);
 });
 
-test('the work of a ticket is found again by a helper that was started again', () => {
-  const project = scratch('project');
+test('the work of a ticket is found again by the next command, and the ticket itself is never written down', () => {
+  const folder = scratch('scenes');
   const ticket = 'aaaaaaaaaaaa-0123456789abcdefghjk';
-  const mirror = mirrors.mirrorOf(mirrors.openMirror(project, ANA, { home: homeDir }), 'slotly');
-  mirror.save({ run: 'run-1', ticket: mirrors.markOfTicket(ticket), task: 'plan-creatives' });
-  assert.doesNotMatch(readFileSync(join(mirror.dir, 'state', 'slotly.json'), 'utf8'), /0123456789abcdefghjk/, 'the ticket itself is never written down');
-  const found = mirrors.findWork(project, ANA, ticket.toUpperCase(), { home: homeDir });
-  assert.deepEqual([found.dir, found.business, found.state.run], [mirror.dir, 'slotly', 'run-1']);
-  assert.equal(mirrors.findWork(project, BEN, ticket, { home: homeDir }), null);
-  assert.equal(mirrors.findWork(project, ANA, 'aaaaaaaaaaaa-zzzzzzzzzzzzzzzzzzzz', { home: homeDir }), null);
+  assert.equal(mirrors.workIn(folder, ticket), null, 'nothing was begun there yet');
+  mirrors.mirrorOf(folder, 'slotly').save({ run: 'run-1', ticket: mirrors.markOfTicket(ticket), task: 'plan-creatives' });
+  mirrors.mirrorOf(folder, 'other-shop').save({ run: 'run-0', ticket: mirrors.markOfTicket('aaaaaaaaaaaa-zzzzzzzzzzzzzzzzzzzz'), task: 'plan-creatives' });
+  assert.doesNotMatch(readFileSync(join(folder, 'state', 'slotly.json'), 'utf8'), /0123456789abcdefghjk/);
+  const found = mirrors.workIn(folder, ticket.toUpperCase());
+  assert.deepEqual([found.dir, found.business, found.state.run], [folder, 'slotly', 'run-1']);
+  assert.equal(mirrors.workIn(folder, 'aaaaaaaaaaaa-yyyyyyyyyyyyyyyyyyyy'), null);
 });
 
 // ---------------------------------------------------------------- the brief
@@ -386,29 +336,79 @@ const TASKS = ['research-business', 'research-competitors', 'research-ads', 'pla
 test('the brief is today’s, with every sentence that is only true of a run nobody watches said as it is here', () => {
   const ws = 'default';
   const root = businessIn(workspaceDir(ws), { plan: planOf(scene('quiet-phone')) });
+  const ticket = 'aaaaaaaaaaaa-0123456789abcdefghjk';
+  const optionsOf = (task) => (task === 'plan-creatives' ? { from: 'formats' } : task === 'revise-creatives' ? { message: { text: 'Make the ending funnier.', at: '2026-12-23T10:00:00Z' } } : {});
+  // What is drawn is done with the commands of the program that came with it; what is only read and written, with a folder and lines.
+  const at = { line: { dir: '/work/scenes' }, here: { hand: { lines: ['curl -T one', 'curl -T two'], note: 'Name them all.' }, looks: ['ffmpeg -i one'] } };
+  const how = (task) => (['plan-creatives', 'revise-creatives'].includes(task) ? { line: at.line } : { here: task === 'judge-creatives' ? at.here : { ...at.here, looks: null } });
   for (const task of TASKS) {
-    const options = task === 'plan-creatives' ? { from: 'formats' } : task === 'revise-creatives' ? { message: { text: 'Make the ending funnier.', at: '2026-12-23T10:00:00Z' } } : {};
+    const options = optionsOf(task);
     const workspace = readWorkspace(ws);
-    const now = renderPrompt(task, { inputs: workspace.inputs, workspace, options, today: '2026-12-23' });
     // One of these that was written again in agent/ or in tasks.mjs has to be looked at in brief.mjs: here it would still say the old thing.
-    for (const [said] of changed(task)) assert.ok(typeof said === 'string' ? now.includes(said) : said.test(now), `${task}: “${String(said).slice(0, 90)}” is not in the text any more`);
-    const text = briefText({ task, title: 'A title', root, ws, options, prompt: { today: '2026-12-23' } });
-    assert.doesNotMatch(text, /non-interactively|ready\.json|ask\.json|minutes in all|Grep, Glob|\{\{|undefined/, task);
+    for (const hears of [false, true]) {
+      const now = renderPrompt(task, { inputs: workspace.inputs, workspace, options, hears, today: '2026-12-23' });
+      const { looks = null } = how(task).here ?? {};
+      let said = now;
+      const lost = changed(task, { looks }).filter(([words, there]) => {
+        const found = typeof words === 'string' ? said.includes(words) : words.test(said);
+        said = said.replace(words, () => there);
+        return !found;
+      });
+      // Of the two that say whether it can hear, there is one in each.
+      assert.deepEqual(lost.map(([words]) => String(words).slice(0, 60)).filter((words) => !/^You cannot play a video/.test(words)), [], task);
+      assert.equal(lost.length, task === 'judge-creatives' ? 1 : 0, task);
+    }
+    const now = renderPrompt(task, { inputs: workspace.inputs, workspace, options, today: '2026-12-23' });
+    const text = briefText({ task, title: 'A title', ticket, root, ws, options, prompt: { today: '2026-12-23' }, ...how(task) });
+    assert.doesNotMatch(text, /non-interactively|ready\.json|ask\.json|minutes in all|Grep, Glob|\{\{|undefined|openadstudio-helper/, task);
     assert.ok(text.startsWith('# A title\n'), task);
-    assert.ok(text.includes(root), task);
     assert.match(text, /`send`/, task);
+    // Its ticket is in the calls it has to make, so nobody has to look for it.
+    assert.ok(text.includes(JSON.stringify({ ticket, text: '…' })) && text.includes(JSON.stringify({ ticket, reply: '…' })), task);
     // The folder is left out of git, and with it of what an agent searches: it would think there is nothing there.
     assert.match(text, /a search over it may find nothing/, task);
     // What it has to do is still all there: nothing but those sentences is another.
     assert.ok(text.length > now.length * 0.93, `${task}: ${text.length} of ${now.length}`);
+    if (how(task).line) {
+      assert.ok(text.includes(root) && text.includes('run in `/work/scenes`'), task);
+      for (const command of ['check', 'draft', 'draft <scene> <scene>', 'upload']) assert.ok(text.includes(`\`node openadstudio.mjs ${command}\``), command);
+      // Nothing here goes on by itself: a command lasts as long as what it does.
+      assert.doesNotMatch(text, /`wait`/);
+    } else {
+      assert.ok(text.includes('```\n  curl -T one\n  curl -T two\n  ```\n\n  Name them all. It answers for each file'), task);
+      assert.doesNotMatch(text, /openadstudio\.mjs|run `check`|`draft`|`wait`/, task);
+    }
   }
-  const plan = briefText({ task: 'plan-creatives', title: 'Ad plan', root, ws, options: { from: 'formats' } });
-  for (const tool of ['`check`', '`draft`', '`wait`', '`send`']) assert.ok(plan.includes(tool), tool);
-  assert.match(briefText({ task: 'judge-creatives', title: 'Second opinion', root, ws }), /You have to be a stranger to these ads/);
+  const judged = briefText({ task: 'judge-creatives', title: 'Second opinion', ticket, root, ws, here: at.here });
+  assert.match(judged, /You have to be a stranger to these ads/);
+  // Its pictures are its own to take: the lines are there, and nothing is said of any that OpenAdStudio would have laid out.
+  assert.ok(judged.includes('```\nmkdir -p look\nffmpeg -i one\n```'));
+  assert.doesNotMatch(judged, /laid out for you|- `(?:frames|lines|close)`:|sound\.mp3/);
+  const heard = briefText({ task: 'judge-creatives', title: 'Second opinion', ticket, root, ws, hears: true, here: at.here });
+  assert.match(heard, /`look\/<hook>-sound\.mp3` is everything the viewer hears/);
   // Of the numbers of their own ads and posts it is told one thing, and not another one further down.
-  const research = briefText({ task: 'research-business', title: 'Research', root, ws });
+  const research = briefText({ task: 'research-business', title: 'Research', ticket, root, ws, here: { ...at.here, looks: null } });
   assert.match(research, /leave that out of `gaps`: OpenAdStudio reads those numbers itself/);
   assert.doesNotMatch(research, /skip this step and say so in `gaps`|read analytics for recent posts/);
+});
+
+test('an agent of the workshop reads of its two tools and of no command', () => {
+  const ws = 'default';
+  const root = businessIn(workspaceDir(ws), { plan: planOf(scene('quiet-phone')) });
+  for (const task of TASKS) {
+    const options = task === 'plan-creatives' ? { from: 'formats' } : task === 'revise-creatives' ? { message: { text: 'Make the ending funnier.', at: '2026-12-23T10:00:00Z' } } : {};
+    const workspace = readWorkspace(ws);
+    let said = renderPrompt(task, { inputs: workspace.inputs, workspace, options, today: '2026-12-23' });
+    // What is said again of what is said here already is looked for in that.
+    for (const [words, there] of changed(task, { far: true })) {
+      assert.ok(typeof words === 'string' ? said.includes(words) : words.test(said), `${task}: “${String(words).slice(0, 90)}” is not in the text any more`);
+      said = said.replace(words, () => there);
+    }
+    const text = briefText({ task, title: 'A title', root, ws, options, prompt: { today: '2026-12-23' }, far: true });
+    assert.ok(!text.includes(root), task);
+    assert.doesNotMatch(text, /non-interactively|ready\.json|ask\.json|\{\{|undefined|openadstudio-helper|openadstudio\.mjs|openadstudio-web|\bcurl /, task);
+    assert.match(text, /`write`, `edit`, `send` of `workshop_write`/, task);
+  }
 });
 
 test('a brief is read in pieces that are shown whole', () => {
@@ -441,7 +441,7 @@ test('what Windows writes is read as it was meant and left as everything else re
   // As its older PowerShell writes, in the letters of that computer; and in UTF-16 with nothing that says it.
   for (const bytes of [Buffer.from(text, 'latin1'), Buffer.from('{"say":"no accents"}', 'utf16le')]) {
     writeFileSync(file, bytes);
-    assert.throws(() => plainText(file, 'creative/plan.json'), /creative\/plan\.json is not saved as UTF-8.*Save it as UTF-8 and call the same tool again\./);
+    assert.throws(() => plainText(file, 'creative/plan.json'), /creative\/plan\.json is not saved as UTF-8.*Save it as UTF-8 and do the same again\./);
     assert.deepEqual(readFileSync(file), bytes, 'and it stays as they wrote it');
   }
   // Read and written again by something that did not know: the letter is gone already. In the ad of somebody else it may be theirs.

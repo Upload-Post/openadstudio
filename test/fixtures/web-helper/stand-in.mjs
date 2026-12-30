@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 
 /**
- * A stand-in for the server's half of the helper (docs/web.md, "Routes for the helper"), on loopback: it gives the files
+ * A stand-in for the server's half of what draws (docs/web.md, "Routes with a ticket"), on loopback: it gives the files
  * of a business that is on this disk, takes what is sent into that same folder, and keeps what it was asked. Big files go
  * by address, of the two kinds there are: `gateway`, on this very server (`/files/<signed>`), and `bucket`, on another
  * port, where the type and the length are part of what is signed.
@@ -211,72 +211,5 @@ export async function standIn({ root, business = 'default', kind = 'gateway', ch
       one.closeAllConnections();
       one.close(done);
     }))),
-  };
-}
-
-/** Speaks MCP to a program it starts: `{ initialize, tools, call, notify, close }`. */
-export function speakTo(child) {
-  const waiting = new Map();
-  const odd = [];
-  let count = 0;
-  let rest = '';
-  // Whoever still waits when it ends is told, or a test would wait for ever.
-  child.once('exit', (code) => {
-    for (const { stop } of waiting.values()) stop(new Error(`The helper ended (${code}).`));
-    waiting.clear();
-  });
-  child.stdout.setEncoding('utf8');
-  child.stdout.on('data', (chunk) => {
-    const lines = (rest + chunk).split('\n');
-    rest = lines.pop();
-    for (const line of lines) {
-      let message;
-      try {
-        message = JSON.parse(line);
-      } catch {
-        // Whatever else is printed there would break the agent.
-        odd.push(line);
-        continue;
-      }
-      waiting.get(message.id)?.done(message);
-      waiting.delete(message.id);
-    }
-  });
-  const ask = (method, params) => {
-    const id = (count += 1);
-    const answer = new Promise((done, stop) => waiting.set(id, { done, stop }));
-    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
-    return Object.assign(answer, { id });
-  };
-  return {
-    odd,
-    ask,
-    notify: (method, params) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method, params })}\n`),
-    async initialize(clientInfo, protocolVersion = '2025-06-18') {
-      const { result } = await ask('initialize', { protocolVersion, capabilities: {}, clientInfo });
-      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
-      return result;
-    },
-    tools: async () => (await ask('tools/list', {})).result.tools,
-    /** Calls a tool and waits for its job until it ends, as an agent does. `waits` counts the calls it took. */
-    async call(name, args = {}, { follow = true } = {}) {
-      const started = Date.now();
-      let { result } = await ask('tools/call', { name, arguments: args });
-      let waits = 0;
-      let longest = Date.now() - started;
-      for (let job = /Call wait with \{"job":"(\w+)"\}/.exec(result.content[0].text); follow && job; job = /Call wait with \{"job":"(\w+)"\}/.exec(result.content[0].text)) {
-        const from = Date.now();
-        ({ result } = await ask('tools/call', { name: 'wait', arguments: { job: job[1] } }));
-        longest = Math.max(longest, Date.now() - from);
-        waits += 1;
-      }
-      return { text: result.content[0].text, failed: Boolean(result.isError), waits, longest, seconds: (Date.now() - started) / 1000 };
-    },
-    async close() {
-      if (child.exitCode !== null || child.signalCode) return child.exitCode;
-      const ended = new Promise((done) => child.once('exit', done));
-      child.stdin.end();
-      return ended;
-    },
   };
 }

@@ -36,7 +36,7 @@ after(async () => {
 });
 
 const state = async () => (await ana.api('GET', '/api/state')).body;
-const ticketIn = (words) => /\{"ticket":"([^"]+)"\}/.exec(words)?.[1] ?? null;
+const ticketIn = (words) => /, ticket ([\w-]+)\. /.exec(words)?.[1] ?? null;
 /** How a ticket is answered, as the helper asks with it. */
 const ticketSays = async (ticket) => (await fetch(`${server.url}/helper/job`, { headers: { 'x-openads-ticket': ticket, 'x-openads-helper': '0.3.0; macOS; ffmpeg 9.1; whisper yes; chrome no' } })).status;
 const stopWork = async () => {
@@ -80,7 +80,7 @@ test('what the agent of a guest had begun to send is not done once they were tak
   const [work, look, page] = [await toolCall(agent, 'work', { what: 'research_business' }), await toolCall(agent, 'status', {}), await halfSent('POST', '/api/requests', { task: 'count-results' }, asPage(ben))];
   assert.equal((await ana.api('PATCH', `/auth/people/${id}`, { role: 'see' })).status, 200);
   const lowered = await work.rest();
-  assert.equal(ticketIn(lowered.text.replaceAll('\\"', '"')), null, lowered.text);
+  assert.equal(ticketIn(lowered.text), null, lowered.text);
   assert.match(lowered.text, /You can look at these ads, and not change them/);
 
   const late = await toolCall(agent, 'work', { what: 'research_business' });

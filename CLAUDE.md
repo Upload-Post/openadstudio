@@ -8,7 +8,7 @@ A Node panel with no dependencies (`node bin/openadstudio.mjs`, `http://127.0.0.
 
 There are two kinds of plan, and `script.mjs isActed(plan)` tells them apart: **filmed scenes** (`kind: "acted"`), which every new plan is, and ads **cut from pieces** (a presenter, voice takes, recordings, cards), which old plans are. Nothing may change what the second kind asks fal for.
 
-The same code runs in three ways: the local panel, `openadstudio serve` on a server, and `openadstudio helper` on the computer of whoever uses that server.
+The same code runs in three ways: the local panel, `openadstudio serve` on a server, and what draws the scenes for that server (`server/helper/`): on the computer of whoever uses it, in the folder of a piece of work, or in the workshop.
 
 ## The name
 
@@ -29,7 +29,7 @@ It was called OpenAds before. `bin/openads.mjs`, the `OPENADS_…` settings and 
 - Ads: `server/launch.mjs` and `server/results.mjs` (TikTok), `server/elsewhere.mjs`, `server/x-ads.mjs`, `server/pinterest-ads.mjs`, all through `server/uploadpost.mjs`.
 - Agents: `server/mcp.mjs`, `server/agent.mjs`, `server/asks.mjs` (the owner's yes). What the brain is told: `agent/`.
 - An agent that runs the ads by itself: `server/budget.mjs` (what may still be spent), `server/notebook.mjs` (its memory) and `server/visit.mjs` (what it is told) have no disk and no network; `server/days.mjs` (numbers by day) and `server/agency.mjs` have. How it is told to work: `agent/guides/agency.md`.
-- The web version: `server/cloud/` (sign-in, one process a person, the door for agents), `server/helper/` (on the person's computer: draws the scenes, lays out each film for their agent to cut, measures what it made) and `server/workshop/` (off at app.openadstudio.com: a program that draws and cuts on the machine of whoever runs a server of their own).
+- The web version: `server/cloud/` (sign-in, one process a person, the door for agents), `server/cloud/folder.mjs` (each piece of work as a folder with its instructions, for an agent that has nothing of ours), `server/helper/` (the program that comes in that folder when scenes have to be drawn) and `server/workshop/` (off at app.openadstudio.com: a program that draws and cuts on the machine of whoever runs a server of their own).
 - The cut of a film by the person's agent: `server/cut.mjs` (what it is given, what is taken of it), told in `agent/tasks/cut-films.md`.
 - What calls somebody's agent when there is something to do: `server/wake.mjs` (when, and with what words: sums), `server/alarm.mjs` (the disk and the calls), `server/outside.mjs` (the way out to an address that somebody else wrote).
 - The AIs people have, and the steps of each: `web/programs.js`. Where each may be gone back to when it signs in: `server/cloud/programs.mjs`.
@@ -74,7 +74,8 @@ It was called OpenAds before. `bin/openads.mjs`, the `OPENADS_…` settings and 
 - Ads that came with a business (`brought`) are read and turned off, never turned on nor given money: whatever does goes through `launch.mjs notFromHere`.
 - What the page shows of a video is what its ad takes, the cover too (`studio.mjs stillFile`), and a yes is to those very files.
 - A route that an agent may call has to be let in (`routes.mjs AGENTS`), a file that a task writes too (`jobs.mjs WRITES`).
-- People have older helpers: when a job changes in a way they do not know, raise `jobs.mjs LEAST_HELPER`.
+- **Nothing is installed on anybody's computer.** What an agent has to do there is told in the brief of its folder, with lines that work as they are, and it does it with its own tools. The one program of ours that goes there draws the sketch (`cloud/program.mjs`), as plain files of this copy, so it is always of now. Think twice before you make it do anything else.
+- A workshop may have been left behind: when a job changes in a way that it does not know, raise `jobs.mjs LEAST_HELPER`.
 
 ## Tests are sealed
 

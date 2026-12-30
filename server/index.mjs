@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import { join } from 'node:path';
+import { pipeline } from 'node:stream/promises';
 
 import { agencyState, approveBudget, goOn, isRunByAgent, isUsed, noteDone, readNumbers, visit, writeDown } from './agency.mjs';
 import { alarmState, askedOfEvents, callNow, noteCame, partingWords, removeAlarm, setAlarm, tookIn } from './alarm.mjs';
@@ -10,7 +11,7 @@ import { LOOKS, agentLook, agentStatus, called, fixesOf, nameOf, runEnd, short }
 import { answerAsk, askNow, asksState, createAsk, lastAsk, refusedToday, stopEverything, takeBack, whoIs } from './asks.mjs';
 import { askFor, beginJob, restJobs, resumeJobs } from './cloud/jobs.mjs';
 import { refusal } from './cloud/team.mjs';
-import { ON_THE_DASHBOARD, agentMay, anyAdsOn, atWorkOutside, cloudState, codeIsOn, filmsAreIn, finishNow, guestOf, helperRoute, linksOf, lookForFilms, lookNow, noteSite, noteYes, notForGuest, notHere, onItsWay, privateRoute, requestRoute, scrubbed, unseen, waitingElsewhere, wakeAt } from './cloud/routes.mjs';
+import { ON_THE_DASHBOARD, agentMay, anyAdsOn, atWorkOutside, cloudState, codeIsOn, filmsAreIn, finishNow, guestOf, helperRoute, linksOf, lookForFilms, lookNow, noteSite, noteYes, notForGuest, notHere, onItsWay, privateRoute, requestRoute, scrubbed, unseen, waitingElsewhere, wakeAt, workRoute } from './cloud/routes.mjs';
 import { ROOT, VERSION, cloud, currentWorkspace, deleteSecret, getSecret, home, keyHint, readSettings, setSecret, site, updateSettings } from './config.mjs';
 import { falAccountByKey, falAccountBySignIn, uploadPostAccount, uploadPostAdAccounts, validateFal, validateUploadPost } from './connections.mjs';
 import { detectEngines, engineUsable, pickEngine, publicEngine } from './engines/index.mjs';
@@ -52,7 +53,7 @@ function staticFile(pathname) {
 }
 
 const MAX_BODY = 64 * 1024;
-/** The helper sends what a brain wrote: a plan with its drawings, the ads of several competitors. */
+/** What draws sends what a brain wrote: a plan with its drawings, the ads of several competitors. */
 const MAX_SENT = 1024 * 1024;
 
 function send(res, status, body, type = 'application/json; charset=utf-8') {
@@ -340,7 +341,7 @@ async function wholeState({ refreshTools = false, guest = null } = {}) {
     asks: asksState(),
     // The budget their agent runs the ads in by itself, and what it did and why (agency.mjs).
     agency: await agencyState(),
-    // In the web version: who is signed in, their agents, their helper, and what they asked for that waits for an agent.
+    // In the web version: who is signed in, their agents, what is known of their computer, and what they asked for that waits for an agent.
     // Where their agent is called when there is something for it, which is nobody's but theirs (alarm.mjs).
     ...(cloud() ? { ...cloudState(guest), last_ask: lastAsk(), alarm: guest ? null : alarmState() } : {}),
   };
@@ -642,6 +643,10 @@ async function api(req, res, url, port) {
       return json(res, 200, answer);
     }
   }
+
+  // ---- what an agent says of its work, and that all of it was handed over (web version).
+  const work = cloud() ? await workRoute(method, pathname, () => readBody(req), { open: openBrought }) : null;
+  if (work) return json(res, work.status, work.value);
 
   // ---- what they asked for on the page that waits for their agent (web version).
   const asked = cloud() ? await requestRoute(method, pathname, () => readBody(req)) : null;
@@ -1070,8 +1075,14 @@ export function createApp({ port, token, socket = false, door = null }) {
         if (changing) writing += 1;
         try {
           if (!helping) return await api(req, res, url, port);
-          const { status, value } = await helperRoute(req, url.pathname, () => readBody(req, MAX_SENT), { open: openBrought });
-          // Said as it is: the helper checks every text it is given against its hash.
+          const { status, value, text, type, bytes, stream } = await helperRoute(req, url.pathname, () => readBody(req, MAX_SENT), { open: openBrought });
+          if (stream) {
+            res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': type, 'Content-Length': bytes, 'Cache-Control': 'no-store' });
+            return await pipeline(stream, res).catch(() => {});
+          }
+          // For whoever sent it with one plain line and reads the answer in a terminal.
+          if (text) return send(res, status, text, 'text/plain; charset=utf-8');
+          // Said as it is: whoever is given a text checks it against its hash.
           return send(res, status, JSON.stringify(value));
         } finally {
           if (changing) writing -= 1;

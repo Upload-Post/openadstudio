@@ -1,4 +1,4 @@
-// What the panel of one person answers besides, in the web version (docs/web.md): the gateway's own calls, the helper's,
+// What the panel of one person answers besides, in the web version (docs/web.md): the gateway's own calls, the ones of a piece of work,
 // what waits for the person's agent, and what is done with nobody there. And what it does not answer: whatever only makes
 // sense on somebody's own computer, and, to an agent, whatever is done on the dashboard.
 //
@@ -22,8 +22,9 @@ import { siteOf } from '../site.mjs';
 import * as studio from '../studio.mjs';
 import { unfinished } from '../tasks.mjs';
 import { UserError, listBusinesses, workspaceDir } from '../workspace.mjs';
+import { folderOf, handIn, takeFile } from './folder.mjs';
 import { guestIn, guestMay, refusal } from './team.mjs';
-import { LEAST_HELPER, Over, askFor, beginJob, checkFor, describeJob, dropRequest, giveUp, isBySite, jobNow, jobOf, onlyThese, placesFor, requestsOf, sayFor, sendFor, sendingNow, wasGiven } from './jobs.mjs';
+import { Over, askFor, beginJob, checkFor, describeJob, dropRequest, giveUp, isBySite, jobNow, jobOf, onlyThese, placesFor, requestsOf, sayFor, sendFor, sendingNow, wasGiven } from './jobs.mjs';
 
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
@@ -55,6 +56,7 @@ const AGENTS = [
   /^POST \/api\/asks$/,
   /^POST \/api\/agent\/agency$/,
   /^POST \/api\/agent\/events$/,
+  /^POST \/api\/agent\/(?:say|send)$/,
   /^POST \/api\/launch\/ad\/off$/,
   /^PUT \/api\/results\/signups$/,
   /^(?:PUT \/api\/conversion|POST \/api\/conversion\/(?:installed|check|pixel))$/,
@@ -114,7 +116,7 @@ export function unseen(options, seen) {
 
 // ---------------------------------------------------------------- what is known of the outside
 
-/** `cloud.json` in the person's folder: the agents the gateway says are connected, what the helper said of its computer, and when what is due was last tried. */
+/** `cloud.json` in the person's folder: the agents the gateway says are connected, what the program that draws said of its computer, and when what is due was last tried. */
 const outsideFile = () => join(home(), 'cloud.json');
 const outside = () => readJson(outsideFile(), {}) ?? {};
 const learn = (change) => writeJson(outsideFile(), { ...outside(), ...change });
@@ -148,10 +150,10 @@ export function cloudState(guest = null) {
   const { agents: all = [], helper: ours = null, helpers = {}, deaf = false } = outside();
   const agents = all.filter((agent) => (agent.who ?? null) === (guest?.id ?? null)).map(({ who: _, ...agent }) => agent);
   const helper = guest ? (helpers[guest.id] ?? null) : ours;
-  return { cloud: { ...(guest ? { guest: { role: guest.role, email: guest.email } } : { said_yes: yesOfGuests() }), url: cloud().url, email: readSettings().upload_post?.email ?? null, storage: process.env.OPENADSTUDIO_STORAGE === 'r2' ? 'r2' : 'disk', agents, helper, least_helper: LEAST_HELPER, ...(cloud().workshop ? { workshop: true, ...(deaf ? { deaf } : {}) } : {}) }, requests: requestsOf() };
+  return { cloud: { ...(guest ? { guest: { role: guest.role, email: guest.email } } : { said_yes: yesOfGuests() }), url: cloud().url, email: readSettings().upload_post?.email ?? null, storage: process.env.OPENADSTUDIO_STORAGE === 'r2' ? 'r2' : 'disk', agents, helper, ...(cloud().workshop ? { workshop: true, ...(deaf ? { deaf } : {}) } : {}) }, requests: requestsOf() };
 }
 
-/** `0.3.0; macOS; ffmpeg 9.1; whisper yes; chrome no`, as the helper says of its computer with every call. */
+/** `0.3.0; macOS; ffmpeg 9.1; whisper yes; chrome no`, as the program that draws says of its computer with every call. */
 function readHelper(header) {
   const [version, system, ...parts] = String(header ?? '').slice(0, 300).split(';').map((part) => part.trim());
   if (!/^\d+\.\d+\.\d+/.test(version ?? '')) return null;
@@ -239,7 +241,7 @@ export function wakeAt() {
   if (call) times.push(call.at);
   // Somebody's agent may be at work: whether it went quiet has to be looked at by somebody.
   const job = jobNow();
-  if (job) times.push(Date.parse(job.heard_at) + 35 * MINUTE);
+  if (job) times.push(Date.parse(job.heard_at) + 95 * MINUTE);
   // An address of the bucket goes on working for a while after the work is over: what comes to it then is taken away.
   if (lateAt()) times.push(lateAt());
   return times.length ? new Date(Math.min(...times)).toISOString() : null;
@@ -489,12 +491,38 @@ function yesOfGuests(ws = currentWorkspace()) {
   return lines.filter((one) => one.who && one.answer === 'yes').slice(-5).reverse().map(({ at, who, what, title = null, amount = null, currency = null }) => ({ at, who, what, title, amount, currency }));
 }
 
-// ---------------------------------------------------------------- the helper's calls
+// ---------------------------------------------------------------- the calls of a piece of work
 
 /** Whose agent has a ticket, by the id of a guest; null for the owner's. */
 const whoOf = (ticket) => jobOf(ticket, { again: true }).who ?? null;
 
-/** `/helper/*`, with the ticket of one piece of work. `{ status, value }`. `open(id)` opens a business that was brought, if nothing of another one is being done. */
+/**
+ * `POST /api/agent/say` and `/api/agent/send`: what an agent with nothing of ours on its computer says of its work, and that
+ * what it handed over (folder.mjs) is to be kept. `{ status, value: { text } }`, or null when it is none of them.
+ */
+export async function workRoute(method, pathname, readBody, { open } = {}) {
+  const what = method === 'POST' ? /^\/api\/agent\/(say|send)$/.exec(pathname)?.[1] : null;
+  if (!what) return null;
+  const { ticket, text, reply } = await readBody();
+  try {
+    if (what === 'send') return { status: 200, value: { text: (await handIn(ticket, { reply }, { open })).text } };
+    return { status: 200, value: { text: sayFor(ticket, text).stop ? 'They stopped this on the dashboard. Leave it there, and tell them.' : 'Said. Go on.' } };
+  } catch (error) {
+    if (error instanceof Over) return { status: 410, value: { error: error.message } };
+    throw error;
+  }
+}
+
+/** The name of a file as whoever sends it wrote it, from an address. */
+const asWritten = (name) => {
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
+};
+
+/** `/helper/*`, with the ticket of one piece of work: `{ status, value }`, or `{ status, text }` or `{ status, type, bytes, stream }` for what is no JSON. `open(id)` opens a business that was brought, if nothing of another one is being done. */
 export async function helperRoute(req, pathname, readBody, { open } = {}) {
   const ticket = req.headers['x-openads-ticket'];
   const route = `${req.method} ${pathname}`;
@@ -513,6 +541,9 @@ export async function helperRoute(req, pathname, readBody, { open } = {}) {
     }
     const job = jobOf(ticket);
     noteHelper(req.headers['x-openads-helper'], job.who ?? null);
+    if (route === 'GET /helper/folder') return { status: 200, type: 'application/x-tar', ...(await folderOf(job, String(ticket))) };
+    const handed = /^PUT \/helper\/file\/(.{1,600})$/.exec(route)?.[1];
+    if (handed) return await takeFile(job, asWritten(handed), req);
     if (route === 'GET /helper/job') return { status: 200, value: await describeJob(job) };
     if (route === 'POST /helper/uploads') return { status: 200, value: await placesFor(job, (await readBody()).files) };
     if (route === 'POST /helper/check') return { status: 200, value: checkFor(job, (await readBody()).plan) };

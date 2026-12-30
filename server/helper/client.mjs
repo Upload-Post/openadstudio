@@ -5,13 +5,13 @@ import { request as overHttp } from 'node:http';
 import { request as overHttps } from 'node:https';
 import { basename, dirname } from 'node:path';
 
-import { HOSTED, VERSION } from '../config.mjs';
+import { VERSION } from '../config.mjs';
 import { UserError } from '../workspace.mjs';
 import { openFetch } from './guard.mjs';
 import { proxyHere } from './proxy.mjs';
 
 /**
- * What the helper asks of OpenAdStudio on the web (docs/web.md, "Routes for the helper"), always with the ticket of one piece
+ * What is asked of OpenAdStudio on the web from here (docs/web.md, "Routes for the work of an agent"), always with the ticket of one piece
  * of work, and the two things it does with big files: bringing them and sending them, whole, checked by their hash, and
  * picked up where they were left when the connection drops.
  *
@@ -44,10 +44,10 @@ const LIMITS = {
 
 const loopback = (host) => ['localhost', '127.0.0.1', '[::1]'].includes(host);
 
-/** Where OpenAdStudio is, for this helper: `OPENADSTUDIO_URL`, over https, or http only on this same computer. */
+/** Where OpenAdStudio is: `OPENADSTUDIO_URL`, over https, or http only on this same computer. */
 export function addressOf(env = process.env) {
-  const said = String(env.OPENADSTUDIO_URL || HOSTED || '').trim();
-  if (!said) throw new UserError('OPENADSTUDIO_URL is not set, so this helper does not know whose OpenAdStudio it works for. Tell them to add it again with the line their dashboard gives.');
+  const said = String(env.OPENADSTUDIO_URL ?? '').trim();
+  if (!said) throw new UserError('The address of OpenAdStudio is missing here. Call work of openadstudio-web again and do what it says: nothing you wrote is lost.');
   let url;
   try {
     url = new URL(said);
@@ -127,7 +127,7 @@ export async function settle(from, to) {
 function fileAddress(value, base) {
   const url = new URL(String(value), `${base}/`);
   if (url.protocol === 'https:' || (url.protocol === 'http:' && loopback(url.hostname) && loopback(new URL(base).hostname))) return url;
-  throw new UserError('OpenAdStudio gave an address for a file that is not safe to open. Update the helper, or tell whoever runs OpenAdStudio.');
+  throw new UserError('OpenAdStudio gave an address for a file that is not safe to open. Tell whoever runs OpenAdStudio.');
 }
 
 /**
@@ -135,7 +135,7 @@ function fileAddress(value, base) {
  * Every call takes `{ signal }`. What goes wrong comes as a UserError an agent can act on, and `Over` when the ticket is.
  */
 export function createClient({ base = addressOf(), ticket, about = '', fetchImpl = openFetch, wait = sleep }) {
-  const headers = { 'x-openads-ticket': ticket, 'x-openads-helper': about, 'user-agent': `openadstudio-helper/${VERSION}`, accept: 'application/json' };
+  const headers = { 'x-openads-ticket': ticket, 'x-openads-helper': about, 'user-agent': `openadstudio/${VERSION}`, accept: 'application/json' };
 
   /** Asks, and asks again when it is not known whether it was heard: every call here may be repeated. `last`: this is what ends the work. */
   async function ask(method, path, body = null, { signal = null, timeout = LIMITS.ask, tries = 4, last = false } = {}) {
@@ -178,7 +178,7 @@ export function createClient({ base = addressOf(), ticket, about = '', fetchImpl
       if (response.status >= 500) throw new UserError(`${said ?? `OpenAdStudio is not working right now (${response.status}).`} Wait a minute and call the same tool again: nothing is lost.`);
       if (said) throw new UserError(said);
       if (response.status === 401 || response.status === 403) throw new UserError('OpenAdStudio does not know this ticket. Ask for another one with the tool work of openadstudio-web.');
-      throw new UserError(`What answers at ${base} is not OpenAdStudio. Look at OPENADSTUDIO_URL in the settings of openadstudio-helper.`);
+      throw new UserError(`What answers at ${base} is not OpenAdStudio. Call status of openadstudio-web, and tell them if it does not answer either.`);
     }
   }
 
@@ -237,7 +237,7 @@ async function read(response, max) {
   let size = 0;
   for await (const chunk of response.body ?? []) {
     size += chunk.length;
-    if (size > max) throw new UserError('OpenAdStudio answered with more than the helper takes.');
+    if (size > max) throw new UserError('OpenAdStudio answered with more than fits here.');
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString('utf8');

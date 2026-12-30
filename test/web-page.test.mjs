@@ -15,7 +15,7 @@ globalThis.fetch = async (to) => {
 
 const { openPage, wordsOf } = await import('./fixtures/web-page/page.mjs');
 const { AGENT, HELPER, URL_ONLINE, agentRun, ago, at, ended, question, standIn, video, waits, working } = await import('./fixtures/web-page/states.mjs');
-const { addHelper, addOpenAds } = await import('../server/mcp.mjs');
+const { addOpenAds } = await import('../server/mcp.mjs');
 
 const SENTENCE = 'Do what OpenAdStudio is waiting for';
 let server = standIn(at('arrived'));
@@ -50,29 +50,22 @@ test('who has just arrived is asked one thing: which AI they use, and has its ex
   assert.equal(document.title, 'Next: Which AI do you use? · OpenAdStudio');
   assert.deepEqual(page.all('.link-text code').map((one) => one.textContent), [
     'claude mcp add --transport http --scope user openadstudio-web https://openadstudio.example.com/mcp',
-    'claude mcp add --scope user openadstudio-helper -e OPENADSTUDIO_URL=https://openadstudio.example.com -- npx -y @upload-post/openadstudio helper',
     'claude mcp login openadstudio-web',
   ]);
   // Each says what it is for, and none of them is ticked.
-  assert.equal(page.all('.link-text p').length, 3);
+  assert.equal(page.all('.link-text p').length, 2);
   assert.equal(page.all('.is-done').length, 0);
-  await page.press('Copy the three lines');
-  assert.equal(page.copied.split('\n').length, 3);
+  await page.press('Copy the two lines');
+  assert.equal(page.copied.split('\n').length, 2);
   await page.press('Copy: claude mcp login openadstudio-web');
   assert.equal(page.copied, 'claude mcp login openadstudio-web');
 
   await page.press('Codex');
-  // Codex does not wait for a program that is being downloaded, so that goes first.
-  assert.deepEqual(page.all('.link-text code').map((one) => one.textContent), [
-    'npx -y @upload-post/openadstudio --version',
-    'codex mcp add openadstudio-helper --env OPENADSTUDIO_URL=https://openadstudio.example.com -- npx -y @upload-post/openadstudio helper',
-    'codex mcp add openadstudio-web --url https://openadstudio.example.com/mcp',
-  ]);
-  assert.equal(page.all('.link-line').length, 2);
-  await page.press('Copy the three lines');
-  assert.equal(page.copied.split('\n').length, 3);
-  await page.press('Copy: npx');
-  assert.equal(page.copied, 'npx -y @upload-post/openadstudio --version\ncodex mcp add openadstudio-helper --env OPENADSTUDIO_URL=https://openadstudio.example.com -- npx -y @upload-post/openadstudio helper');
+  // Codex signs in as it adds it: one line, which the button under it copies and no other.
+  assert.deepEqual(page.all('.link-text code').map((one) => one.textContent), ['codex mcp add openadstudio-web --url https://openadstudio.example.com/mcp']);
+  assert.equal(page.all('.link-line button').length, 0);
+  await page.press('Copy the line');
+  assert.equal(page.copied, 'codex mcp add openadstudio-web --url https://openadstudio.example.com/mcp');
   // Nobody is asked for fal before there is something to film, and nothing here changed anything.
   assert.doesNotMatch(page.words(), /fal/);
   assert.match(menu(), /Connections ?No agent/);
@@ -82,7 +75,7 @@ test('who has just arrived is asked one thing: which AI they use, and has its ex
 test('an agent that does not come after its lines were copied: the page says what the terminal may have answered, with the line for it', async () => {
   await open('arrived');
   assert.equal(page.all('.lack').length, 0, 'nothing is wrong before they have pasted anything');
-  await page.press('Copy the three lines');
+  await page.press('Copy the two lines');
   await page.look();
   assert.equal(page.all('.lack').length, 0, 'nor while they paste');
   // The page draws itself again by then, as nothing else on it changes.
@@ -95,7 +88,7 @@ test('an agent that does not come after its lines were copied: the page says wha
   await page.press('Codex');
   assert.match(page.words('.lack'), /^Nothing yet\? Did your browser not open.*\| codex mcp login openadstudio-web/);
   // They paste again: it waits again. And once it is there nothing is said.
-  await page.press('Copy the three lines');
+  await page.press('Copy the line');
   assert.equal(page.all('.lack').length, 0);
   state.forms.copied_at -= 3 * 60_000;
   server.state.cloud.agents = [{ ...AGENT, name: 'Codex', last: ago(0) }];
@@ -107,40 +100,38 @@ test('an agent that does not come after its lines were copied: the page says wha
 test('the lines carry the address, the same as the agent is told them', async () => {
   const url = 'http://127.0.0.1:47123';
   await open('arrived', 'home', (data) => (data.cloud.url = url));
-  const { linesFor } = await import('../web/views/agent.js');
-  const parts = (line) => line.replace(/ -e /, ' --env ').split(/\s+/).sort();
-  for (const [kind, id] of [['claude', 'claude-code'], ['codex', 'codex']]) {
+  const { PROGRAMS } = await import('../web/programs.js');
+  for (const id of ['claude-code', 'codex']) {
     for (const where of [url, URL_ONLINE]) {
-      const mine = linesFor(kind, where).flatMap(({ lines }) => lines);
-      const theirs = [addOpenAds(id, where), addHelper(id, where)].flatMap((text) => text.split('\n'));
-      assert.deepEqual(mine.map(parts).sort(), theirs.map(parts).sort(), `${kind} at ${where}`);
+      const parts = (lines) => lines.map((line) => line.split(/\s+/).sort());
+      assert.deepEqual(parts(PROGRAMS[id].steps(where).flatMap(({ copy }) => copy)), parts(addOpenAds(id, where).split('\n')), `${id} at ${where}`);
     }
   }
-  assert.ok(page.words().includes(`openadstudio-helper -e OPENADSTUDIO_URL=${url} -- npx -y @upload-post/openadstudio helper`));
+  assert.ok(page.words().includes(`openadstudio-web ${url}/mcp`));
 });
 
-test('the others that are on a computer have their steps too: where they work, and the helper that draws and brings the films', async () => {
+test('the others that are on a computer have their steps too, and nothing to install in any of them', async () => {
   await open('arrived');
   const lines = () => page.all('.link-text code').map((one) => one.textContent);
   // The ones that live in a browser have no computer to draw and to cut on.
   assert.deepEqual(page.all('.ais button').map((one) => one.textContent), ['Claude Code', 'Codex', 'Gemini CLI', 'Muse Code', 'Cursor', 'OpenClaw', 'Hermes']);
   const door = `${URL_ONLINE}/mcp`;
-  const helper = `{"command":"npx","args":["-y","@upload-post/openadstudio","helper"],"env":{"OPENADSTUDIO_URL":"${URL_ONLINE}"}}`;
   const all = {
-    'Gemini CLI': [`gemini mcp add --transport http --scope user openadstudio-web ${door}`, `gemini mcp add --scope user -e OPENADSTUDIO_URL=${URL_ONLINE} openadstudio-helper npx -- -y @upload-post/openadstudio helper`, '/mcp auth openadstudio-web'],
-    'Muse Code': [`{"schema_version":1,"mcp_servers":{"openadstudio-web":{"transport":"streamable_http","url":"${door}"},"openadstudio-helper":{"transport":"stdio",${helper.slice(1)}}}`, 'muse mcp login openadstudio-web'],
-    Cursor: [`{"mcpServers":{"openadstudio-web":{"url":"${door}"},"openadstudio-helper":${helper}}}`],
-    OpenClaw: [`openclaw mcp set openadstudio-web '{"url":"${door}","transport":"streamable-http","auth":"oauth"}'`, `openclaw mcp set openadstudio-helper '${helper}'`, 'openclaw mcp login openadstudio-web'],
-    Hermes: [`hermes mcp add openadstudio-web --url ${door} --auth oauth`, `hermes mcp add openadstudio-helper --env OPENADSTUDIO_URL=${URL_ONLINE} --command npx --args -y @upload-post/openadstudio helper`, 'hermes mcp login openadstudio-web'],
+    'Gemini CLI': [`gemini mcp add --transport http --scope user openadstudio-web ${door}`, '/mcp auth openadstudio-web'],
+    'Muse Code': [`{"schema_version":1,"mcp_servers":{"openadstudio-web":{"transport":"streamable_http","url":"${door}"}}}`, 'muse mcp login openadstudio-web'],
+    Cursor: [`{"mcpServers":{"openadstudio-web":{"url":"${door}"}}}`],
+    OpenClaw: [`openclaw mcp set openadstudio-web '{"url":"${door}","transport":"streamable-http","auth":"oauth"}'`, 'openclaw mcp login openadstudio-web'],
+    Hermes: [`hermes mcp add openadstudio-web --url ${door} --auth oauth`, 'hermes mcp login openadstudio-web'],
   };
   for (const [name, own] of Object.entries(all)) {
     await page.press(name);
     assert.deepEqual(lines(), own, name);
     for (const line of own) if (line.startsWith('{')) JSON.parse(line);
     assert.match(page.words('.link-phone'), new RegExp(`computer where you use ${name}`));
-    // Not all of them are for a terminal: each step has its own Copy, and there is none for all at once.
-    assert.equal(page.find('Copy the three lines'), null);
-    assert.doesNotMatch(page.words('.page'), /in your terminal/);
+    // Where all of them go in a terminal they are copied at once. Else each step has its own Copy, and there is no other.
+    const together = ['OpenClaw', 'Hermes'].includes(name);
+    assert.equal(Boolean(page.find('Copy the two lines')), together, name);
+    assert.equal(/in your terminal/.test(page.words('.page')), together, name);
   }
   server.state.cloud.agents = [{ ...AGENT, name: 'Hermes', last: ago(0) }];
   await page.look();
@@ -148,28 +139,24 @@ test('the others that are on a computer have their steps too: where they work, a
   assert.equal(page.all('.link-line').length, page.all('.is-done').length);
 });
 
-test('the ticks fill in by themselves when the agent and its helper are heard of, and the page goes on when it is told to', async () => {
+test('the ticks fill in by themselves when the agent is heard of, and the page goes on when it is told to', async () => {
   await open('arrived');
   server.state.cloud.agents = [{ ...AGENT, last: ago(0) }];
   await page.look();
   assert.match(page.words('.page'), /^Done \| Claude Code is connected \| Start it again now, so that it sees OpenAdStudio\./);
-  assert.deepEqual(page.all('.link-line').map((one) => one.classList.contains('is-done')), [true, false, true]);
-  // An empty tick beside the others would look like something went wrong.
-  assert.match(page.words('.link-lines'), /Its tick comes with its first piece of work\./);
-  server.state.cloud.helper = HELPER;
-  await page.look();
-  assert.equal(page.all('.is-done').length, 3);
+  assert.deepEqual(page.all('.link-line').map((one) => one.classList.contains('is-done')), [true, true]);
   await page.press('Go on');
   assert.match(page.words('.next-card'), /What do you sell\?.*Research my business/);
   assert.match(page.words('.home-done'), /Upload-Post.*ana@example\.com.*Claude Code.*connected/);
 });
 
-test('what the helper lacks on that computer is said with the command that puts it right, where it matters', async () => {
+test('what is missing on that computer is said with the command that puts it right, where it matters', async () => {
   const lack = (change) => (data) => Object.assign(data.cloud, { helper: { ...HELPER, ...change } });
   await open('scenes', 'connections', lack({ system: 'Windows', ffmpeg: null, whisper: false, chrome: false }));
   assert.match(page.words('.lack'), /Your computer has no ffmpeg\. Without it no video can be drawn or finished\. \| winget install --id Gyan\.FFmpeg --exact/);
-  assert.match(page.words('.lack'), /Your computer has no Chrome.*winget install --id Google\.Chrome --exact/);
   assert.match(page.words('.lack'), /Or ask Claude Code to do it\./);
+  // Only what stops the work: an agent that lacks a listener or a Chrome does it all the same, some other way.
+  assert.doesNotMatch(page.words('main'), /Chrome/);
   // Where the next thing to do needs it, only what stops it is said.
   await open('filmed', 'create', lack({ ffmpeg: null, whisper: false, chrome: false }));
   assert.match(page.words('.guide'), /Your computer has no ffmpeg.*brew install ffmpeg-full/);
@@ -177,15 +164,12 @@ test('what the helper lacks on that computer is said with the command that puts 
   // One that hears no words does its work all the same.
   await open('filmed', 'create', lack({ whisper: false, chrome: false }));
   assert.equal(page.all('.guide .lack').length, 0);
-  // An old one is said, with nothing to type: the agent does it.
-  await open('filmed', 'create', (data) => Object.assign(data.cloud, { least_helper: '0.10.0', helper: { ...HELPER, version: '0.9.4' } }));
-  assert.match(page.words('.guide .lack'), /What draws your videos there is an old version\..*Ask Claude Code to bring openadstudio-helper up to date\./);
   // Nothing is known yet: nothing is said.
   await open('filmed', 'create', (data) => (data.cloud.helper = null));
   assert.equal(page.all('.lack').length, 0);
 });
 
-test('each system has the commands that the helper tells the agent', async () => {
+test('each system has the command that the program that draws tells the agent', async () => {
   const { lacks } = await import('../web/views/agent.js');
   const { commandsFor } = await import('../server/helper/doctor.mjs');
   const systems = [
@@ -199,10 +183,9 @@ test('each system has the commands that the helper tells the agent', async () =>
   for (const [system, where] of systems) {
     const theirs = commandsFor(where);
     const none = lacks({ ...HELPER, system, ffmpeg: null, whisper: false, chrome: false });
-    // The one of an Intel Mac is only the doctor's: it carries what its files are checked against.
-    assert.deepEqual(none.map((item) => item.line), [system === 'macOS on Intel' ? null : line(theirs.ffmpeg), line(theirs.chrome)], system);
-    // One that hears no words is said only where there is one that does.
-    assert.deepEqual(lacks({ ...HELPER, system, whisper: false }).map((item) => item.line), line(theirs.listener) ? [line(theirs.listener)] : [], system);
+    // The one of an Intel Mac is only the program's: it carries what its files are checked against.
+    assert.deepEqual(none.map((item) => item.line), [system === 'macOS on Intel' ? null : line(theirs.ffmpeg)], system);
+    assert.deepEqual(lacks({ ...HELPER, system, whisper: false, chrome: false }), [], system);
   }
 });
 
@@ -554,8 +537,9 @@ test('a server that is not ready, or was asked too much, says so in its own word
 test('the account: who is signed in and out of it, the agents and their way out, and deleting everything only after a yes', async () => {
   await open('running', 'connections');
   assert.match(menu(), /ana@example\.com.*Sign out/);
-  assert.match(page.words('main'), /Upload-Post.*ana@example\.com.*Claude Code.*Last seen 3 min ago.*Disconnect.*Your computer.*macOS.*ffmpeg 9\.1.*fal.*Connect another agent/);
-  assert.doesNotMatch(page.words('main'), /API key|engine/i);
+  assert.match(page.words('main'), /Upload-Post.*ana@example\.com.*Claude Code.*Last seen 3 min ago.*Disconnect.*fal.*Connect another agent/);
+  // Their computer has a row only when something is missing there.
+  assert.doesNotMatch(page.words('main'), /API key|engine|Your computer/i);
   await page.press('Delete my account');
   assert.match(page.words('.ask'), /Delete your account\?.*deleted for good.*Your ads on TikTok go on, and spend, until you turn them off\./);
   assert.deepEqual(asked(), []);

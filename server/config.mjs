@@ -21,12 +21,6 @@ export const FAL_API = (process.env.OPENADSTUDIO_FAL_API || 'https://api.fal.ai/
 /** fal's model-generation MCP server, the one that signs users in through the browser. */
 export const FAL_MCP = process.env.OPENADSTUDIO_FAL_MCP || 'https://mcp.fal.ai/mcp-relay';
 
-/**
- * The public address of the web version, once it has one. Until then nobody is sent to a domain that somebody else may hold:
- * every line that adds the helper says the address, and the helper asks for it. `web/views/agent.js` has the same.
- */
-export const HOSTED = null;
-
 /** The address of a page that whoever runs this server has somewhere else, or null: https, or http only on this same computer. */
 function pageOf(address) {
   const said = String(address ?? '').trim();
@@ -58,7 +52,7 @@ export function cloud() {
   return { url: (process.env.OPENADSTUDIO_URL ?? '').replace(/\/+$/, ''), person: process.env.OPENADSTUDIO_PERSON ?? '', ...(process.env.OPENADSTUDIO_WORKSHOP ? { workshop: true } : {}) };
 }
 
-/** Whether this process is the helper of the web version, on the person's own computer or in the workshop of the server: it draws and cuts, and never pays, publishes or signs in. */
+/** Whether this process is what draws for the web version (server/helper), on the person's own computer or in the workshop of the server: it draws and cuts, and never pays, publishes or signs in. */
 export const helping = () => ['1', 'workshop'].includes(process.env.OPENADSTUDIO_HELPER);
 
 /**
@@ -149,7 +143,7 @@ function unseal(name, sealed) {
 }
 
 export function getSecret(name) {
-  // The helper runs in somebody's own shell, whose keys are not OpenAdStudio's to use.
+  // It runs in somebody's own shell, whose keys are not OpenAdStudio's to use.
   if (helping()) return null;
   if (cloud()) {
     // One server for many people: the environment is nobody's, and what does not open is as if it were not there.
@@ -164,7 +158,7 @@ export function getSecret(name) {
 }
 
 export function setSecret(name, value) {
-  if (helping()) throw new Error('The helper keeps no key and no sign-in.');
+  if (helping()) throw new Error('No key and no sign-in is kept here.');
   const all = readJson(secretsFile(), {}) || {};
   all[name] = cloud() ? seal(name, value) : value;
   writeJson(secretsFile(), all);

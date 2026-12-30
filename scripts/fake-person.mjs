@@ -16,7 +16,7 @@
 //   POST /api/test/echo                                     answers what it was sent
 //   GET  /api/test/node                                     the flags it was started with, and which modules of Node it has of the ones asked for in ?has=…
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { join } from 'node:path';
 
@@ -30,7 +30,11 @@ const read = () => {
     return { starts: 0, due: 0, grants: 0, agents: [], seen: [] };
   }
 };
-const write = (patch) => writeFileSync(file, JSON.stringify({ ...read(), ...patch }));
+/** Whole or not at all: whoever tries it reads this file while it is being written. */
+const write = (patch) => {
+  writeFileSync(`${file}.new`, JSON.stringify({ ...read(), ...patch }));
+  renameSync(`${file}.new`, file);
+};
 write({ starts: read().starts + 1 });
 const VIDEO = Buffer.from(`video of ${person} `.repeat(4000));
 
@@ -80,7 +84,7 @@ const server = http.createServer(async (req, res) => {
   if (route === 'POST /api/test/slow') return setTimeout(() => (write({ slow: (read().slow ?? 0) + 1 }), json(200, { done: true, pid: process.pid })), body.ms ?? Number(searchParams.get('ms')));
   if (route === 'GET /api/test/much') return json(200, { much: 'x'.repeat(Number(searchParams.get('kb')) * 1024) });
   if (route === 'POST /api/test/crash') return setTimeout(() => process.exit(3), 20);
-  if (route === 'POST /api/test/echo') return json(200, { type: req.headers['content-type'] ?? null, bytes: said.length, sha256: createHash('sha256').update(said).digest('hex'), text: said.toString('utf8').slice(0, 200) });
+  if (route === 'POST /api/test/echo') return json(200, { type: req.headers['content-type'] ?? null, connection: req.headers.connection ?? null, bytes: said.length, sha256: createHash('sha256').update(said).digest('hex'), text: said.toString('utf8').slice(0, 200) });
   if (route === 'GET /api/test/node') return json(200, { flags: process.execArgv, has: searchParams.getAll('has').filter((name) => process.getBuiltinModule(name)) });
   if (route === 'GET /api/test/read') {
     const path = searchParams.get('path');

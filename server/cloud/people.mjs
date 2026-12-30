@@ -17,7 +17,7 @@ import { changesHands, isOpen, plainEmail } from './store.mjs';
 
 const PROGRAM = fileURLToPath(new URL('./person.mjs', import.meta.url));
 /** What of the server's settings a person's process is told, by name. Everything else, the secret first of all, stays here. */
-const TOLD = ['OPENADSTUDIO_STORAGE', 'OPENADSTUDIO_R2_ENDPOINT', 'OPENADSTUDIO_R2_BUCKET', 'OPENADSTUDIO_R2_KEY_ID', 'OPENADSTUDIO_R2_SECRET', 'OPENADSTUDIO_R2_REGION', 'OPENADSTUDIO_QUOTA_GB', 'OPENADSTUDIO_SITE', 'OPENADSTUDIO_UPLOAD_POST_API', 'OPENADSTUDIO_UPLOAD_POST_MCP', 'OPENADSTUDIO_FAL_API', 'OPENADSTUDIO_FAL_MCP'];
+const TOLD = ['OPENADSTUDIO_STORAGE', 'OPENADSTUDIO_R2_ENDPOINT', 'OPENADSTUDIO_R2_BUCKET', 'OPENADSTUDIO_R2_KEY_ID', 'OPENADSTUDIO_R2_SECRET', 'OPENADSTUDIO_R2_REGION', 'OPENADSTUDIO_QUOTA_GB', 'OPENADSTUDIO_SITE', 'OPENADSTUDIO_BRAND', 'OPENADSTUDIO_UPLOAD_POST_API', 'OPENADSTUDIO_UPLOAD_POST_MCP', 'OPENADSTUDIO_FAL_API', 'OPENADSTUDIO_FAL_MCP'];
 
 /** What says to a process whose it is, where their things are and with what they are sealed: the one of a person, and `openadstudio import`. */
 export const personEnv = ({ id, folder, url, keys, env, workshop = false }) => ({
@@ -312,7 +312,9 @@ export function createPeople({ data, url, keys, store, limits, env = process.env
         method,
         path,
         signal: signal ?? undefined,
-        headers: { ...headers, host: 'localhost:80', 'x-openads-token': one.token, ...(secret ? { 'x-openads-private': one.secret } : {}), ...(body !== null && !stream ? { 'content-length': Buffer.byteLength(body) } : {}) },
+        // It is closed here, once the answer is read. Closed there as soon as it is said, what node still writes after something
+        // long (nothing, zero bytes of it) breaks on a closed socket, and the answer to what was done already is lost with it.
+        headers: { ...headers, host: 'localhost:80', connection: 'keep-alive', 'x-openads-token': one.token, ...(secret ? { 'x-openads-private': one.secret } : {}), ...(body !== null && !stream ? { 'content-length': Buffer.byteLength(body) } : {}) },
       });
       request.on('response', (answer) => (answer.once('close', done), resolve(answer)));
       request.once('error', (error) => (request.res ? null : done(), reject(error)));
@@ -343,6 +345,8 @@ export function createPeople({ data, url, keys, store, limits, env = process.env
           bad.delete(id);
           continue;
         }
+        // Its path may say a name of theirs: only what broke is written down.
+        say(`the process of ${id} broke off a ${ask.method}: ${error.code ?? error.message}${one.child ? '' : ', it had ended'}`);
         throw new Away('OpenAdStudio stopped in the middle of that. Look at how things stand before you do it again.', { status: 502 });
       }
     }

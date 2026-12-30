@@ -361,8 +361,9 @@ export const useChrome = () => state.forms.browser !== false;
 export const businessNow = () => state.data?.businesses?.find((item) => item.current) ?? null;
 
 /**
- * What only the web version says (docs/web.md): whose data this is, the agents that are connected and what their helper
- * found on the person's computer. Null in the panel of somebody's own computer, and the page is then as it always was.
+ * What only the web version says (docs/web.md): whose data this is, the agents that are connected and what was
+ * found on the person's computer the last time something was drawn there. Null in the panel of somebody's own computer, and
+ * the page is then as it always was.
  */
 export const cloud = () => state.data?.cloud ?? null;
 const seenAt = (agent) => Date.parse(agent.last ?? agent.since ?? '') || 0;

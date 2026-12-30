@@ -13,7 +13,7 @@ export const codexModel = (value) => (typeof value === 'string' && /^[a-z0-9][a-
 /** The Upload-Post credential travels in the environment, never on the command line. */
 export const CODEX_UPLOAD_POST_ENV = 'OPENADSTUDIO_UPLOAD_POST_AUTH';
 
-/** The servers of OpenAdStudio somebody may have in their own Codex: the one of this computer (`openadstudio mcp`), the one of the web version and its helper (mcp.mjs addOpenAds, addHelper). */
+/** The servers of OpenAdStudio somebody may have in their own Codex: the one of this computer (`openadstudio mcp`), the one of the web version (mcp.mjs addOpenAds), and the one that went with it up to 0.3.0. */
 const OURS = ['openadstudio', 'openadstudio-web', 'openadstudio-helper'];
 /** With the names they had when it was called OpenAds: whoever added them then has them still. */
 const DOORS = [...OURS, 'openads', 'openads-web', 'openads-helper'];

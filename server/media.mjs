@@ -11,7 +11,7 @@ import { cloud } from './config.mjs';
  *
  * In the web version (docs/web.md) no server runs a program: there are no tools
  * there, nothing is started to find out, and what a file is is read from its
- * own first bytes (mp4Facts, pictureFacts). The helper cuts and measures.
+ * own first bytes (mp4Facts, pictureFacts).
  */
 
 export class MediaError extends Error {}

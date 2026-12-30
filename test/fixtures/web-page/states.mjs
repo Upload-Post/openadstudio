@@ -148,7 +148,7 @@ export function at(step, change = () => {}) {
     runs: [],
     asks: [],
     alarm: { to: null, next: null, last: null, words: WORDS },
-    cloud: { url: URL_ONLINE, email: 'ana@example.com', storage: 'r2', agents: [], helper: null, least_helper: '0.3.0' },
+    cloud: { url: URL_ONLINE, email: 'ana@example.com', storage: 'r2', agents: [], helper: null },
     requests: [],
   };
   const names = Object.keys(WAY);

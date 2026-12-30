@@ -1,6 +1,8 @@
 # Task: cut the video
 
-A scene was filmed and its film is in your hands, raw, as the camera left it. You are its editor. Make of it the ad that will run on TikTok: you decide where to cut, how the words come in, how the product is shown, what is heard and how it ends, and you make the video yourself with the tools of the computer you are on. No program does any of it for you. OpenAdStudio gives you the film and says what has to be in the video, looks at what you hand over, and shows it to the owner.
+A scene was filmed and its film is in your hands, raw, as the camera left it. You are its editor. Make of it the ad that will run on TikTok: you decide where to cut, how the words come in, how the product is shown, what is heard and how it ends, and you make the video yourself with the tools of the computer you are on. Nothing of OpenAdStudio is installed here and no program of it does any of this for you: it gives you the film, says what has to be in the video, looks at the file you hand over and shows it to the owner.
+
+{{here}}
 
 ## The scene
 
@@ -8,18 +10,48 @@ A scene was filmed and its film is in your hands, raw, as the camera left it. Yo
 
 ## What you have
 
-In `{{folder}}/`, which is where you work:
+In this folder, where you work and where everything you make stays:
 
 - `film.mp4`: the film. {{film}}
-- `film-1.jpg` and on: everything that is seen in it, two frames a second, each with its second in the corner. Open all of them before you decide anything.
-- `said.json`: `lines`, what is said, in order: who says it (`who`), the words as they were written (`say`), the ones worth lighting up (`key`), and when each word starts and ends in the film (`words`). `quiet`: the stretches where nobody talks. `shots`: the seconds at which the film itself changes shot. A program that listens put the times: they are right to a tenth of a second, and wrong now and then where two people talk close together. A line that says `guessed` it could not make out: find it yourself before you cut near it. `heard` is all it understood, one line after another, and it mishears names and numbers: write the words of `say`, never those.
+- `lines.json`: what is said, in order: who says it (`who`), the words as they were written (`say`), the ones worth lighting up (`key`), and the seconds of the film each line goes from and to. {{times}}
 {{materials}}
-- `{{ffmpeg}}` is an ffmpeg that can do what this needs (`ass` for words). {{chrome}}Use any other program you are good with, if it is there: nothing has to be installed. All you need is in this folder or named here, so never go through the rest of this computer looking for things.
+
+**The tools are yours.** You need an `ffmpeg` that can draw words: `ffmpeg -hide_banner -filters | grep -E " (ass|drawtext|whisper) "` says it. When that finds nothing, look for another one before you ask for anything (on a Mac, `/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg`). If there is none, tell the owner what it is for and, once they say yes, install it: {{ffmpeg}}. For whatever is not plain words, a page you write yourself and draw one frame at a time in a Chrome with no window, on a clear ground, is the best way to animate it: start it with `--headless=new --use-mock-keychain` and `--user-data-dir` on a folder in here, or it asks the owner for a password; if it dies as it starts, add `--disable-gpu --no-sandbox`: it only opens your own page. Any other program you are good with will do too. All you need is in this folder or named here, so do not go through the rest of the computer looking for things.
+
+## Before you cut: see it and hear it
+
+You cannot watch a film nor listen to it, so take it apart first. These lines work as they are, in this folder.
+
+**See it.** Two frames a second, each with its second in the corner. Open every sheet before you decide anything:
+
+```
+ffmpeg -v error -y -i film.mp4 -vf "fps=2:round=up,scale=270:480,drawtext=fontfile=fonts/{{letters}}:text='%{pts\:hms}':x=6:y=6:fontsize=20:fontcolor=white:box=1:boxcolor=black@0.8:boxborderw=5,tile=6x3" -q:v 3 film-%d.jpg
+```
+
+Where the film itself changes shot, to the frame:
+
+```
+ffmpeg -hide_banner -i film.mp4 -an -vf "select='gt(scene,0.1)',metadata=print:file=-" -f null - 2>/dev/null | grep pts_time
+```
+
+**Hear it.** Every word on the picture has to come when it is said, so find when that is. When your `ffmpeg` has `whisper`, it writes each word down with its thousandths of a second, and it only needs a file of 148 MB, once for this computer (`{{model}}`: look there first, and if it is not there, `curl -fL --create-dirs -o {{model}} {{model_url}}`):
+
+```
+ffmpeg -v error -i film.mp4 -vn -af "{{ear}},whisper=model={{model}}:language={{language}}:queue=30:max_len=1:destination=-:format=json" -f null - 2>/dev/null
+```
+
+It counts from {{lead}} s before the film begins, so take {{lead}} s off each. Another program that writes words down with their seconds will do as well. It mishears names and numbers, and it runs words together: write the ones of `lines.json`, never what it heard, and set where each line starts and ends by where there is a voice:
+
+```
+ffmpeg -hide_banner -i film.mp4 -vn -af "silencedetect=noise=-30dB:d=0.12" -f null - 2>&1 | grep -oE "silence_(start|end): [0-9.]+"
+```
+
+With nothing that listens, that alone gives you each line: share its time among its words by how long they are, and look at the mouths.
 
 {{before}}## What has to be in it
 
 - **Every line of the scene, as it was filmed.** You may leave a line out when the video is better without it and nothing else needs it. Never change the order so that somebody says what they did not say, and never cut a word in half.
-- **What is said, written.** Most people watch with the sound off: every line has its words on the picture while it is said, unless `said.json` says `"caption": false`. On the line of the product's moment, what is shown there takes their place, and nothing that line says is left unread.
+- **What is said, written.** Most people watch with the sound off: every line has its words on the picture while it is said, unless `lines.json` says `"caption": false`. On the line of the product's moment, what is shown there takes their place, and nothing that line says is left unread.
 - **The product's moment.** {{cards}}
 - **The end.** {{end}}
 - Nothing else is written on the picture. No claim, number, name or word that is not in the lines or above: those were checked, and yours would not be. Nothing that says it was made with AI{{disclose}}.
@@ -48,18 +80,19 @@ TikTok puts its own things over the video. Everything that has to be read stays 
 
 ## Look at it before you hand it over
 
-You cannot watch a video, so take it apart. Each time you have made it:
+Each time you have made it:
 
-1. Call `check`. It says what is measured in it (size, length, silences, loudness, a picture that stands still), what it hears each line say now, and gives you its frames, two a second, with the part TikTok leaves clear drawn on them. Open every one.
-2. Take out by yourself, at full size, the first frame, the last one, one in the middle of each group of words, and every frame of the product's moment at 8 a second.
+1. Measure it. Its size, its length and what it is written in (`ffprobe`); how loud it is and its highest peak (`-af ebur128=peak=true`); silences (`-af silencedetect=noise=-35dB:d=0.7`: none but the ones you kept on purpose); a picture that stands still (`-vf freezedetect=noise=-55dB:d=0.7`: none). Listen to it as you did to the film: every line that is in it is there whole, and each group of words comes in with its first one, to a tenth of a second.
+2. Take its frames out as you did with the film, two a second, with the part TikTok leaves clear drawn on them: put `drawbox=x={{box}}:color=red@0.8:t=1,` before `drawtext`. Open every one. Then, at full size, the first frame, the last one, one in the middle of each group of words, and every frame of the product's moment at 8 a second.
 3. Look as a stranger would, with the sound off. What stops me at the first frame? Can I read everything in the time it is there? Is anything over a face, cut by an edge, over something else? Does each thing come in when it is said? Do I know what it is and what to do? Which second would I scroll past?
 4. Put right what you find and make it again. The first one is never the best one. Two or three rounds are enough, and half an hour in all.
 
 ## What you hand over
 
-In `{{folder}}/`:
+In this folder:
 
 - `video.mp4`: 1080x1920, {{fps}} frames a second, H.264 (yuv420p, crf 18 or better), AAC at 48 kHz, stereo, with its index at the start (`-movflags +faststart`). From {{least}} to {{most}} s.
+- `cover.jpg`: the frame of it that makes somebody stop, at its full size, 1080x1920. It is what is seen of the video before it plays.
 - `cut.json`:
 
 ```json
@@ -68,12 +101,22 @@ In `{{folder}}/`:
     { "at": 0, "from": 0.29, "to": 3.0 },
     { "at": 2.71, "from": 3.33, "to": 4.42 }
   ],
+  "lines": [
+    { "line": 1, "from": 0.36, "to": 1.95 },
+    { "line": 2, "from": 2.01, "to": 2.9 }
+  ],
   "how": "What whoever changes this video next has to know to do the same again and change only what they ask: where the words are, their size, their letters and colours, how the product's moment goes, how the end is, what sounds there are and where."
 }
 ```
 
-`pieces` are the stretches of the film that are in the video, in order: `at`, the second of the video where each one starts, and `from` and `to`, its seconds in the film. With them OpenAdStudio knows which second of the film each second of the video is. What comes after the last one is the end.
+`pieces` are the stretches of the film that are in the video, in order: `at`, the second of the video where each one starts, and `from` and `to`, its seconds in the film. What comes after the last one is the end. `lines` is where you found that each line is said, in seconds of the film, also the ones you left out. With both, OpenAdStudio knows what is in each second of the video.
 
-Keep in that folder the files you made it with: if the owner asks for a change, you go on from them.
+Keep in this folder the files you made it with: if the owner asks for a change, you go on from them.
 
-When `check` finds nothing that matters and you would put your own money on it, call `send`. Its `reply` is for the owner, in one or two short sentences: what you did with the film, and the second you like least.
+When you would put your own money on it, hand it over:
+
+```
+{{hand_over}}
+```
+
+It answers for each file that it was taken, or what is wrong with it. Then call the tool `send` of openadstudio-web with {{send}}. The `reply` is for the owner, in one or two short sentences: what you did with the film, and the second you like least. It answers that it is done, or what to put right: put it right, hand that file over again and call `send` again.

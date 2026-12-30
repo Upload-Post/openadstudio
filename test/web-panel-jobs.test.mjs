@@ -46,23 +46,23 @@ function planned() {
   writeJson(ws('creative', 'plan.json'), { ...examplePlan(), kind: 'acted', version: 3 });
 }
 
-test('one nobody hears of for half an hour is given up, and what they asked for waits again', async () => {
+test('one nobody hears of for an hour and a half is given up, and what they asked for waits again', async () => {
   mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
   const request = await jobs.askFor('research-business');
   const { run, ticket } = await jobs.beginJob({ asked: true, agent: 'Codex' });
   assert.deepEqual([run.engine, run.agent, jobs.requestsOf()], ['codex', 'Codex', []]);
   // Every call with the ticket is a sign of life.
   for (let turn = 0; turn < 3; turn += 1) {
-    mock.timers.tick(25 * MINUTE);
+    mock.timers.tick(80 * MINUTE);
     assert.deepEqual(jobs.sayFor(ticket, `Line ${turn}`), { stop: false });
   }
-  assert.ok(Date.parse(wakeAt()) > Date.now() + 30 * MINUTE, 'and somebody looks at it even if this process sleeps');
-  mock.timers.tick(31 * MINUTE);
+  assert.ok(Date.parse(wakeAt()) > Date.now() + 90 * MINUTE, 'and somebody looks at it even if this process sleeps');
+  mock.timers.tick(91 * MINUTE);
   assert.equal(busyRun(), null);
   const over = getRun(run.id).run;
   assert.deepEqual([over.status, over.error], ['failed', 'Your agent stopped answering.']);
   assert.deepEqual(jobs.requestsOf().map(({ id }) => id), [request.id]);
-  assert.throws(() => jobs.sayFor(ticket, 'I am back'), (error) => error instanceof jobs.Over && /Nobody was heard of for half an hour/.test(error.message));
+  assert.throws(() => jobs.sayFor(ticket, 'I am back'), (error) => error instanceof jobs.Over && /Nobody was heard of for an hour and a half/.test(error.message));
   await assert.rejects(jobs.sendFor(ticket, good), jobs.Over);
 });
 

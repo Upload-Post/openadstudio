@@ -17,7 +17,7 @@ const good = { 'business.json': JSON.stringify(BUSINESS), 'business.md': '# Cano
 test('the page has what is only in the web version, and no path of the server', async () => {
   const { status, body, text } = await it.page.api('GET', '/api/state');
   assert.equal(status, 200);
-  assert.deepEqual({ ...body.cloud, agents: null }, { url: it.url, email: 'ana@example.com', storage: 'disk', agents: null, helper: null, least_helper: '0.3.0', said_yes: [] });
+  assert.deepEqual({ ...body.cloud, agents: null }, { url: it.url, email: 'ana@example.com', storage: 'disk', agents: null, helper: null, said_yes: [] });
   assert.deepEqual(body.requests, []);
   assert.equal(body.connections.upload_post.connected, true);
   assert.deepEqual([body.connections.engines, body.connections.engine], [[], null]);
@@ -252,15 +252,13 @@ test('the logo comes with any work, and only a picture is one', async () => {
   assert.match((await it.send(next.ticket, good)).body.error, /stopped by an agent of theirs/);
 });
 
-test('the helper that is too old or has no ffmpeg is told of', async () => {
+test('a computer with no ffmpeg is told of on the page, and no agent is sent to look at it', async () => {
   const { run, ticket } = await it.begin({ task: 'research-business' });
   await it.helper(ticket, 'POST', '/helper/say', {}, { says: '0.0.9; Linux; ffmpeg none; whisper no; chrome no' });
-  const { helper, least_helper: least } = (await it.state()).cloud;
-  assert.deepEqual([helper.version, helper.system, helper.ffmpeg, helper.whisper, helper.chrome, least], ['0.0.9', 'Linux', null, false, false, '0.3.0']);
+  const { helper } = (await it.state()).cloud;
+  assert.deepEqual([helper.version, helper.system, helper.ffmpeg, helper.whisper, helper.chrome], ['0.0.9', 'Linux', null, false, false]);
   await it.agent('POST', `/api/runs/${run.id}/cancel`, {});
-  const said = await it.status();
-  assert.match(said, /openadstudio-helper.*0\.0\.9/);
-  assert.match(said, /ffmpeg/);
+  assert.doesNotMatch(await it.status(), /helper|0\.0\.9|ffmpeg/);
 });
 
 test('nothing went wrong inside, and nothing it ever wrote or said has a sign-in in it', async () => {

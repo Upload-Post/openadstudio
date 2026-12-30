@@ -371,7 +371,7 @@ function inkRow() {
 
 // ------------------------------------------------------------------ the web version
 
-/** The agents that are connected and, where their videos are drawn there, what the helper found on the person's computer. With none, what connects one. */
+/** The agents that are connected and, where their videos are drawn there, what the person's computer lacks for it. With none, what connects one. */
 function agentRows() {
   const all = agents();
   const itself = drawsItself();
@@ -382,18 +382,12 @@ function agentRows() {
     return [row({ said: 'Not connected', name: 'Your AI', mark: tag('Needed first'), wide: true, fact: h('div', { class: 'conn-setup' }, h('p', null, what), agentLines(), copyLines()) }), ...unused];
   }
   const { helper } = cloud();
-  const missing = lacks(helper);
+  const missing = itself ? [] : lacks(helper);
   return [
     // How it comes back is said once, under the one that was here last.
     ...all.map((agent, index) => row({ lamp: 'ok', said: 'Connected', name: agent.name, fact: facts(`Last seen ${ago(agent.last ?? agent.since)}`), controls: quietly('Disconnect', () => dropAgent(agent), `agent:${agent.id}`), more: index ? [] : [isAsking() ? alarmSteps() : alarmLine({ mine: false })] })),
     ...unused,
-    itself ? null : row({
-      lamp: !helper ? '' : missing.length ? 'warn' : 'ok',
-      said: !helper ? 'Not seen yet' : missing.length ? 'Something to fix' : 'Ready',
-      name: 'Your computer',
-      fact: helper ? facts(helper.system, helper.ffmpeg && helper.ffmpeg !== 'none' ? `ffmpeg ${helper.ffmpeg}` : null, `Last seen ${ago(helper.seen_at)}`) : facts('Your videos are drawn and finished there.', 'Not seen yet'),
-      more: missing.map(lackRow),
-    }),
+    missing.length ? row({ lamp: 'warn', said: 'Something to fix', name: 'Your computer', fact: facts(helper.system, `Last seen ${ago(helper.seen_at)}`), more: missing.map(lackRow) }) : null,
   ];
 }
 

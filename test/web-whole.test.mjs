@@ -2,21 +2,23 @@
 // one of them, and their page. It is told for somebody who wants signups, whose ad account counts them already, and for a
 // shop, whose site has never told TikTok of a sale; each with the videos on the disk and with them in a bucket (one of the
 // four alone: --test-name-pattern "a shop.*bucket"). The programs are the real ones, started as they are started: `openads
-// serve` with a process of its own for each person, `openadstudio helper` drawing and cutting with ffmpeg, and web/app.js over
+// serve` with a process of its own for each person, the terminal of the agent with curl, tar and ffmpeg, and web/app.js over
 // the least document. Made up are the services at the end of it all (scripts/fake-services.mjs) and what the agent thinks:
-// it does what NEXT of `status` says, with that very call. The server is changed for a new one twice in the middle, as when
-// it is updated, and after each chapter the other person has been told nothing of it.
+// it does what NEXT of `status` says, with that very call, and runs the lines it is given word for word. The server is
+// changed for a new one twice in the middle, as when it is updated, and after each chapter the other person has been told
+// nothing of it.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { after, afterEach, before, describe, test } from 'node:test';
 
 import { startServices, visitor } from '../scripts/fake-services.mjs';
 import { OPENED, YES, once, pieces, somebody } from './fixtures/conversions/site.mjs';
 import { BROKEN, NOT_HERE, openPage } from './fixtures/web-page/page.mjs';
 import { AD, PATTERNS } from './fixtures/web-panel/drive.mjs';
-import { ROOT, lacking, openHelper, openServer, pause, sha, signInAgent, until } from './fixtures/web-whole/programs.mjs';
+import { follow, terminal } from './fixtures/web-whole/folder.mjs';
+import { ROOT, lacking, openServer, pause, sha, signInAgent, until } from './fixtures/web-whole/programs.mjs';
 
 // Short: a person's process listens on a file in there, and its whole path may be of a hundred letters at most.
 const scratch = mkdtempSync(join(tmpdir(), 'oaw-'));
@@ -102,13 +104,13 @@ for (const [at, { wants, who, other, site, words, business, scene: { id: SCENE, 
     /** What the server calls the first. */
     let id;
     let agent;
-    let helper;
     let plan;
     let ffmpeg;
     let cutByHand;
-    /** The folder their Claude Code is open in, and the one of the business inside it. */
-    const folder = join(scratch, `their ads ${at}`);
-    const here = join(folder, 'openadstudio', 'workspaces', 'default');
+    /** The folder their Claude Code is open in, and its terminal. */
+    const place = join(scratch, `their ads ${at}`);
+    mkdirSync(place);
+    const sh = terminal({ home: join(scratch, `home-${at}`) });
     /** What there is of theirs that the other must never be given: the addresses of the videos, and the runs and questions. */
     const own = { places: new Set(), runs: new Set(), asks: new Set() };
 
@@ -130,7 +132,6 @@ for (const [at, { wants, who, other, site, words, business, scene: { id: SCENE, 
       refused.length = 0;
     });
     after(async () => {
-      await helper?.close();
       await server?.stop();
       await world?.close();
     });
@@ -164,32 +165,34 @@ for (const [at, { wants, who, other, site, words, business, scene: { id: SCENE, 
     const tells = () => page.all('.tell').length === 1 && page.words('.tell').includes(SENTENCE);
     const atTikTok = () => world.state().people[who].tiktok;
     const onServer = (...path) => JSON.parse(readFileSync(join(server.folderOf(who), 'workspaces', 'default', ...path), 'utf8'));
-    const write = (path, value) => {
-      const file = join(here, ...path.split('/'));
-      mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value, null, 2));
-    };
-    /** A tool of the helper that has to go well: its words. */
-    const make = async (name, args) => {
-      const { text, failed } = await helper.call(name, args);
-      assert.equal(failed, false, `${name}: ${text}`);
+    /** One of the commands of the program that draws, which has to go well: its words. */
+    const make = async (work, words) => {
+      const { text, failed } = await work.node(words);
+      assert.equal(failed, false, `${words}: ${text}`);
       return text;
     };
-    /** Takes up the work NEXT names, which has to be `what`, and begins it in the helper. */
+    /** Takes up the work NEXT names, which has to be `what`, and does what it is told for it. */
     async function take(what, more = {}) {
       const { name, args } = await agent.next();
       assert.deepEqual([name, args], ['work', { what, ...more }]);
-      const said = await agent.call(name, args);
-      const { ticket } = JSON.parse(/\{"ticket":"[^"]+"\}/.exec(said)[0]);
-      return { ticket, said: await make('begin', { ticket }) };
+      const work = await follow(await agent.call(name, args), { place, sh });
+      assert.equal(work.last.failed, false, `${work.last.text}\n${work.last.told}`);
+      return work;
     }
-    const hand = async (ticket, reply) => assert.match(await make('send', { ticket, reply }), /^Done: “.+” is on their dashboard\./);
+    const ends = async ({ ticket }, reply) => assert.match(await agent.call('send', { ticket, reply }), /: done, and it is on the dashboard now\./);
+    /** Hands over what was written, as its brief says, and ends the work. */
+    async function hand(work, reply, { ads = [] } = {}) {
+      assert.doesNotMatch(await work.handOver({ ads }), /not taken|curl:/);
+      await ends(work, reply);
+    }
     /** The very bytes of a file their page shows, from wherever it is sent for them. */
     const shown = async (path) => {
       own.places.add(path);
       return sha(Buffer.from(await (await mine.go(path)).arrayBuffer()));
     };
-    const drawn = (...path) => sha(readFileSync(join(here, 'creative', ...path)));
+    /** The same of one that was drawn on their computer, and of the video that was cut there. */
+    const drawn = (...path) => sha(readFileSync(join(place, 'openadstudio-work', 'scenes', 'workspaces', 'default', 'creative', ...path)));
+    const cutThere = () => sha(readFileSync(join(place, 'openadstudio-work', `video-${SCENE}`, 'video.mp4')));
     /** The server is told to leave and a new one takes its place, on the same folder and at the same address. */
     const leaves = async () => assert.deepEqual(await server.stop(), { code: 0, signal: null });
 
@@ -200,8 +203,6 @@ for (const [at, { wants, who, other, site, words, business, scene: { id: SCENE, 
       await page.until(() => page.all('.is-done').length === 2, 'the ticks of the agent');
       assert.match(page.words('main'), /^Done \| Claude Code is connected/);
       await page.press('Go on');
-      helper = await openHelper({ url: server.url, folder, home: join(scratch, `home-${at}`) });
-      assert.deepEqual((await helper.tools()).map((tool) => tool.name).sort(), ['add_file', 'begin', 'check', 'doctor', 'draft', 'send', 'stop', 'wait']);
     });
 
     test('the business, asked for on the page and done by the agent; then who else sells it, and their ads', async () => {
@@ -210,47 +211,48 @@ for (const [at, { wants, who, other, site, words, business, scene: { id: SCENE, 
       await field.fire('input');
       await page.press('Research my business');
       assert.ok(tells(), page.words());
-      let { ticket } = await take('research_business', { asked: true });
-      assert.ok(readFileSync(join(here, 'brief.md'), 'utf8').includes(site));
+      let work = await take('research_business', { asked: true });
+      assert.ok(work.brief().includes(site));
       await page.until(() => !idle(), 'the agent at work');
-      write('business.json', business);
-      write('business.md', `# ${business.name}\n`);
-      await hand(ticket, 'I read your site.');
+      work.write('business.json', business);
+      work.write('business.md', `# ${business.name}\n`);
+      await hand(work, 'I read your site.');
       await page.until(() => idle() && page.words('main').startsWith(`${business.name} | ${site}`), 'the business');
 
-      ({ ticket } = await take('research_competitors'));
-      write('competitors.proposed.json', { version: 1, competitors: [RIVAL], gaps: [] });
-      await hand(ticket, 'One competitor.');
+      work = await take('research_competitors');
+      work.write('competitors.proposed.json', { version: 1, competitors: [RIVAL], gaps: [] });
+      await hand(work, 'One competitor.');
       const study = await agent.next();
       assert.deepEqual([study.name, study.args.action], ['competitor', 'study']);
       await agent.call('competitor', study.args);
-      ({ ticket } = await take('find_ads'));
-      write('ads/kayak-01.json', { ...AD, competitor_id: study.args.id });
-      write('patterns.json', PATTERNS);
-      write('patterns.md', '# Patterns\n');
-      await hand(ticket, 'One ad to follow.');
+      work = await take('find_ads');
+      work.write('ads/kayak-01.json', { ...AD, competitor_id: study.args.id });
+      work.write('patterns.json', PATTERNS);
+      work.write('patterns.md', '# Patterns\n');
+      await hand(work, 'One ad to follow.', { ads: ['kayak-01'] });
     });
 
     test('a scene: with a mistake it is sent back, and the server is changed for a new one while it is being drawn', async () => {
-      const { ticket } = await take('write_scenes');
+      const work = await take('write_scenes');
       const wrong = structuredClone(plan);
       delete wrong.hooks[0].stage;
-      write('creative/plan.json', wrong);
-      const back = await helper.call('send', { ticket, reply: 'A scene for you.' });
+      work.write('creative/plan.json', wrong);
+      const back = await work.node('upload');
       assert.equal(back.failed, true, back.text);
       assert.match(back.text, /sketch/i);
       assert.equal((await state()).creative.plan, null, 'nothing of it is on their page');
 
-      write('creative/plan.json', plan);
-      assert.doesNotMatch(await make('check', { ticket }), /FAIL/);
-      const drawing = make('draft', { ticket });
+      work.write('creative/plan.json', plan);
+      assert.doesNotMatch(await make(work, 'check'), /FAIL/);
+      const drawing = make(work, 'draft');
       await leaves();
-      // What is done on their computer needs nobody, and what is sent waits for whoever comes.
+      // What is done on their computer needs nobody, and what is handed over waits for whoever comes.
       assert.match(await drawing, /1 draft is cut\. Nothing was paid\./);
-      const sending = hand(ticket, 'One scene for you.');
+      const sending = make(work, 'upload');
       await pause(300);
       await server.start();
-      await sending;
+      assert.match(await sending, /^Handed over: /);
+      await ends(work, 'One scene for you.');
       const { creative, active_run: active, runs } = await state();
       assert.deepEqual([creative.plan.hooks.map((hook) => hook.id), active, runs[0].status], [[SCENE], null, 'succeeded']);
     });
@@ -302,21 +304,20 @@ for (const [at, { wants, who, other, site, words, business, scene: { id: SCENE, 
     });
 
     test('it is finished on their computer for nothing, and looked at by somebody who had never seen it', async () => {
-      const { ticket: cutting, said } = await take('finish');
-      assert.match(said, /^The film of .+ is ready for you to cut\./);
+      const cutting = await take('finish');
+      assert.deepEqual(readdirSync(cutting.folder).filter((name) => /\.(?:mjs|js|json)$/.test(name)), ['lines.json'], 'it is given no program of ours');
       await page.until(() => page.words('.guide').includes(`I am editing “${CALLED}” on your computer.`), 'the page to say it is being edited');
-      await cutByHand(join(here, 'creative', 'cut', SCENE), { ffmpeg });
-      assert.match(await make('check', { ticket: cutting }), /1080x1920/);
+      await cutByHand(cutting.folder, { ffmpeg });
       await hand(cutting, 'I cut it.');
       await page.until(() => idle() && page.words('.guide').includes('Your video is made.'), 'the video');
-      const made = drawn('out', `${SCENE}.mp4`);
+      const made = cutThere();
       assert.equal(await shown(`/creative/${SCENE}.mp4`), made);
       const { creative, cloud } = await state();
       assert.deepEqual([creative.to_finish, creative.videos.map(({ hook, current, sha256 }) => [hook, current, sha256])], [[], [[SCENE, true, made]]]);
       assert.equal(typeof cloud.helper.ffmpeg, 'string');
-      const { ticket } = await take('second_opinion');
-      write('creative/judge.json', opinionOf(SCENE));
-      await hand(ticket, 'I would launch it.');
+      const judging = await take('second_opinion');
+      judging.write('creative/judge.json', opinionOf(SCENE));
+      await hand(judging, 'I would launch it.');
       await page.until(() => idle() && page.words('.guide').includes('I would launch it.'), 'the opinion');
       assert.deepEqual([world.state().people[who].fal.jobs.length, world.state().people[who].fal.spent], [1, 0.96]);
     });
@@ -376,7 +377,7 @@ for (const [at, { wants, who, other, site, words, business, scene: { id: SCENE, 
       await page.press('Yes, set it up');
       await page.until(() => idle() && page.find('Turn the ad'), 'the ad', 60_000);
       const { library, ads, adgroups, pixels } = atTikTok();
-      assert.ok(library.some((item) => item.kind === 'video' && item.sha256 === drawn('out', `${SCENE}.mp4`)), 'TikTok has the very video that was cut on their computer');
+      assert.ok(library.some((item) => item.kind === 'video' && item.sha256 === cutThere()), 'TikTok has the very video that was cut on their computer');
       assert.equal(ads.length, 1);
       assert.deepEqual(adgroups.map((group) => [group.optimization_event, group.pixel_id]), [[looksFor, pixels[0].id]]);
       const paused = await state();
@@ -421,8 +422,6 @@ for (const [at, { wants, who, other, site, words, business, scene: { id: SCENE, 
       for (const word of [...world.tokens().map((one) => one.token), agent.access, mine.token, mine.cookies.get('openadstudio')]) assert.ok(!`${heard}\n${server.log()}`.includes(word), 'something that lets somebody in was told');
       for (const word of [scratch, ROOT]) assert.ok(!heard.includes(word), 'the agent was told a folder of the server');
       for (const word of ['ana@', 'ben@', ...words]) assert.ok(!server.log().includes(word), `the log says ${word}`);
-      assert.deepEqual([helper.odd, helper.printed()], [[], '']);
-      assert.equal(await helper.close(), 0);
       // Disconnected on their page, the agent is out at once; and the account goes with everything there is of it.
       await page.go('connections');
       await page.press('Disconnect');

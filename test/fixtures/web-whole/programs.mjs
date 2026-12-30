@@ -1,15 +1,13 @@
-// The programs of the web version as they run, for test/web-whole.test.mjs: `openadstudio serve` started as a command, `openads
-// helper` started as Claude Code starts it, and in the place of Claude Code itself whoever calls `signInAgent`, which comes
-// in by the door as it does. Nothing of server/ is loaded here: each program is told where its services are when it starts,
+// The programs of the web version as they run, for test/web-whole.test.mjs: `openadstudio serve` started as a command, and in
+// the place of Claude Code itself whoever calls `signInAgent`, which comes in by the door as it does. What it does on its
+// computer is in folder.mjs. Nothing of server/ is loaded here: each program is told where its services are when it starts,
 // and a program that is not told of all of them is not started, because it would call the real ones.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import http from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-
-import { speakTo } from '../web-helper/stand-in.mjs';
 
 export const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const PROGRAM = join(ROOT, 'bin', 'openadstudio.mjs');
@@ -43,8 +41,8 @@ const CALLS = ['OPENADSTUDIO_UPLOAD_POST_API', 'OPENADSTUDIO_UPLOAD_POST_MCP', '
 
 /**
  * `openadstudio serve` over the stand-ins of `world`, with everything it keeps in `data`. It is stopped and started again on the
- * same folder and at the same address, as when a new version of it is put on its server. `command`, in the folder `cwd`: what
- * is started, when it is not the one of this repository.
+ * same folder and at the same address, as when a new version of it is put on its server. It reads the site of no business by
+ * itself: none of them is real. `command`, in the folder `cwd`: what is started, when it is not the one of this repository.
  */
 export async function openServer(world, { data, home, port = null, env = {}, command = [PROGRAM, 'serve'], cwd = ROOT }) {
   for (const name of CALLS) if (new URL(world.env[name]).hostname !== '127.0.0.1') throw new Error(`${name} is not a stand-in.`);
@@ -60,7 +58,7 @@ export async function openServer(world, { data, home, port = null, env = {}, com
     log: () => log,
     async start() {
       const from = log.length;
-      child = spawn(process.execPath, command, { cwd, env: { PATH: process.env.PATH, HOME: home, OPENADSTUDIO_URL: url, OPENADSTUDIO_PORT: String(place), OPENADSTUDIO_DATA: data, ...env, ...world.env }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
+      child = spawn(process.execPath, command, { cwd, env: { PATH: process.env.PATH, HOME: home, OPENADSTUDIO_URL: url, OPENADSTUDIO_PORT: String(place), OPENADSTUDIO_DATA: data, OPENADSTUDIO_BRAND: 'off', ...env, ...world.env }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
       // It ends with whoever started it, also when a test is cut: nothing is left running on the computer.
       child.channel.unref();
       for (const stream of [child.stdout, child.stderr]) stream.setEncoding('utf8').on('data', (text) => (log += text));
@@ -81,20 +79,6 @@ export async function openServer(world, { data, home, port = null, env = {}, com
     folderOf: (who) => join(data, 'people', server.idOf(who)),
   };
   return server.start();
-}
-
-/**
- * `openadstudio helper` in the folder `folder`, as an agent starts it there. In a test it brings nothing from the internet and
- * opens no browser of its own (NODE_TEST_CONTEXT); `env` changes that. `printed()` is what it said besides its protocol.
- */
-export async function openHelper({ url, folder, home, env = {}, client = { name: 'claude-code', title: 'Claude Code', version: '2.1.0' } }) {
-  for (const dir of [folder, home]) mkdirSync(dir, { recursive: true });
-  let printed = '';
-  const child = spawn(process.execPath, [PROGRAM, 'helper'], { cwd: folder, stdio: ['pipe', 'pipe', 'pipe'], env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home, TMPDIR: process.env.TMPDIR ?? '/tmp', NODE_TEST_CONTEXT: 'child', OPENADSTUDIO_BRAND: 'off', OPENADSTUDIO_CARDS: 'plain', OPENADSTUDIO_URL: url, ...env } });
-  child.stderr.setEncoding('utf8').on('data', (text) => (printed += text));
-  const helper = speakTo(child);
-  await helper.initialize(client);
-  return Object.assign(helper, { child, printed: () => printed, folder });
 }
 
 const CLIENT = 'https://claude.ai/oauth/claude-code-client-metadata';

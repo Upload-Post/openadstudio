@@ -13,16 +13,6 @@ if (args[0] === 'mcp') {
   process.exit(0);
 }
 
-if (args[0] === 'helper') {
-  // The same, for whoever uses OpenAdStudio on the web: their agent starts it, and it draws and cuts on this computer.
-  const { throughProxy } = await import('../server/helper/proxy.mjs');
-  const ended = await throughProxy(fileURLToPath(import.meta.url), args);
-  if (ended !== null) process.exit(ended);
-  const { serve } = await import('../server/helper/index.mjs');
-  await serve();
-  process.exit(0);
-}
-
 if (args[0] === 'serve' && !args.includes('--help') && !args.includes('-h')) {
   // OpenAdStudio on the web, for many people. It ends when it is told to.
   try {
@@ -87,8 +77,6 @@ Usage:
                             put the businesses of the OpenAdStudio of a computer (its whole data folder) into the
                             account of somebody who has signed in to that server, with the server's own settings.
                             Never over one that is there already, unless you add --replace
-  openadstudio helper       for your agent, when you use OpenAdStudio on the web: draws, cuts and sends the videos
-                            from this computer (your agent starts it itself)
 
 Environment:
   OPENADSTUDIO_PORT   port to listen on (default 4520, loopback only)

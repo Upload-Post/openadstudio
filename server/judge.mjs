@@ -6,18 +6,21 @@
 // A plan of filmed scenes is laid out and scored in its own way (layOutFilm, FILM_SCORES); the rest is the same.
 
 import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
 
 import { ROOT, currentWorkspace, readJson, writeJson } from './config.mjs';
 import { CANVAS, LEAD_SECONDS, faceOf, openingVisual } from './creative.mjs';
+import { LETTERS } from './cut.mjs';
+import { firstOf } from './files.mjs';
 import { FINISH, finishFilm } from './finish.mjs';
 import { discard, removeAll } from './held.mjs';
-import { ffmpeg, probe } from './media.mjs';
+import { ffmpeg, mp4Facts, probe } from './media.mjs';
 import { bestOfOurs } from './ours.mjs';
 import { ACTED, calledOf, isActed, leftOut, takeKey } from './script.mjs';
 import { hearWords, soundOf, takeRecord } from './shoot.mjs';
 import { onCamera } from './stage.mjs';
 import { creativeDir, madeVideos, readPlan } from './studio.mjs';
+import { UserError, workspaceDir } from './workspace.mjs';
 
 const outDir = (ws) => join(creativeDir(ws), 'out');
 const watchFile = (ws, hook) => join(creativeDir(ws), 'watch', `${hook}.json`);
@@ -147,6 +150,44 @@ export async function prepareJudging(ws = currentWorkspace(), { signal = null, s
   return versions.filter((version) => version.changes !== false).length;
 }
 
+/**
+ * The same for an agent on another computer, which takes the pictures out of the videos itself: `{ index, looks }`, all of it
+ * worked out here with no program. `looks`: for each video, the lines that make its pictures there. The owner's ad that
+ * works best goes with them, and nothing says which one it is.
+ */
+export async function indexToJudge(ws = currentWorkspace(), { sound = false } = {}) {
+  const plan = readPlan(ws)?.plan;
+  const out = leftOut(plan);
+  const videos = madeVideos(ws).filter((video) => video.current && !out.has(video.hook) && plan.hooks.some((hook) => hook.id === video.hook));
+  if (!plan || !videos.length) throw new UserError('There is no finished video of the scenes as they are now, so there is nothing to give an opinion on.');
+  const versions = [];
+  for (const video of videos) versions.push(await layOutFilm(plan, plan.hooks.find((hook) => hook.id === video.hook), video, ws, {}));
+  const ran = bestOfOurs(ws);
+  const facts = ran && !versions.some((version) => version.hook === ran.id) && HOOK.test(ran.id) ? mp4Facts((await firstOf(ran.file)) ?? Buffer.alloc(0)) : null;
+  if (facts?.seconds) versions.push({ hook: ran.id, version_hash: `${RAN}${ran.id}`, changes: false, seconds: round(facts.seconds), name: ran.name, video: relative(workspaceDir(ws), ran.file).split(sep).join('/') });
+  versions.sort((one, other) => one.hook.localeCompare(other.hook));
+  const given = { checks: versions.filter((version) => version.check).map((version) => version.hook), watch: versions.filter((version) => version.heard).map((version) => version.hook), ...(sound ? { sound: versions.map((version) => version.hook) } : {}) };
+  const shots = (hook) => (videos.find((video) => video.hook === hook)?.shots ?? []).filter((shot) => shot.kind === 'scene');
+  return {
+    index: { kind: ACTED, canvas: `${CANVAS.width} by ${CANVAS.height}`, language: plan.language, given, versions },
+    looks: versions.map(({ hook, video }) => lookLines(hook, video, { middles: middlesOf(shots(hook)), sound })),
+  };
+}
+
+/** The lines that take a video apart, for a terminal: one frame a second, the people close up, the middle of each line and, for whoever can listen, its sound. */
+function lookLines(id, video, { middles, sound }) {
+  const clock = `drawtext=fontfile=${LETTERS.path}:text='%{pts\\:hms}':x=8:y=8:fontsize=20:fontcolor=white:box=1:boxcolor=black@0.85:boxborderw=6`;
+  const line = (name, filters, more = '') => `ffmpeg -v error -y -i ${video} -vf "${filters}"${more} -q:v 3 look/${id}-${name}-%d.jpg`;
+  const fit = `scale=${CANVAS.width}:${CANVAS.height}:force_original_aspect_ratio=increase,crop=${CANVAS.width}:${CANVAS.height}`;
+  const wide = Math.min(WHOLE.across, middles.length);
+  return [
+    line('seconds', `fps=1:round=up,scale=${SHEET.width}:${SHEET.height},${clock},tile=6x3`),
+    line('close', `fps=${CLOSE.perSecond}:round=up,${fit},crop=${CANVAS.width}:${CLOSE.tall}:0:0,scale=${CLOSE.width}:-2,${clock},tile=${CLOSE.across}x4`),
+    ...(wide ? [line('lines', `select='${middles.map((frame) => `eq(n,${frame})`).join('+')}',scale=${WHOLE.width}:${WHOLE.height},${clock},tile=${wide}x${Math.ceil(middles.length / wide)}`, ' -frames:v 1')] : []),
+    ...(sound ? [`ffmpeg -v error -y -i ${video} ${SOUND.join(' ')} look/${id}-sound.mp3`] : []),
+  ].join('\n');
+}
+
 /** The mark of an ad that ran, in place of a video's fingerprint: it is never one of the plan's. */
 const RAN = 'ran:';
 
@@ -222,8 +263,8 @@ async function closeUp(video, source, end, { run, label, fit = '' }) {
  * free listener made of each line. All its times are the finished video's. A viewer sees none of the script, so nothing
  * else of it is given.
  */
-async function layOutFilm(plan, hook, video, ws, { source, sound, run, label, signal }) {
-  const film = await finishedAs(plan, hook, video, ws, { signal });
+async function layOutFilm(plan, hook, video, ws, { source, sound = false, run = null, label, signal }) {
+  const film = run ? await finishedAs(plan, hook, video, ws, { signal }) : null;
   const shots = (video.shots ?? []).filter((shot) => shot.kind === 'scene');
   const closing = (video.shots ?? []).find((shot) => shot.kind === 'closing') ?? null;
   const said = shots.map((shot, index) => {
@@ -242,15 +283,7 @@ async function layOutFilm(plan, hook, video, ws, { source, sound, run, label, si
     };
   });
 
-  const frames = await everySecond(video, source, { run, label, exact: true });
-  const middles = shots.map((shot) => Math.floor((shot.start + shot.seconds / 2) * CANVAS.fps));
-  const at = middles.length > WHOLE.most ? Array.from({ length: WHOLE.most }, (_, index) => middles[Math.round((index * (middles.length - 1)) / (WHOLE.most - 1))]) : middles;
-  const lines = `${video.hook}-lines.png`;
-  const wide = Math.min(WHOLE.across, at.length);
-  await run(['-i', source, '-vf', `select='${at.map((frame) => `eq(n,${frame})`).join('+')}',scale=${WHOLE.width}:${WHOLE.height},${clockFrom(label, 0)},tile=${wide}x${Math.ceil(at.length / wide)}`, '-frames:v', '1', lines]);
-
-  const close = await closeUp(video, source, closing?.start ?? video.seconds, { run, label });
-  const heard = sound ? await soundBeside(video, source, { run }) : null;
+  const pictures = run ? await picturesOf(video, source, { shots, end: closing?.start ?? video.seconds, sound, run, label }) : { video: videoPath(video) };
 
   const { title, tag, items } = film?.cards ?? hook.cards ?? {};
   return {
@@ -258,16 +291,33 @@ async function layOutFilm(plan, hook, video, ws, { source, sound, run, label, si
     version_hash: video.version_hash,
     seconds: video.seconds,
     name: hook.name ?? null,
-    frames: `creative/judge/${frames}`,
-    lines: `creative/judge/${lines}`,
-    close,
-    ...(heard ? { sound: `creative/judge/${heard}` } : {}),
+    ...pictures,
     said,
     // Without the take there is no telling when each card comes in: the frames show it.
     ...(items ? { cards: { ...(film?.cards ? { from: round(film.cards.from), to: round(film.cards.to) } : {}), title: title ?? null, ...(tag ? { tag } : {}), items: items.map((item) => ({ ...(film?.cards ? { at: round(item.from) } : {}), title: item.title, line: item.line ?? null })) } } : {}),
     ...(closing && hook.end ? { closing: { from: round(closing.start), to: round(closing.start + closing.seconds), title: hook.end.title ?? null, second: hook.end.second ?? null, button: hook.end.button ?? null, url: hook.end.url ?? null } } : {}),
     ...measured(video, ws),
   };
+}
+
+const videoPath = ({ hook }) => `creative/out/${hook}.mp4`;
+
+/** The frames that show each line best, from the middle of it: at most `WHOLE.most`, from the first to the last. */
+const middlesOf = (shots) => {
+  const middles = shots.map((shot) => Math.floor((shot.start + shot.seconds / 2) * CANVAS.fps));
+  return middles.length > WHOLE.most ? Array.from({ length: WHOLE.most }, (_, index) => middles[Math.round((index * (middles.length - 1)) / (WHOLE.most - 1))]) : middles;
+};
+
+/** The pictures of a filmed scene, and its sound: its seconds, a larger one of each line, and the people close up until `end`. */
+async function picturesOf(video, source, { shots, end, sound, run, label }) {
+  const frames = await everySecond(video, source, { run, label, exact: true });
+  const at = middlesOf(shots);
+  const lines = `${video.hook}-lines.png`;
+  const wide = Math.min(WHOLE.across, at.length);
+  await run(['-i', source, '-vf', `select='${at.map((frame) => `eq(n,${frame})`).join('+')}',scale=${WHOLE.width}:${WHOLE.height},${clockFrom(label, 0)},tile=${wide}x${Math.ceil(at.length / wide)}`, '-frames:v', '1', lines]);
+  const close = await closeUp(video, source, end, { run, label });
+  const heard = sound ? await soundBeside(video, source, { run }) : null;
+  return { frames: `creative/judge/${frames}`, lines: `creative/judge/${lines}`, close, ...(heard ? { sound: `creative/judge/${heard}` } : {}) };
 }
 
 /**

@@ -161,8 +161,8 @@ Open it and press “Sign in with Upload-Post”: ${args.includes('--two') ? `ch
 Made up: Upload-Post and who signs in there, TikTok with its ad account and${theirs ? ' what it answers of the ads (they have the numbers of that folder)' : ' its ads'}, and fal with its prices and its films, each its own sketch with a hum. Nothing is published there and nothing is paid.
 Real: the server, the pages, ${theirs ? 'the businesses of that folder, ' : ''}and what they fetch of the site of a business and of other people's ads.
 
-With an agent, from an empty folder of this computer (${args.includes('--workshop') ? 'it is only added there' : 'they are only added there'}):
-${args.includes('--workshop') ? '' : `  claude mcp add openadstudio-helper -e OPENADSTUDIO_URL=${url} -e OPENADSTUDIO_HOME=${home} -- node ${PROGRAM} helper\n`}  claude mcp add --transport http openadstudio-web ${url}/mcp
+With an agent, from an empty folder of this computer (it is only added there, and its work is done there):
+  claude mcp add --transport http openadstudio-web ${url}/mcp
 
 Ctrl+C ends it, and what was done there goes with it.`);
 

@@ -776,7 +776,7 @@ test('a conversation begins, lists its tools and calls one, in every version of 
     const ready = await ask('POST', '/mcp', { json: { jsonrpc: '2.0', method: 'notifications/initialized' }, headers: { ...headers, Authorization: `Bearer ${token}` } });
     assert.deepEqual([ready.status, ready.text], [202, '']);
     const { json: listed } = await say(token, { method: 'tools/list' }, headers);
-    assert.deepEqual(listed.result.tools.map(({ name }) => name).sort(), ['add_ad', 'agency', 'business', 'competitor', 'conversion', 'dashboard', 'film', 'launch', 'look', 'signups', 'status', 'stop', 'turn_off', 'turn_on', 'wait', 'work']);
+    assert.deepEqual(listed.result.tools.map(({ name }) => name).sort(), ['add_ad', 'agency', 'business', 'competitor', 'conversion', 'dashboard', 'film', 'launch', 'look', 'say', 'send', 'signups', 'status', 'stop', 'turn_off', 'turn_on', 'wait', 'work']);
     assert.equal((await say(token, { method: 'tools/call', params: { name: 'status', arguments: {} } }, headers)).json.result.isError, undefined);
   }
   assert.equal((await say(token, { method: 'initialize', params: { protocolVersion: '1999-01-01' } })).json.result.protocolVersion, '2025-11-25');

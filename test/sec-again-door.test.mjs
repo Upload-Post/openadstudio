@@ -100,7 +100,7 @@ async function agentOf(who, server) {
 async function ticketOf(agent, who) {
   assert.equal((await who.api('PUT', '/api/workspace/inputs', { url: 'https://canoe.example/', market: 'United States', language: 'English' })).status, 200);
   const { text } = await agent.use('work', { what: 'research_business' });
-  return JSON.parse((/\{"ticket":"[^"]+"\}/.exec(text) ?? [assert.fail(text)])[0]).ticket;
+  return (/, ticket ([\w-]+)\. /.exec(text) ?? assert.fail(text))[1];
 }
 const ticketSays = async (server, ticket) => (await fetch(`${server.url}/helper/job`, { headers: { 'x-openads-ticket': ticket, 'x-openads-helper': '0.1.0; macOS; ffmpeg 9.1; whisper yes; chrome yes' } })).status;
 

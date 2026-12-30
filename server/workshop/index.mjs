@@ -1,10 +1,10 @@
 // `openadstudio workshop`: what draws, cuts and keeps the files for agents that have no computer of their own to do it on
-// (docs/web.md, "The workshop"): ChatGPT, Claude or Grok on the web, or one of a computer with nothing of ours installed.
+// (docs/web.md, "The workshop"): ChatGPT, Claude or Grok on the web.
 //
 // It is another program than the one that keeps everybody's sign-ins (`openadstudio serve`), and meant to be in another
 // container: this one runs ffmpeg and a browser over what agents write, and holds nothing of anybody. It has no key, asks
 // no model, and pays and publishes nothing. All it is given is the ticket of one piece of work, and with it it does what
-// the helper on somebody's computer does, with that helper's own code, asking OpenAdStudio by its public address.
+// the program in the folder of a piece of work does, with its own code (server/helper), asking OpenAdStudio by its public address.
 //
 // Each piece of work has a program (worker.mjs) and a folder of its own, which are gone some minutes after it is handed
 // over. Started as root, each program is another user of the system, so what goes wrong in one reaches no other. Only

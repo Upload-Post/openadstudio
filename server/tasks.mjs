@@ -409,11 +409,13 @@ const WEB_TASKS = {
     cloud: {
       before: (options) => {
         const { hooks, draw } = unfinished(options);
-        return { hooks: cloud()?.workshop ? hooks : hooks.slice(0, 1), draw };
+        if (cloud()?.workshop) return { hooks, draw };
+        // One thing at a time: a film is cut with nothing of ours, and a sketch is drawn with the program that comes with it.
+        return hooks.length ? { hooks: hooks.slice(0, 1), draw: [] } : { hooks, draw };
       },
     },
   },
-  // What is in the OpenAdStudio of their own computer, sent by the helper there (cloud/bring.mjs). It leaves files in a business of its own.
+  // What is in the OpenAdStudio of their own computer, sent from there (cloud/bring.mjs). It leaves files in a business of its own.
   'bring-business': { title: 'Bring a business from their computer', outputs: [], ready: () => null, cloud: {} },
 };
 

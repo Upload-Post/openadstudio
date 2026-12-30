@@ -4,7 +4,7 @@ The same OpenAdStudio can run on a server of yours, for you alone or for as many
 
 The server runs no AI and no ffmpeg. It keeps the data and the videos, shows the page, and talks to Upload-Post and fal. The sketches are drawn and the videos cut in one of two places:
 
-- **On each person's computer**, by their own agent: Claude Code, Codex, Cursor, Gemini CLI, OpenClaw, Hermes or Muse Code. A small helper that it starts draws the sketches and brings each film with all it needs, and the agent cuts it into the ad with its own tools. There is nothing else for you to run.
+- **On each person's computer**, by their own agent: Claude Code, Codex, Cursor, Gemini CLI, OpenClaw, Hermes or Muse Code. Each piece of work comes to it as a folder with its instructions. It cuts the films into ads with its own tools, and a small program that comes in the folder draws the sketches. Nothing is installed, and there is nothing else for you to run.
 - **In a second container of yours, [the workshop](#the-workshop).** There a program cuts the videos, all in one way, and any AI will do, also one that has no computer, such as ChatGPT, Claude or Grok on the web.
 
 **What you need:**
@@ -125,12 +125,13 @@ Whoever used OpenAdStudio on their computer before can bring a business of it wh
 
 Whoever runs the server can also [put all of them there at once](#put-in-what-somebody-has-on-their-computer).
 
-Without the workshop they need, on their computer, one of those agents, Node.js 20 or newer and an ffmpeg that draws letters and hears words (on a Mac, `brew install ffmpeg-full`). The page says what is missing and how to put it right.
+Without the workshop they need, on their computer, one of those agents, an ffmpeg that draws letters and hears words (on a Mac, `brew install ffmpeg-full`) and, for the sketches, Node.js 20 or newer. Their agent says what is missing and how to put it right.
 
-The line of the helper takes it from npm, as `@upload-post/openadstudio`. Until it is there, the line is this one, with a copy of this repository on their computer:
+What connects Claude Code is these two lines, and there is nothing else to add:
 
 ```bash
-claude mcp add --scope user openadstudio-helper -e OPENADSTUDIO_URL=https://ads.example.com -- node /path/to/openadstudio/bin/openadstudio.mjs helper
+claude mcp add --transport http --scope user openadstudio-web https://ads.example.com/mcp
+claude mcp login openadstudio-web
 ```
 
 On a server there are only filmed scenes: ads cut from your own video, a presenter and your own voice are of the OpenAdStudio that runs on your computer.

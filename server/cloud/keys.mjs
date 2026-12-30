@@ -45,7 +45,7 @@ export function serverSecret({ given, file }) {
 /**
  * The keys that come from it (HKDF-SHA256, one `info` each): `person(id)` seals that person's sign-ins, `files(id)` signs
  * the addresses of their files. `hash(kind, value)` is what is kept of whatever lets somebody in, a 'session', an 'agent'
- * token or the 'ticket' of a helper: never the thing itself. `seal(value)` is for what somebody's browser carries for this
+ * token or the 'ticket' of a piece of work: never the thing itself. `seal(value)` is for what somebody's browser carries for this
  * server, which can neither read it nor change it, and `unseal(text)` gives it back, or null for one that is not ours.
  * `mark` tells one secret from another without saying anything of it.
  */

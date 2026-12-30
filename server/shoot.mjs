@@ -381,7 +381,7 @@ export async function guideSound(plan, hook, { work, signal = null } = {}) {
 export const takeRecord = (file) => readJson(file.replace(/\.mp4$/, '.json'));
 
 /**
- * Whether a film's take is paid for: kept here, or on fal's storage waiting to be downloaded. The helper is given the
+ * Whether a film's take is paid for: kept here, or on fal's storage waiting to be downloaded. What draws is given the
  * record of each one, with no address in it: there the record is enough.
  */
 export const takeKept = (file) => {

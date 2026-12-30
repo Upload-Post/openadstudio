@@ -2,11 +2,11 @@ import { FAL_API, FAL_MCP, UPLOAD_POST_API, UPLOAD_POST_MCP } from '../config.mj
 import { UserError } from '../workspace.mjs';
 
 /**
- * Shuts the helper off from whatever pays, publishes or signs in. The code it draws and cuts with is the panel's own, and
+ * Shuts this program off from whatever pays, publishes or signs in. The code it draws and cuts with is the panel's own, and
  * the panel's own code can also ask fal for a film or TikTok for an ad. In somebody's shell their keys may be in the
  * environment, so it is not enough that nothing here calls it: it has to be impossible.
  *
- * All of it goes out by `fetch`, looked up at each call. So the helper keeps the real one for its own requests
+ * All of it goes out by `fetch`, looked up at each call. So it keeps the real one for its own requests
  * (client.mjs) and leaves in its place one that only reads public pages: no method but GET, nothing sent, nobody signed
  * in, and never the services that charge.
  */
@@ -14,7 +14,7 @@ import { UserError } from '../workspace.mjs';
 /** The real one, for whoever speaks to OpenAdStudio and to the addresses it gives (client.mjs). */
 export const openFetch = globalThis.fetch;
 
-/** What somebody's environment may hold that is not the helper's business. */
+/** What somebody's environment may hold that is not this program's business. */
 const NOT_OURS = ['FAL_KEY', 'UPLOAD_POST_API_KEY', 'OPENADSTUDIO_CLOUD', 'OPENADSTUDIO_PERSON', 'OPENADSTUDIO_KEY', 'OPENADSTUDIO_FILES_KEY', 'OPENADSTUDIO_TOKEN', 'OPENADSTUDIO_PRIVATE', 'OPENADSTUDIO_SECRET'];
 
 const hostOf = (address) => {
@@ -39,7 +39,7 @@ export async function readingFetch(input, init = {}) {
   const method = String(init.method ?? request?.method ?? 'GET').toUpperCase();
   const headers = new Headers(init.headers ?? request?.headers ?? {});
   const reads = ['GET', 'HEAD'].includes(method) && (init.body ?? null) === null && !SIGNED.some((name) => headers.has(name));
-  if (!reads || closed(url.hostname)) throw new UserError('The helper only draws and cuts: whatever pays, publishes or signs in is done on the dashboard.');
+  if (!reads || closed(url.hostname)) throw new UserError('This only draws and hands over: whatever pays, publishes or signs in is done on the dashboard.');
   return openFetch(url, { ...init, method });
 }
 

@@ -1,6 +1,8 @@
-// One piece of work of the workshop (index.mjs), in a program of its own: today's helper (server/helper) with its files in a
+// One piece of work of the workshop (index.mjs), in a program of its own: what draws (server/helper) with its files in a
 // folder that is only of this work, for an agent that has no disk here. It is told what to do by whoever started it, over
 // the channel between both, and does one thing at a time when it is its turn.
+import { join } from 'node:path';
+
 import { shutOff } from '../helper/guard.mjs';
 import { toolbox } from '../helper/index.mjs';
 
@@ -65,7 +67,7 @@ async function aside(does, job) {
   }
 }
 
-const box = toolbox({ client: { name: 'workshop' }, far: { turn, aside }, trouble, ...(process.env.OPENADSTUDIO_WORKSHOP_WAIT ? { waitMs: Number(process.env.OPENADSTUDIO_WORKSHOP_WAIT) } : {}) });
+const box = toolbox({ client: { name: 'workshop' }, dir: join(process.cwd(), 'openadstudio'), far: { turn, aside }, trouble, ...(process.env.OPENADSTUDIO_WORKSHOP_WAIT ? { waitMs: Number(process.env.OPENADSTUDIO_WORKSHOP_WAIT) } : {}) });
 const working = new Map();
 
 process.on('message', async ({ go, stop, use, leave }) => {

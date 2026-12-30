@@ -89,14 +89,14 @@ test('a secret is sealed for one person and one name, and what does not open is 
   assert.throws(() => setSecret('fal_oauth', 'x'), /OPENADSTUDIO_KEY/);
 });
 
-test('the environment of the server is nobody’s, nor is the one of whoever runs the helper', () => {
+test('the environment of the server is nobody’s, nor is the one of whoever draws on their own computer', () => {
   process.env.UPLOAD_POST_API_KEY = 'of whoever runs the server';
   assert.equal(getSecret('upload_post_api_key'), null);
   delete process.env.OPENADSTUDIO_CLOUD;
   assert.deepEqual(getSecret('upload_post_api_key'), { value: 'of whoever runs the server', source: 'env' }, 'the local panel goes on as before');
   process.env.OPENADSTUDIO_HELPER = '1';
   assert.equal(getSecret('upload_post_api_key'), null);
-  assert.throws(() => setSecret('x', 'y'), /helper keeps no key/);
+  assert.throws(() => setSecret('x', 'y'), /^Error: No key and no sign-in is kept here\.$/);
 });
 
 test('in the web version no program is looked for, let alone started', async () => {
@@ -318,7 +318,7 @@ test('a question is there for the process that comes next, with how the others e
 // ------------------------------------------------------------ what an agent is told
 
 const HELPER = { seen_at: at(0), version: '0.3.0', system: 'macOS', ffmpeg: '9.1', whisper: true, chrome: true };
-const web = (more = {}) => ({ url: 'https://openadstudio.example', email: 'ana@example.com', storage: 'disk', agents: [], helper: HELPER, least_helper: '0.3.0', ...more });
+const web = (more = {}) => ({ url: 'https://openadstudio.example', email: 'ana@example.com', storage: 'disk', agents: [], helper: HELPER, ...more });
 const KNOWN = { inputs: { url: 'https://acme.example/', market: 'United States', language: 'English' }, business: { name: 'Acme' }, competitors: [{ id: 'rival', name: 'Rival', status: 'confirmed' }], ads: [{ id: 'x' }], patterns: { patterns: [{ id: 'p' }] }, tests: [{ pattern_id: 'p' }] };
 const STATE = {
   cloud: web(), requests: [], businesses: [], workspace: KNOWN,
@@ -344,7 +344,8 @@ test('what comes next on the web, with the exact call', () => {
   assert.equal(next({ creative: FILMED }).call, 'work {"what":"finish"}');
   assert.match(next({ creative: FILMED, runs: [failed('finish-creatives', 'The words could not be heard')] }).say, /^The last try failed: The words could not be heard\. “The boat” is filmed/);
   assert.match(next({ creative: FILMED, runs: [failed('finish-creatives', 'x'), failed('finish-creatives', 'x')] }).say, /failed twice.*try again once they say so.*not lost/);
-  assert.equal(next({ creative: FILMED, cloud: web({ helper: { ...HELPER, ffmpeg: null } }) }).call, 'the tool doctor of openadstudio-helper');
+  // What their computer lacks is told by the work itself, to whoever does it: another of their agents may be on another computer.
+  assert.equal(next({ creative: FILMED, cloud: web({ helper: { ...HELPER, ffmpeg: null } }) }).call, 'work {"what":"finish"}');
 
   assert.equal(next({ creative: WRITTEN }).call, 'film {"scenes":["boat"]}');
   assert.match(next({ creative: WRITTEN }).say, /look \{"what":"scene","id":"boat"\} says where they can see it/);
@@ -363,13 +364,10 @@ test('what comes next on the web, with the exact call', () => {
   assert.equal(next({ active_run: { id: 'r-2', title: 'Videos', task: 'make-creatives', started_at: at(0) } }).call, 'wait {"run":"r-2"}');
 });
 
-test('the status says how the helper is, by which clock, and what waits elsewhere', () => {
+test('the status says by which clock, and what waits elsewhere, and nothing of their computer', () => {
   const said = (over = {}) => agentStatus({ ...STATE, ...over }, { url: 'https://openadstudio.example' }).text;
-  assert.doesNotMatch(said(), /helper/);
-  assert.match(said({ cloud: web({ helper: null }) }), /openadstudio-helper.*has not been heard of yet/);
-  assert.match(said({ cloud: web({ least_helper: '0.10.0', helper: { ...HELPER, version: '0.9.2' } }) }), /Their openadstudio-helper is 0\.9\.2 and has to be 0\.10\.0 or newer/);
-  assert.doesNotMatch(said({ cloud: web({ least_helper: '0.9.2', helper: { ...HELPER, version: '0.10.0' } }) }), /has to be/);
-  assert.match(said({ cloud: web({ helper: { ...HELPER, ffmpeg: null } }) }), /no ffmpeg that can draw and cut/);
+  for (const helper of [HELPER, null, { ...HELPER, version: '0.0.9' }, { ...HELPER, ffmpeg: null }]) assert.equal(said({ cloud: web({ helper }) }), said());
+  assert.doesNotMatch(said(), /helper|ffmpeg|npx|install/);
   assert.match(said({ elsewhere: [{ id: 'b', title: 'Ad plan', business: { id: 'paddle-example', name: 'Paddle' } }] }), /something in another business, “Paddle”: Ad plan\..*business \{"action":"open","id":"paddle-example"\}/);
   assert.match(said({ active_run: { id: 'r-1', title: 'Changes', outside: true, agent: 'Codex', started_at: at(0) } }), /At work: Changes, run r-1, since .* UTC/);
 });
@@ -397,5 +395,5 @@ test('a scene is looked at by its addresses, never by a path', () => {
   const text = agentLook({ ...STATE, creative }, 'scene', 'boat', { links: { free_sketch: 'https://openadstudio.example/files/abc' } });
   assert.match(text, /can be seen at:\n {2}free sketch: https:\/\/openadstudio\.example\/files\/abc/);
   assert.doesNotMatch(text, /\/srv\/people/);
-  assert.match(agentLook(STATE, 'connections'), /helper on their computer:\n {2}version: 0\.3\.0/);
+  assert.doesNotMatch(agentLook(STATE, 'connections'), /computer|0\.3\.0/);
 });

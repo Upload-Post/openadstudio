@@ -399,7 +399,7 @@ describe('two people at once', () => {
     // A picture is bytes and not words, however small it is.
     const picture = Buffer.from(Array.from({ length: 70_000 }, (_, at) => (at * 7) % 256));
     const seen = await ana.api('POST', '/api/test/echo', picture, { 'content-type': 'image/png' });
-    assert.deepEqual([seen.body.type, seen.body.bytes, seen.body.sha256], ['image/png', picture.length, createHash('sha256').update(picture).digest('hex')]);
+    assert.deepEqual([seen.body.type, seen.body.bytes, seen.body.sha256], ['image/png', picture.length, createHash('sha256').update(picture).digest('hex')], `${seen.status} ${seen.text}`);
     const file = await ana.api('POST', '/api/test/echo', Buffer.alloc(3 * 1024 * 1024, 65), { 'content-type': 'video/mp4' });
     assert.equal(file.body.bytes, 3 * 1024 * 1024, 'a file goes through as it comes');
     // One that says nothing of its size is counted as it comes.
@@ -411,6 +411,23 @@ describe('two people at once', () => {
     });
     assert.equal(answer, 413);
     assert.equal((await ana.api('GET', '/api/state')).status, 200);
+  });
+
+  test('something long is answered the moment it is there, and no answer is lost on the way', async () => {
+    // A plan with twelve scenes drawn in detail has as much. Their process answers at once, and closed the connection while
+    // this end had not finished with it: what was done was told as something that had stopped in the middle.
+    const id = one.idOf('ana@example.com');
+    const body = JSON.stringify({ text: 'x'.repeat(360_000) });
+    const answered = async () => {
+      const answer = await one.people.send(id, { method: 'POST', path: '/api/test/echo', headers: { 'content-type': 'application/json' }, body });
+      let said = '';
+      for await (const chunk of answer.setEncoding('utf8')) said += chunk;
+      const { bytes, connection } = JSON.parse(said);
+      assert.deepEqual([bytes, connection], [body.length, 'keep-alive'], 'it is this end that closes');
+    };
+    await Promise.all(Array.from({ length: 6 }, async () => {
+      for (let turn = 0; turn < 60; turn += 1) await answered();
+    }));
   });
 
   test('a request that breaks something of ours gets an answer, and the others go on', async () => {
@@ -506,11 +523,13 @@ describe('one process a person', () => {
   });
 
   test('a crash is of one person: the others notice nothing, and it starts again', async () => {
-    const one = await gateway();
+    // Long enough for a computer that is busy: what falls has to be noticed within it.
+    const retry = 1000;
+    const one = await gateway({ times: { retry } });
     const [ana, ben] = await Promise.all([one.visitor().signIn('ana'), one.visitor().signIn('ben')]);
     const bens = (await ben.api('GET', '/api/state')).body.pid;
-    const slow = ben.api('POST', '/api/test/slow', { ms: 900 });
-    await pause(350);
+    const slow = ben.api('POST', '/api/test/slow', { ms: 2600 });
+    await pause(retry + 50);
     const crash = await ana.api('POST', '/api/test/crash');
     assert.equal(crash.status, 502);
     assert.match(crash.body.error, /in the middle of that/);
@@ -522,7 +541,7 @@ describe('one process a person', () => {
     assert.equal(soon.status, 503);
     assert.ok(Number(soon.headers.get('retry-after')) >= 1);
     assert.equal((await slow).body.pid, bens);
-    await pause(350);
+    await pause(retry + 50);
     assert.equal((await ana.api('GET', '/api/state')).status, 200);
     assert.equal((await ben.api('GET', '/api/state')).body.pid, bens);
     const id = one.idOf('ana@example.com');

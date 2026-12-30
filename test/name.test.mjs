@@ -18,7 +18,7 @@ globalThis.fetch = async () => {
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const { HOSTED, dataFolder } = await import('../server/config.mjs');
+const { dataFolder } = await import('../server/config.mjs');
 const { submissionKey } = await import('../server/fal.mjs');
 
 /** What a program says of the names, started with nothing of this test's own settings but `env`. */
@@ -57,11 +57,6 @@ test('the command of before starts the same program', () => {
 
 test('fal is asked by the name it always was, or every film would be paid for again', () => {
   assert.deepEqual([submissionKey('abc'), submissionKey('abc', 2)], ['openads-abc', 'openads-abc-a2']);
-});
-
-test('the page and the helper agree on the address of the web version', () => {
-  const page = /^const HOME = (.+);$/m.exec(readFileSync(join(ROOT, 'web', 'views', 'agent.js'), 'utf8'))[1];
-  assert.equal(page.replace(/^'|'$/g, ''), String(HOSTED));
 });
 
 test('nobody reads the old name: not on the pages, nor in what an agent is told', () => {

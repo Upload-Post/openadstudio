@@ -10,7 +10,8 @@ import { after, before, beforeEach, describe, test } from 'node:test';
 
 import { startServices, visitor } from '../scripts/fake-services.mjs';
 import { noFfmpeg, openKit, pause } from './fixtures/web-panel/kit.mjs';
-import { openHelper, openServer, signInAgent } from './fixtures/web-whole/programs.mjs';
+import { follow, terminal } from './fixtures/web-whole/folder.mjs';
+import { openServer, signInAgent } from './fixtures/web-whole/programs.mjs';
 
 const skip = noFfmpeg();
 const limit = { skip, timeout: 110_000 };
@@ -279,27 +280,26 @@ test('a film that fal still has comes to the computer before its business goes t
   ending.push(() => server.stop());
   const ana = await visitor(server.url).signIn('ana');
   const agent = await signInAgent(server.url, ana);
-  const ask = async () => JSON.parse(/\{"ticket":"[^"]+"\}/.exec(await agent.call('work', { what: 'bring_business' }))[0]).ticket;
-  const bring = async (name, args = {}) => {
+  const bring = async (name) => {
     const theirs = await onTheirComputer(join(scratch, name), { others: 0, id: name, site: `https://${name}.example/` });
     const take = 'creative/assets/take-0123456789abcdef0123';
     put(theirs.root, `${take}.json`, { hook: 'late-lunch', made_at: '2026-12-20T10:00:00.000Z', endpoint: 'made-up', seconds: 6, usd: 0.96, url: `${at}/files/lunch.mp4` });
-    const helper = await openHelper({ url: server.url, folder: join(scratch, `${name}-ads`), home: join(scratch, 'home'), env: { OPENADSTUDIO_HOME: theirs.home, OPENADSTUDIO_FAL_MCP: `${at}/mcp` } });
-    ending.push(() => helper.close());
-    return { ...theirs, take, web: join(server.folderOf('ana'), 'workspaces', `${name}-example`), begin: (ticket, more = {}) => helper.call('begin', { ticket, ...args, ...more }) };
+    const sh = terminal({ home: join(scratch, 'home'), env: { OPENADSTUDIO_HOME: theirs.home, OPENADSTUDIO_FAL_MCP: `${at}/mcp` } });
+    // Its folder comes, and what is run there is up to each test.
+    const work = await follow(await agent.call('work', { what: 'bring_business' }), { place: join(scratch, `${name}-ads`), sh, most: 2 });
+    return { ...theirs, take, web: join(server.folderOf('ana'), 'workspaces', `${name}-example`), begin: (more = '') => work.node(`begin ${more}`) };
   };
 
   const first = await bring('slotly');
   const had = holds(first.root);
-  const ticket = await ask();
-  const refused = await first.begin(ticket);
+  const refused = await first.begin();
   assert.ok(refused.failed, refused.text);
-  assert.match(refused.text, /^“Slotly” was not brought, and nothing of it has left this computer\. A film of it is paid for and still at fal.*“late-lunch” \(it answered 503\).*"without_films": true/);
+  assert.match(refused.text, /^“Slotly” was not brought, and nothing of it has left this computer\. A film of it is paid for and still at fal.*“late-lunch” \(it answered 503\).*Only if they say so: `node openadstudio\.mjs begin --without-films`\.$/);
   assert.ok(!existsSync(first.web));
   assert.deepEqual(holds(first.root), had);
   // The same work goes on once fal gives it.
   there = true;
-  const came = await first.begin(ticket);
+  const came = await first.begin();
   assert.equal(came.failed, false, came.text);
   assert.doesNotMatch(came.text, /Not brought/);
   assert.deepEqual(readFileSync(join(first.web, `${first.take}.mp4`)), film(9));
@@ -307,7 +307,7 @@ test('a film that fal still has comes to the computer before its business goes t
   // And without it when they say so.
   there = false;
   const second = await bring('canoe');
-  const without = await second.begin(await ask(), { without_films: true });
+  const without = await second.begin('--without-films');
   assert.equal(without.failed, false, without.text);
   assert.match(without.text, /The film of “late-lunch” is paid for and never got to that computer/);
   assert.ok(readdirSync(second.web).includes('inputs.json'));

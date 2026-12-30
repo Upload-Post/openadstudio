@@ -1,4 +1,4 @@
-// What the helper asks of OpenAdStudio on the web (server/helper/client.mjs): its ticket, its few calls, and the big files that
+// What the program that draws asks of OpenAdStudio on the web (server/helper/client.mjs): its ticket, its few calls, and the big files that
 // come and go whole over a connection that drops. The server is a stand-in on this computer.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -55,8 +55,8 @@ async function world(options = {}) {
 const refuses = (work, words) => assert.rejects(work, (error) => error instanceof UserError && words.test(error.message) || assert.fail(`${error?.message} is not ${words}`));
 
 test('the address is the one it was told, over https, or http on this same computer, and with none it asks for it', () => {
-  // OpenAdStudio has no address of its own yet, and a ticket never goes to a domain somebody else may hold.
-  for (const none of [{}, { OPENADSTUDIO_URL: '  ' }]) assert.throws(() => addressOf(none), (error) => error instanceof UserError && /^OPENADSTUDIO_URL is not set/.test(error.message));
+  // It comes with the work: a ticket never goes to an address nobody said.
+  for (const none of [{}, { OPENADSTUDIO_URL: '  ' }]) assert.throws(() => addressOf(none), (error) => error instanceof UserError && /^The address of OpenAdStudio is missing here\. Call work of openadstudio-web again and do what it says: nothing you wrote is lost\.$/.test(error.message));
   assert.equal(addressOf({ OPENADSTUDIO_URL: ' https://ads.example.com/ ' }), 'https://ads.example.com');
   assert.equal(addressOf({ OPENADSTUDIO_URL: 'https://example.com/openads/' }), 'https://example.com/openads');
   assert.equal(addressOf({ OPENADSTUDIO_URL: 'http://127.0.0.1:47000' }), 'http://127.0.0.1:47000');
@@ -272,7 +272,7 @@ test('what does not answer is said with the address, and what answers something 
   const none = createClient({ base: gone.url, ticket: newTicket(), wait: now });
   await refuses(none.job(), new RegExp(`^OpenAdStudio does not answer at ${gone.url.replaceAll('.', '\\.')} \\(nothing answers there\\)\\. Look at the connection and call the same tool again: nothing is lost\\.$`));
   const other = await answering((req, res) => res.writeHead(200, { 'content-type': 'text/html' }).end('<h1>Hello</h1>'));
-  await refuses(createClient({ base: other.url, ticket: newTicket(), wait: now }).job(), /is not OpenAdStudio\. Look at OPENADSTUDIO_URL/);
+  await refuses(createClient({ base: other.url, ticket: newTicket(), wait: now }).job(), /^What answers at http:\S+ is not OpenAdStudio\. Call status of openadstudio-web, and tell them if it does not answer either\.$/);
 });
 
 test('what was sent and whose answer was lost is known when the work turns out to be over', async () => {

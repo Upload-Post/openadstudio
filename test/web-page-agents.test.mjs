@@ -52,10 +52,10 @@ test('where OpenAdStudio draws the videos, who arrives says which AI they use, a
   assert.equal(page.one('.link-line a').attributes.href, 'https://claude.ai/customize/connectors');
   await page.press(`Copy: ${URL_ONLINE}/mcp`);
   assert.equal(page.copied, `${URL_ONLINE}/mcp`);
-  assert.equal(page.find('Copy the three lines'), null);
+  assert.equal(page.find('Copy the two lines'), null);
   // The ones of a terminal have their lines, and say which computer they go on.
   await page.press('OpenClaw');
-  assert.deepEqual(lines(), [`openclaw mcp set openadstudio '{"url":"${URL_ONLINE}/mcp","transport":"streamable-http","auth":"oauth"}'`, 'openclaw mcp login openadstudio']);
+  assert.deepEqual(lines(), [`openclaw mcp set openadstudio-web '{"url":"${URL_ONLINE}/mcp","transport":"streamable-http","auth":"oauth"}'`, 'openclaw mcp login openadstudio-web']);
   assert.match(page.words('.link-phone'), /computer where you use OpenClaw/);
   assert.deepEqual(asked(), []);
 });

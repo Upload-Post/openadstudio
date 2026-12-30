@@ -1,5 +1,5 @@
 // Brain work done from outside, in the web version (docs/web.md): what the person asks for on the page, the run their
-// agent begins for it, the ticket that lets the helper on their computer in, and what comes back from there.
+// agent begins for it, the ticket that opens it from their computer, and what comes back from there.
 //
 // The agent may take hours and this process may be started again meanwhile, so nothing here lives only in memory. A run
 // has a file of its own beside its record, `runs/<id>.job.json`: what it was asked for, what the server's half of the task
@@ -28,13 +28,13 @@ import { NOT_ONLINE, laidOut, takenNames, taskOf, toldBefore } from '../tasks.mj
 import { UserError, keptByWindows, listBusinesses, normalizeBusiness, normalizePatterns, readAds, readCompetitors, readInputs, readWorkspace, workspaceDir } from '../workspace.mjs';
 import * as coming from './bring.mjs';
 
-/** The oldest helper that can do this server's work. */
+/** The oldest of what draws that can do this server's work: a workshop that was left behind (helper/index.mjs beginWork). What comes in a folder is always of now. */
 export const LEAST_HELPER = '0.3.0';
 
 const HOUR = 3_600_000;
 /** How long a ticket is good for, and how long nobody may be heard of before the work is given up. After a restart there are ten minutes more, at least. */
-const LIMITS = { ticket: 6 * HOUR, silent: 30 * 60_000, again: 10 * 60_000 };
-/** How long an address of a file given to the helper is good for: it asks for the job again when one is over. */
+const LIMITS = { ticket: 6 * HOUR, silent: 90 * 60_000, again: 10 * 60_000 };
+/** How long an address of a file given to what draws is good for: it asks for the job again when one is over. */
 const LINK_SECONDS = 2 * 3600;
 /** How long the file of a run that is over stays, for whoever asks once more with its ticket. */
 const LEFT_MS = 48 * HOUR;
@@ -54,7 +54,7 @@ const STILL_THERE = 'What was made for it is still where it was made: begin it a
 const OVER = {
   page: 'They stopped this on the dashboard, and nothing of it was kept.',
   agent: 'This was stopped by an agent of theirs, and nothing of it was kept.',
-  silent: `Nobody was heard of for half an hour, so this was given up. ${STILL_THERE}`,
+  silent: `Nobody was heard of for an hour and a half, so this was given up. ${STILL_THERE}`,
   late: `Its six hours are over, so this was given up. ${STILL_THERE}`,
   failed: 'This was given up: it could not be done.',
   lost: 'OpenAdStudio was restarted and lost this.',
@@ -126,7 +126,7 @@ const jobFile = (run) => join(runsDir(), `${run}.job.json`);
 /** The jobs this process holds, by their run: the one being done, and the ones that ended here. */
 const jobs = new Map();
 /** What a job keeps on disk: not what only this process needs. */
-const saveJob = (job) => {
+export const saveJob = (job) => {
   const { timer: _, sending: __, stopping: ___, least: ____, ...written } = job;
   job.saved = Date.now();
   writeJson(jobFile(job.run), { ...written, saved: undefined });
@@ -211,8 +211,18 @@ export async function beginJob({ task: taskId = null, options = {}, agent = null
   }
   if (request) rmSync(requestFile(ws), { force: true });
   watchOver(job);
-  return { run, ticket };
+  return { run, ticket, ...folderFor(job) };
 }
+
+/** The scene whose film a piece of work cuts, or null when it is for something else. */
+export const filmOf = (job) => (job.task === 'finish-creatives' && !job.alone ? (job.options.hooks[0] ?? null) : null);
+/** The work that is drawn: it takes the one program there is of ours, which comes in the folder (cloud/program.mjs). */
+export const isDrawn = (job) => !job.alone && (['plan-creatives', 'revise-creatives', BRING].includes(job.task) || (job.task === 'finish-creatives' && !filmOf(job)));
+/**
+ * Where on their computer it is to be done: a folder of its own for each kind of work, and always the same for the same
+ * scene, so a change begins from the files of before. `runs`: it begins with a command.
+ */
+const folderFor = (job) => (job.alone ? {} : { folder: `openadstudio-work/${filmOf(job) ? `video-${filmOf(job)}` : isDrawn(job) ? 'scenes' : job.task}`, ...(isDrawn(job) ? { runs: true } : {}) });
 
 /**
  * The work in progress when it is what an agent asks for: begun before, in a window that was closed or by a session that
@@ -238,7 +248,7 @@ function goOn(job, agent, by) {
   job.heard_at = now();
   saveJob(job);
   noteOutside(job.run, `${agent ?? 'Your agent'} took it up again.`);
-  return { run: getRun(job.run).run, ticket, again: true };
+  return { run: getRun(job.run).run, ticket, again: true, ...folderFor(job) };
 }
 
 /**
@@ -380,7 +390,7 @@ function quietly(work) {
   }
 }
 
-// ---------------------------------------------------------------- what the helper is given
+// ---------------------------------------------------------------- what whoever does it is given
 
 /** The text files the brief and the checks read, and the ones a fingerprint is worked out from. What fal and TikTok were asked, and what was paid, stays here. */
 const READS = [
@@ -397,7 +407,7 @@ const READS = [
 ];
 const FOLDERS = ['', 'ads', 'footage', 'creative', 'creative/out', 'creative/draft', 'creative/assets', 'launch', 'launch/history', 'results'];
 
-/** Whether the helper takes a file of this name: one Windows keeps for itself it refuses on any computer, and with it the whole work (helper/mirror.mjs placeIn). */
+/** Whether a file of this name can go to somebody's computer: one Windows keeps for itself is refused on any of them, and with it the whole work (helper/mirror.mjs placeIn). */
 const fits = (path) => !path.split('/').some(keptByWindows);
 
 function textFiles(dir) {
@@ -420,7 +430,7 @@ async function hashOf(file) {
   return hash.digest('hex');
 }
 
-/** A picture or a video of the business by an address the helper can bring it from, or null when it is not here. */
+/** A picture or a video of the business by an address it can be brought from, or null when it is not here. */
 async function byAddress(dir, file) {
   const there = kept(file);
   if (!there) return null;
@@ -458,7 +468,27 @@ async function filmsOf(job, dir, plan) {
   return films;
 }
 
+/** What the folder of a piece of work that is only read and written holds of the business: `[{ path, text | file }]`. */
+export function filesFor(job) {
+  const dir = workspaceDir(job.business);
+  // What a program works out a video from says nothing to whoever reads.
+  const texts = textFiles(dir).filter(({ path }) => !/^creative\/(?:assets|out|draft)\//.test(path)).map(({ path, text }) => ({ path, text }));
+  return [...texts, ...looksAt(job, dir).filter((file) => kept(file)).map((file) => ({ path: relative(dir, file).split(sep).join('/'), file }))];
+}
+
+/** What whoever gives an opinion was given to look at. The program that draws writes it by itself; in a folder it is the server's (folder.mjs). */
+const LAID = 'creative/judge/index.json';
+/** What is wrong with one text of a piece of work, in words, or null: whether it may write it, and what it has to be. */
+export const faultIn = (job, path, text) => (job.laid && path === LAID ? `${LAID} is what you were given to look at, and it stays as it is.` : readSent(job, { files: { [path]: text } }).wrong[0] ?? null);
+
 const toldOf = (job) => ({ run: job.run, task: job.task, title: taskOf(job.task).title, business: job.business, options: job.options, helper: LEAST_HELPER });
+
+/** What the brief of a piece of work says that is not in its files: what they gave first, the day, and the plan before this one. */
+export function promptOf(job) {
+  const plan = studio.readPlan(job.business)?.plan ?? null;
+  const planning = job.task === 'plan-creatives';
+  return { inputs: readInputs(job.business), options: job.options, today: now().slice(0, 10), uploadPost: false, taken: planning ? takenNames(null, studio.rawPlan(job.business)) : takenNames(plan), before: planning ? toldBefore(job.held?.plan) : [] };
+}
 
 /** The answer of `GET /helper/job`: the work, the files of the business it needs, and the films it cuts over. */
 export async function describeJob(job) {
@@ -472,7 +502,7 @@ export async function describeJob(job) {
   return {
     job: toldOf(job),
     files: [...textFiles(dir), ...pictures.filter(Boolean)],
-    prompt: { inputs: readInputs(job.business), options: job.options, today: now().slice(0, 10), uploadPost: false, taken: job.task === 'plan-creatives' ? takenNames(null, studio.rawPlan(job.business)) : takenNames(plan), before: job.task === 'plan-creatives' ? toldBefore(job.held?.plan) : [] },
+    prompt: promptOf(job),
     films,
   };
 }
@@ -507,12 +537,12 @@ export const WRITES = {
 };
 /** A business that is brought: every file of it, in the folder of its own that it comes to. */
 const BROUGHT = [...FILES, ...TEXTS, new RegExp(`^(?:${LAST.map((path) => path.replace('.', '\\.')).join('|')})$`)];
-/** With any task: the brand's logo, which the helper finds on their site or is given by hand. */
+/** With any task: the brand's logo, which is found on their site or given by hand. */
 const BRAND = [/^brand\.json$/, /^footage\/brand-logo\.(?:png|jpg|webp)$/];
-// One the helper could not take back is not let in: that business would never open there again.
+// One that no computer could take back is not let in: that business would never open there again.
 const mayWrite = (job, path) => typeof path === 'string' && fits(path) && (job.task === BRING ? BROUGHT : [...(WRITES[job.task] ?? []), ...BRAND]).some((one) => one.test(path));
 
-/** Where the helper is to send each file. One that is here already, to the byte, is left out: it is not sent again. */
+/** Where each file is to be sent. One that is here already, to the byte, is left out: it is not sent again. */
 export async function placesFor(job, files) {
   if (!Array.isArray(files) || !files.length || files.length > 60) throw new UserError('Say which files, up to 60 at a time.');
   if (job.task === BRING && !job.into) throw new UserError(NOT_SAID);
@@ -692,7 +722,7 @@ async function take(job, body, said, { open }) {
       else place(join(dir, path), text);
     }
     if (job.task === 'judge-creatives' && given.has('creative/judge.json')) {
-      const index = laidOut(given.get('creative/judge/index.json')?.value);
+      const index = laidOut(given.get(LAID)?.value ?? job.laid);
       if (!index.versions.length) throw new UserError('The videos are not the ones you were given any more. Call begin again and look at the ones there are now.');
       writeJson(join(dir, 'creative', 'judge', 'index.json'), index);
     }
@@ -822,7 +852,7 @@ function faultsOf(job, plan) {
     : refused(faults.map(({ scene, what, fix }) => `${scene ? `${scene}: ` : ''}${what}${fix ? ` ${fix}` : ''}`), 'Not kept yet: this would spoil the film. Put it right and send it again. If it is as you want it, send it as it is and it is kept.');
 }
 
-/** The brand as the helper read it from their site: all of it after the business was looked at, else only its logo. The owner's own colour stays. */
+/** The brand as the workshop read it from their site: all of it after the business was looked at, else only its logo. The owner's own colour stays. */
 async function takeBrand(job, dir, given, sent) {
   const notes = [];
   const file = join(dir, 'brand.json');
@@ -850,7 +880,7 @@ async function takeBrand(job, dir, given, sent) {
   return notes;
 }
 
-/** The largest logo there may be, as the helper has it too (helper/steps.mjs). */
+/** The largest logo there may be, as what draws has it too (helper/steps.mjs). */
 const LOGO_BYTES = 4 * 1024 * 1024;
 /** Refuses a logo that is not a picture, by its first bytes. */
 function pictureOrNot(first, { bytes }) {
@@ -949,8 +979,8 @@ function unmade(job) {
 }
 
 /**
- * What only the server knows of the work that has just ended, for the agent: that it is on the dashboard is said by the
- * helper. Of a change, that is what did not stay whatever the agent answered, and what it costs to make now.
+ * What only the server knows of the work that has just ended, for the agent: that it is on the dashboard is said by
+ * whoever answers it. Of a change, that is what did not stay whatever the agent answered, and what it costs to make now.
  */
 function endOf(job, left) {
   if (left) return left.hooks.length || left.draw.length ? `Not done: ${listed([...left.hooks, ...left.draw])}.` : '';

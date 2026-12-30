@@ -1,5 +1,5 @@
 // `openadstudio serve`: the one door of the web version. It says who is asking, by the cookie of a browser, the token of an
-// agent or the ticket of a helper, and passes what they ask to that person's own process (people.mjs), which is today's
+// agent or the ticket of a piece of work, and passes what they ask to that person's own process (people.mjs), which is today's
 // panel over that person's folder. It never opens what is in those folders, and it runs no model and no program.
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -119,7 +119,7 @@ export function readSettings(env = process.env) {
   };
 }
 
-/** Where the workshop is and what it knows this server by, or null: without one, whoever has no helper on their computer cannot draw nor cut. */
+/** Where the workshop is and what it knows this server by, or null: without one, an agent with no computer cannot draw nor cut. */
 function workshopSettings(env) {
   const said = String(env.OPENADSTUDIO_WORKSHOP ?? '').trim();
   if (!said) return null;
@@ -248,7 +248,7 @@ function pageFile(req, res, address) {
 
 /** The words our addresses are made of. Any other one is somebody's (the name of a file, of a scene, of an ad) and is not written down. */
 const ROUTE_WORDS = new Set(
-  `api auth join people see upload-post callback new sign-out sign-out-everywhere account oauth fal client.json authorize token register revoke agents mcp helper job say uploads check send files state panel agent status look asks businesses open
+  `api auth join people see upload-post callback new sign-out sign-out-everywhere account oauth fal client.json authorize token register revoke agents mcp helper job folder file say uploads check send files state panel agent status look asks businesses open
   footage ads video brand read color logo drafts watch launch options connect pixel audience pause ad on off start refresh reset results signups plan presenter-photo presenter-clip voice-sample local-voice
   voice-sample-file folders videos connections settings engine workspace inputs competitors runs cancel requests posters creative piece face draft conversion installed healthz .well-known oauth-protected-resource oauth-authorization-server
   private grant who due leave`.split(/\s+/)
@@ -655,11 +655,11 @@ export function createGateway(settings, { print = console.log, times = {}, limit
       return undefined;
     }
 
-    // ---- the helper, by its ticket
+    // ---- a piece of work, by its ticket
     if (pathname.startsWith('/helper/')) {
       const ticket = String(req.headers['x-openads-ticket'] ?? '').toLowerCase();
       const person = whoseTicket(ticket);
-      // With nothing that looks like a ticket it is no helper, and nothing was tried.
+      // With nothing that looks like a ticket, nothing was tried.
       if (!person) return ticketOver(res);
       const hash = keys.hash('ticket', ticket);
       const known = good.has(hash) || inShop.has(hash);

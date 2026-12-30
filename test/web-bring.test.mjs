@@ -1,7 +1,8 @@
 // A business that was made with the OpenAdStudio of somebody's own computer, brought to theirs on the web by their agent
 // (server/cloud/bring.mjs, server/helper/bring.mjs). The programs are the real ones: `openadstudio serve` with a process a
-// person, `openadstudio helper` beside the folder of the OpenAdStudio of that computer, and an agent that comes in by the door. The
-// business is made up, with a scene filmed and finished, ads that run and a hundred ads of others with their pictures.
+// person, the one that comes in the folder of the work, run on the computer that has that OpenAdStudio, and an agent that
+// comes in by the door. The business is made up, with a scene filmed and finished, ads that run and a hundred ads of others
+// with their pictures.
 import assert from 'node:assert/strict';
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import http from 'node:http';
@@ -12,7 +13,8 @@ import { after, before, describe, test } from 'node:test';
 import { startServices, visitor } from '../scripts/fake-services.mjs';
 import { OLDER, PAST, film, holds, picture, onTheirComputer as writeComputer } from './fixtures/web-bring/computer.mjs';
 import { put } from './fixtures/web-helper/business.mjs';
-import { openHelper, openServer, sha, signInAgent, until } from './fixtures/web-whole/programs.mjs';
+import { endAll, follow, terminal } from './fixtures/web-whole/folder.mjs';
+import { openServer, sha, signInAgent, until } from './fixtures/web-whole/programs.mjs';
 
 // Short: a person's process listens on a file in there, and its whole path may be of a hundred letters at most.
 const scratch = mkdtempSync(join(tmpdir(), 'oab-'));
@@ -26,6 +28,7 @@ globalThis.fetch = (to, options) => {
 const onTheirComputer = (name, options) => writeComputer(join(scratch, name), options);
 const ending = [];
 after(async () => {
+  await endAll();
   for (const end of ending.reverse()) await end();
   rmSync(scratch, { recursive: true, force: true });
 });
@@ -33,7 +36,9 @@ after(async () => {
 // ---------------------------------------------------------------- theirs on the web
 
 let services = 0;
-/** A server with Ana signed in, and her agent. `computer(home)` starts the helper on a computer whose OpenAdStudio keeps its things in `home`. */
+let computers = 0;
+const ticketIn = (said) => /, ticket ([\w-]+)\. /.exec(said)[1];
+/** A server with Ana signed in, and her agent. `computer(home)` is a computer whose OpenAdStudio keeps its things in `home`: it does what `work` said, and answers what came of it. */
 async function onTheWeb({ r2 = false, env = {} } = {}) {
   services += 1;
   const name = `w${services}`;
@@ -54,17 +59,17 @@ async function onTheWeb({ r2 = false, env = {} } = {}) {
     folder: () => server.folderOf('ana'),
     /** The folder of the business that came. */
     here: (...path) => join(server.folderOf('ana'), 'workspaces', 'slotly-example', ...path),
-    async computer(home) {
-      const helper = await openHelper({ url: server.url, folder: join(scratch, `${name}-ads`), home: join(scratch, 'home'), env: { OPENADSTUDIO_HOME: home } });
-      ending.push(() => helper.close());
-      return helper;
+    computer(home) {
+      const place = join(scratch, `ads-${(computers += 1)}`);
+      const sh = terminal({ home: join(scratch, 'home'), env: { OPENADSTUDIO_HOME: home } });
+      return async (said) => {
+        const work = await follow(said, { place, sh });
+        return { ...work.last, work };
+      };
     },
-    /** What an agent does to bring it: the ticket. */
-    async ask() {
-      const said = await agent.call('work', { what: 'bring_business' });
-      return JSON.parse(/\{"ticket":"[^"]+"\}/.exec(said)[0]).ticket;
-    },
-    /** One request of the helper, as it makes it. */
+    /** What an agent does to bring it: what it is told. */
+    ask: () => agent.call('work', { what: 'bring_business' }),
+    /** One request of the program, as it makes it. */
     async asHelper(ticket, method, path, body = null) {
       const answer = await fetch(`${server.url}${path}`, { method, headers: { 'x-openads-ticket': ticket, 'x-openads-helper': '0.3.0; macOS; ffmpeg 9.1; whisper yes; chrome yes', ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
       return { status: answer.status, body: await answer.json() };
@@ -77,19 +82,19 @@ for (const storage of ['disk', 'bucket']) {
   describe(`with the videos ${storage === 'disk' ? 'on the disk' : 'in a bucket'}`, () => {
     let web;
     let theirs;
-    let helper;
+    let bring;
     let had;
     before(async () => {
       web = await onTheWeb({ r2: storage === 'bucket' });
       theirs = await onTheirComputer(`${storage}-computer`, { account: web.account });
       had = holds(theirs.root);
-      helper = await web.computer(theirs.home);
+      bring = web.computer(theirs.home);
     });
 
     test('the business comes whole: what they paid for, their ads and what their page showed', async () => {
       // Whoever comes with nothing yet is told that it can.
       assert.match(await web.agent.call('status'), /used OpenAdStudio on this computer before, their business comes here whole, .*work \{"what":"bring_business"\}/);
-      const { text, failed } = await helper.call('begin', { ticket: await web.ask() });
+      const { text, failed } = await bring(await web.ask());
       assert.equal(failed, false, text);
       assert.match(text, /^“Slotly” is there now\. It came with 2 scenes, 1 finished video and 1 ad\./);
       assert.doesNotMatch(text, /Not brought/);
@@ -129,7 +134,7 @@ for (const storage of ['disk', 'bucket']) {
       assert.match(aside, /^default-20\d\d-/);
       assert.deepEqual(holds(join(theirs.home, 'moved', aside)), had);
       // Asked again, there is nothing here to bring, and that is said once and for all: the work does not stay open.
-      const { text, failed } = await helper.call('begin', { ticket: await web.ask() });
+      const { text, failed } = await bring(await web.ask());
       assert.ok(failed);
       assert.match(text, /^There is no OpenAdStudio with a business on this computer/);
       const { active_run: active, businesses, runs } = await web.state();
@@ -153,8 +158,7 @@ describe('what stops it', () => {
 
   test('its ads are in an ad account that is not theirs on the web', async () => {
     const { home, root } = await onTheirComputer('stranger', { account: '7999999999999999999', others: 2 });
-    const helper = await web.computer(home);
-    const { text, failed } = await helper.call('begin', { ticket: await web.ask() });
+    const { text, failed } = await web.computer(home)(await web.ask());
     assert.ok(failed);
     assert.match(text, /^“Slotly” was not brought\. Its ads are in the TikTok ad account “Slotly ads”, and the Upload-Post account they signed in with on the web does not have it/);
     assert.ok(existsSync(join(root, 'creative', 'plan.json')), 'it is where it was');
@@ -173,15 +177,13 @@ describe('what stops it', () => {
     });
     await new Promise((done) => panel.listen(0, '127.0.0.1', done));
     put(home, 'panel.json', { port: panel.address().port, pid: process.pid, token, started_at: PAST });
-    const helper = await web.computer(home);
-    const ticket = await web.ask();
-    const first = await helper.call('begin', { ticket });
+    const first = await web.computer(home)(await web.ask());
     assert.ok(first.failed);
-    assert.match(first.text, /^OpenAdStudio is open on this computer, .* stop`\. Then call begin again with the same ticket/);
+    assert.match(first.text, /^OpenAdStudio is open on this computer, .* stop` does it\. Then run begin again: what went already is not sent again\.$/);
     assert.equal((await web.state()).active_run.task, 'bring-business', 'the work waits for them');
     await nothingCame();
     await new Promise((done) => panel.close(done));
-    const then = await helper.call('begin', { ticket });
+    const then = await first.work.node('begin');
     assert.equal(then.failed, false, then.text);
     assert.ok(!existsSync(root));
     assert.deepEqual((await web.state()).businesses.map(({ id }) => id), ['slotly-example']);
@@ -192,8 +194,7 @@ describe('what stops it', () => {
     // The ads that came with it are asked for as they come, and what TikTok says is written down: that is over before this.
     await web.agent.call('status');
     const before = holds(web.here());
-    const helper = await web.computer(home);
-    const { text, failed } = await helper.call('begin', { ticket: await web.ask() });
+    const { text, failed } = await web.computer(home)(await web.ask());
     assert.ok(failed);
     assert.match(text, /^“Slotly” was not brought\. “Slotly” is on the web already, with scenes or ads of its own/);
     assert.deepEqual(holds(web.here()), before);
@@ -204,8 +205,7 @@ describe('what stops it', () => {
 test('there is no room for all of it: it says how much is too much, before anything is sent', async () => {
   const web = await onTheWeb({ env: { OPENADSTUDIO_QUOTA_GB: '0.0005' } });
   const { home, root } = await onTheirComputer('large', { account: web.account, others: 0 });
-  const helper = await web.computer(home);
-  const { text, failed } = await helper.call('begin', { ticket: await web.ask() });
+  const { text, failed } = await web.computer(home)(await web.ask());
   assert.ok(failed);
   assert.match(text, /^“Slotly” was not brought\. It has 1 MB, and that is 1 MB more than there is room for in theirs on the web\. Whoever runs OpenAdStudio on the web can give them more\./);
   assert.ok(!existsSync(web.here()));
@@ -219,12 +219,10 @@ test('one with only the words of a search on the web gives its place, and a plan
   const { home } = await onTheirComputer('older', { plan: OLDER, others: 1 });
   // Two businesses on that computer: it is asked which.
   const { root: other } = await onTheirComputer('older', { id: 'potluck-example', site: 'https://potluck.example', called: 'Potluck', plan: null, others: 0 });
-  const helper = await web.computer(home);
-  const ticket = await web.ask();
-  const which = await helper.call('begin', { ticket });
+  const which = await web.computer(home)(await web.ask());
   assert.ok(which.failed);
-  assert.match(which.text, /has 2 businesses, .*“Slotly” \(slotly\.example\), whose id is default and “Potluck” \(potluck\.example\), whose id is potluck-example\. Then call begin again with the same ticket/);
-  const { text, failed } = await helper.call('begin', { ticket, business: 'slotly.example' });
+  assert.match(which.text, /has 2 businesses, .*“Slotly” \(slotly\.example\), whose id is default and “Potluck” \(potluck\.example\), whose id is potluck-example\. Then run begin again with that id: `node openadstudio\.mjs begin <id>`\.$/);
+  const { text, failed } = await which.work.node('begin slotly.example');
   assert.equal(failed, false, text);
   assert.match(text, /Its plan was one that is cut from recordings/);
   assert.ok(existsSync(other), 'the other one is where it was');
@@ -261,7 +259,7 @@ test('one that was cut halfway is not seen, and is gone on with; stopped, nothin
   const { home, root } = await onTheirComputer('halfway', { account: web.account, others: 3 });
   const had = holds(root);
   const inputs = JSON.parse(readFileSync(join(root, 'inputs.json'), 'utf8'));
-  let ticket = await web.ask();
+  const ticket = ticketIn(await web.ask());
   const say = (path, body) => web.asHelper(ticket, 'POST', path, body);
 
   // What comes is of the business that was said, and what makes it be there comes last.
@@ -300,18 +298,16 @@ test('one that was cut halfway is not seen, and is gone on with; stopped, nothin
   await until(() => !existsSync(web.here()), 'the end of what had come');
   assert.deepEqual(holds(root), had);
 
-  // Asked for again, it comes. The helper ends halfway, and another one goes on with the same ticket.
+  // Asked for again, it comes. The program is ended halfway, and it goes on when it is run again.
   for (let n = 0; n < 9; n += 1) put(root, `creative/assets/take-${String(n).repeat(20)}.mp4`, n ? film(n, 30_000_000) : 'no film at all');
-  ticket = await web.ask();
-  const first = await web.computer(home);
-  const cut = first.call('begin', { ticket }).catch((error) => error);
+  const bringing = web.computer(home)(await web.ask());
   await until(() => existsSync(web.here('creative', 'assets')), 'the first of its films');
-  first.child.kill('SIGKILL');
-  await cut;
+  await endAll();
+  const cut = await bringing;
+  assert.ok(cut.failed);
   assert.ok(existsSync(join(root, 'inputs.json')), 'it is not put aside before all of it is there');
   assert.deepEqual((await web.state()).businesses.map(({ site }) => site), [null]);
-  const helper = await web.computer(home);
-  const { text, failed } = await helper.call('begin', { ticket });
+  const { text, failed } = await cut.work.node('begin');
   assert.equal(failed, false, text);
   assert.match(text, /\nNot brought:\n- creative\/assets\/take-0{20}\.mp4 is not an MP4, so it was left out\.\n\n/);
   assert.deepEqual((await web.state()).businesses.map(({ name }) => name), ['Slotly']);
@@ -324,7 +320,7 @@ test('what is written of it has an end, and sends the server nowhere', async () 
   const web = await onTheWeb();
   await web.ana.connectFal('ana');
   const inputs = { url: 'https://canoe.example', market: 'United States', language: 'English' };
-  const ticket = await web.ask();
+  const ticket = ticketIn(await web.ask());
   const say = async (body) => (await web.asHelper(ticket, 'POST', '/helper/send', body)).body;
   assert.equal((await say({ business: { inputs, bytes: 1, account: null } })).ok, true);
   const here = (...path) => join(web.folder(), 'workspaces', 'canoe-example', ...path);
@@ -366,23 +362,21 @@ test('asked for on the first page, it is what their agent is told to do, and the
     },
   });
   ending.push(() => page.close());
-  const helper = await web.computer((await onTheirComputer('page', { account: web.account, others: 1 })).home);
+  const bring = web.computer((await onTheirComputer('page', { account: web.account, others: 1 })).home);
   const asked = async () => {
     await page.press('Bring your business here');
     assert.match(page.words('main'), /^Your turn \| Now tell Claude Code \| Do what OpenAdStudio is waiting for \| Copy \| It will bring here the business you have in OpenAdStudio on your computer\./);
     const next = await web.agent.next();
     assert.deepEqual([next.name, next.args], ['work', { what: 'bring_business', asked: true }]);
-    const said = await web.agent.call(next.name, next.args);
-    return JSON.parse(/\{"ticket":"[^"]+"\}/.exec(said)[0]).ticket;
+    return web.agent.call(next.name, next.args);
   };
 
   // One that could not be brought never stands in the way of whoever goes on without it.
-  const other = await web.computer(join(scratch, 'an empty folder'));
-  assert.ok((await other.call('begin', { ticket: await asked() })).failed);
+  assert.ok((await web.computer(join(scratch, 'an empty folder'))(await asked())).failed);
   await page.look();
   assert.match(page.words('main'), /^Next · step 1 of 6 \| What do you sell\?/);
 
-  assert.equal((await helper.call('begin', { ticket: await asked() })).failed, false);
+  assert.equal((await bring(await asked())).failed, false);
   await page.until(() => page.gone.includes('reload'), 'the page to start again');
   await page.reload('');
   assert.match(page.words('main'), /^Slotly \| slotly\.example/);

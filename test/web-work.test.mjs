@@ -1,4 +1,4 @@
-// What the person's agent and its helper may leave on the server with the ticket of a piece of work (server/cloud/jobs.mjs):
+// What the person's agent may leave on the server with the ticket of a piece of work (server/cloud/jobs.mjs):
 // how much of it, of which scenes, and what is said of it when the work ends some other way than handed over.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -168,10 +168,10 @@ describe('what a piece of work may leave', { skip }, () => {
     assert.equal((await it.helper(ticket, 'GET', '/helper/job')).body.error, 'They stopped this on the dashboard, and nothing of it was kept.');
   });
 
-  test('a video whose words nobody could listen to is finished again when they can be heard, and then no more', async () => {
+  test('a video whose words nobody could listen to is one more to finish, last of all, and nobody is hurried about it', async () => {
     const [one, two] = kit.ids;
     const note = async () => /Note: (The captions of .+)/.exec(await it.status())?.[1] ?? null;
-    /** What the helper leaves of a finish, with the words it heard in each film, or none on a computer that hears nothing. */
+    /** What is left of a finish by the program that draws, with the words it heard in each film, or none on a computer that hears nothing. */
     const cut = async (hooks, words) => {
       const { ticket } = await it.begin({ task: 'finish-creatives' });
       const { job, films } = (await it.helper(ticket, 'GET', '/helper/job')).body;
@@ -190,8 +190,8 @@ describe('what a piece of work may leave', { skip }, () => {
     await cut([one], null);
     const { creative } = await it.state();
     assert.deepEqual([creative.to_finish, creative.unheard], [[], [one, two]]);
-    // The helper says its ffmpeg hears words: whatever kept it from listening may be over.
-    assert.match(await note(), /^The captions of “.+” and “.+” follow the script, because their computer could not listen to the film: the tool doctor of openadstudio-helper says why\. When it can, they go on the words, for nothing: work \{"what":"finish"\}/);
+    // Only a workshop of ours is told so: who cuts a film by its brief listens to it.
+    assert.equal(await note(), null);
     // One film at a time.
     await cut([one], [{ text: 'Hello', from: 0.2, to: 0.6 }]);
     await cut([two], [{ text: 'Hello', from: 0.2, to: 0.6 }]);

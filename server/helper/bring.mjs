@@ -17,7 +17,7 @@ import { Over, bringFile, sendFiles } from './client.mjs';
  * once it is there its folder here is put aside, never deleted.
  */
 
-/** The folder of the OpenAdStudio of this computer. Read as this starts: afterwards that name says where the helper works. */
+/** The folder of the OpenAdStudio of this computer. Read as this starts: afterwards that name says where the work is done. */
 const HERE = home();
 const MB = 1024 * 1024;
 /** What goes at a time: so many files, so many bytes of them, and what fits in a request once it is written as JSON. */
@@ -30,12 +30,12 @@ function chosen(all, wanted) {
   const said = String(wanted ?? '').trim().toLowerCase();
   const found = said ? all.filter(({ id, name, host }) => [id, name.toLowerCase(), host].includes(said)) : all;
   if (found.length === 1) return found[0];
-  throw new UserError(`${said ? `The OpenAdStudio of this computer has no business “${said.slice(0, 80)}”.` : `The OpenAdStudio of this computer has ${all.length} businesses, and one is brought at a time.`} Ask them which: ${listed(all.map(({ id, name, host }) => `“${name}”${host && host !== name ? ` (${host})` : ''}, whose id is ${id}`))}. Then call begin again with the same ticket and the id as “business”.`);
+  throw new UserError(`${said ? `The OpenAdStudio of this computer has no business “${said.slice(0, 80)}”.` : `The OpenAdStudio of this computer has ${all.length} businesses, and one is brought at a time.`} Ask them which: ${listed(all.map(({ id, name, host }) => `“${name}”${host && host !== name ? ` (${host})` : ''}, whose id is ${id}`))}. Then run begin again with that id: \`node openadstudio.mjs begin <id>\`.`);
 }
 
 /** With it open, whatever it did from now on would stay behind. */
 async function mustBeClosed() {
-  if (await runningPanel(HERE)) throw new UserError('OpenAdStudio is open on this computer, and what it did meanwhile would be left behind. Tell them, and once they say yes close it with `npx -y @upload-post/openadstudio stop`. Then call begin again with the same ticket: what went already is not sent again.');
+  if (await runningPanel(HERE)) throw new UserError('OpenAdStudio is open on this computer, and what it did meanwhile would be left behind. Tell them, and once they say yes close it: `openadstudio stop` does it. Then run begin again: what went already is not sent again.');
 }
 
 /** A list in the groups that go at once: no more than `count` of them, nor of what `size` says of all of them together. */
@@ -58,7 +58,7 @@ function groups(list, { count, most, size }) {
  * this computer would. Where fal keeps them does not go to the web (brought.mjs asWritten): left behind, one would be paid
  * for twice. When one cannot be brought that is said before anything moves, and nothing does.
  */
-async function bringFilms(one, { emit, signal }) {
+async function bringFilms(one, { emit, signal, wanted }) {
   const failed = [];
   for (const { hook, url, file } of filmsAtFal(one)) {
     emit(`Bringing the film of “${hook}”, which is paid for and still at fal.`);
@@ -75,7 +75,7 @@ async function bringFilms(one, { emit, signal }) {
       rmSync(part, { force: true });
     }
   }
-  if (failed.length) throw new UserError(`“${one.name}” was not brought, and nothing of it has left this computer. ${failed.length === 1 ? 'A film of it is' : 'Films of it are'} paid for and still at fal, and could not be brought here first: ${listed(failed)}. Call begin again with the same ticket in a while. If it goes on, tell them: without ${failed.length === 1 ? 'it' : 'them'} the business can go all the same, and on the web ${failed.length === 1 ? 'that scene has' : 'those scenes have'} to be filmed, and paid for, again. Only if they say so, begin with the same ticket and "without_films": true.`);
+  if (failed.length) throw new UserError(`“${one.name}” was not brought, and nothing of it has left this computer. ${failed.length === 1 ? 'A film of it is' : 'Films of it are'} paid for and still at fal, and could not be brought here first: ${listed(failed)}. Run begin again in a while. If it goes on, tell them: without ${failed.length === 1 ? 'it' : 'them'} the business can go all the same, and on the web ${failed.length === 1 ? 'that scene has' : 'those scenes have'} to be filmed, and paid for, again. Only if they say so: \`node openadstudio.mjs begin ${wanted ? `${wanted} ` : ''}--without-films\`.`);
 }
 
 /** Puts the folder of a business that is on the web now out of the way of the OpenAdStudio of this computer. Answers where it is. */
@@ -92,11 +92,11 @@ export async function bringBusiness({ client, emit, signal }, { business: wanted
     // Nothing the agent does here changes that, so the work ends: left open, their page would say for half an hour that it goes on.
     const why = `There is no OpenAdStudio with a business on this computer: ${HERE} has none.`;
     await client.send({ failed: why, done: true }, { signal });
-    throw new Over(`${why} If it is on another computer, their agent there can bring it. If they keep it in another folder, openadstudio-helper is told so with OPENADSTUDIO_HOME. Else call status of openadstudio-web and begin with the address of their website.`);
+    throw new Over(`${why} If it is on another computer, their agent there can bring it. If they keep it in another folder, call work of openadstudio-web again and run begin with OPENADSTUDIO_HOME set to it. Else call status of openadstudio-web and begin with the address of their website.`);
   }
   const one = chosen(all, wanted);
   await mustBeClosed();
-  if (!withoutFilms) await bringFilms(one, { emit, signal });
+  if (!withoutFilms) await bringFilms(one, { emit, signal, wanted });
   const parts = partsOf(one, { most: SENT.most, text: AT_ONCE.text });
   const texts = Object.entries(parts.texts);
   const bytes = parts.files.reduce((sum, file) => sum + file.bytes, 0);

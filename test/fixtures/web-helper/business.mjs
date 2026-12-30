@@ -79,6 +79,7 @@ export async function cutByHand(dir, { ffmpeg, from = 0, to = 6, end = 2, how = 
     '-filter_complex', `[0:v]trim=${from}:${to},setpts=PTS-STARTPTS,scale=${size}:flags=lanczos,setsar=1,format=yuv420p[a];[1:v]setsar=1,format=yuv420p[b];[0:a]atrim=${from}:${to},asetpts=PTS-STARTPTS[c];[a][c][b][2:a]concat=n=2:v=1:a=1[v][s];[s]loudnorm=I=-14:TP=-1.5,aresample=48000[l]`,
     '-map', '[v]', '-map', '[l]', '-r', '24', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ac', '2', ...(indexed ? ['-movflags', '+faststart'] : []), '-y', join(dir, 'video.mp4'),
   ]);
+  await ffmpeg(['-ss', '1', '-i', join(dir, 'video.mp4'), '-frames:v', '1', '-update', '1', '-y', join(dir, 'cover.jpg')]);
   writeFileSync(join(dir, 'cut.json'), JSON.stringify({ pieces: [{ at: 0, from, to }], how, ...change }));
   return long + end;
 }

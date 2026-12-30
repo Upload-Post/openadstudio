@@ -2,9 +2,9 @@
 // browser in the place of theirs, and ended with Ctrl+C.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { after, test } from 'node:test';
 
 import { visitor } from '../scripts/fake-services.mjs';
@@ -18,19 +18,20 @@ process.env.OPENADSTUDIO_HOME = join(scratch, 'nobody');
 const running = [];
 after(async () => {
   await Promise.all(running.map(({ child, over }) => (child.kill('SIGINT'), over)));
-  rmSync(scratch, { recursive: true, force: true });
+  for (const folder of [scratch, ...running.map(({ temporary }) => temporary).filter(Boolean)]) rmSync(folder, { recursive: true, force: true });
 });
 
-/** The command. `url`: the address it leaves; `its`: the folder where it keeps what it makes. */
+/** The command. `url`: the address it leaves; `its`: the folder where it keeps what it makes, in a temporary folder of its own to be found by. */
 async function tryIt(args = []) {
-  const child = spawn(process.execPath, [join(ROOT, 'scripts', 'try-web.mjs'), ...args], { env: { PATH: process.env.PATH, HOME: join(scratch, 'home'), ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}) }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const temporary = mkdtempSync(join(tmpdir(), 'oaz-'));
+  const child = spawn(process.execPath, [join(ROOT, 'scripts', 'try-web.mjs'), ...args], { env: { PATH: process.env.PATH, HOME: join(scratch, 'home'), TMPDIR: temporary }, stdio: ['ignore', 'pipe', 'pipe'] });
   let said = '';
   for (const stream of [child.stdout, child.stderr]) stream.setEncoding('utf8').on('data', (text) => (said += text));
   const over = new Promise((done) => child.once('close', (code) => done(code)));
-  running.push({ child, over });
+  running.push({ child, over, temporary });
   await until(() => said.includes('Ctrl+C ends it') || child.exitCode !== null, 'the address to open');
-  const home = /OPENADSTUDIO_HOME=(\S+)/.exec(said)?.[1];
-  return { child, over, its: home && dirname(home), said: () => said, url: /\n {2}(http:\/\/127\.0\.0\.1:\d+)\n/.exec(said)?.[1] };
+  const its = readdirSync(temporary).find((name) => name.startsWith('oat-'));
+  return { child, over, its: its && join(temporary, its), said: () => said, url: /\n {2}(http:\/\/127\.0\.0\.1:\d+)\n/.exec(said)?.[1] };
 }
 
 test('it leaves an address: signed out, one click signs in, and Ctrl+C takes all of it away and nothing else', async () => {

@@ -231,19 +231,19 @@ export function doctorText(here, commands = commandsFor({ platform: here.platfor
   if (here.node.ok) ready.push(`- Node ${here.node.version}.`);
   else lack(`Node 20 or newer (this is ${here.node.version})`, 'Without it nothing here works.', commands.node, true);
 
-  const without = 'Without it no scene can be drawn, drafted or finished on this computer. Research, results and approving on the dashboard go on as always.';
+  const without = 'Without it no scene can be drawn and no film cut on this computer. Research, results and approving on the dashboard go on as always.';
   if (here.ffmpeg?.ok) ready.push(`- ffmpeg ${here.ffmpeg.version ?? ''} at ${here.ffmpeg.file}: it draws, writes captions and cuts.`);
   else if (here.ffmpeg) lack(`An ffmpeg that can do it: the one at ${here.ffmpeg.file} has no ${here.ffmpeg.lacks.join(', no ')}`, without, commands.ffmpeg, true);
   else lack('ffmpeg', without, commands.ffmpeg, true);
 
-  const unheard = 'Without it captions follow the times of the script and the sound of the film, and may come a little before or after the word.';
-  if (here.hears && here.model) ready.push('- The listener: captions come on the word that is said.');
+  const unheard = "Without it nobody writes down what is said in a competitor's video, when a scene is made like it.";
+  if (here.hears && here.model) ready.push("- The listener: it writes down what is said in a competitor's video.");
   else if (here.hears && here.tried?.why) lack(`The file of the listener (${LISTENER_FILE}). It could not be brought the last time, on ${String(here.tried.at).slice(0, 10)}: ${String(here.tried.why).replace(/\.$/, '')}`, unheard, { do: `download ${LISTENER.url} in a browser and put it at ${join(listenerDir(), LISTENER.file)}.`, note: 'It is also tried again by itself, the next time there is something to hear.' });
   else if (here.hears) ready.push(`- The listener: this ffmpeg hears words. Its file (${LISTENER_FILE}) is downloaded by itself, once, the first time there is something to hear.`);
   else if (here.ffmpeg?.ok) lack('The listener (an ffmpeg that hears words)', unheard, commands.listener);
 
-  if (here.chrome) ready.push(`- A browser for the product's cards, at ${here.chrome}.`);
-  else lack('Google Chrome', "Without it the product's cards come plain, with no animation, and a competitor's video is not brought by itself.", commands.chrome);
+  if (here.chrome) ready.push(`- A browser for the cards of the free drafts, at ${here.chrome}.`);
+  else lack('Google Chrome', "Without it the product's cards are plain in the free drafts, and a competitor's video is not brought by itself.", commands.chrome);
 
   if (here.voices) ready.push("- Voices for the free drafts: this Mac's own.");
   if (here.proxy?.used) ready.push(`- The proxy of this network, as ${here.proxy.name} says it: what is asked of OpenAdStudio goes through it.`);
@@ -252,10 +252,10 @@ export function doctorText(here, commands = commandsFor({ platform: here.platfor
 
   const must = missing.some((line) => line.includes('\n  Needed'));
   return [
-    `OpenAdStudio' helper ${here.version} on ${here.system} (${here.arch === 'arm64' ? 'ARM' : here.arch}).`,
+    `What draws here, of OpenAdStudio ${here.version}, on ${here.system} (${here.arch === 'arm64' ? 'ARM' : here.arch}).`,
     ready.length ? `\nReady:\n${ready.join('\n')}` : '',
     missing.length ? `\nMissing:\n${missing.join('\n')}` : '\nNothing is missing.',
     said,
-    missing.length ? `\n${must ? 'Tell them what is needed and what for' : 'Everything needed is here. Tell them what they could add and what for'}, and run a command only once they say yes. Then call doctor again.` : '',
+    missing.length ? `\n${must ? 'Tell them what is needed and what for' : 'Everything needed is here. Tell them what they could add and what for'}, and run a command only once they say yes. Then run doctor again.` : '',
   ].filter(Boolean).join('\n').replace(/\n{3,}/g, '\n\n');
 }

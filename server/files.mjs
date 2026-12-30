@@ -12,7 +12,7 @@
 // while another takes its place. Every path is held to the person's own folder and every key to their own prefix, here and
 // nowhere else: a note that names anything else is as if it were not there.
 //
-// What the helper sends comes through a signed address, straight to the bucket or to the gateway, and waits in
+// What is drawn on somebody's computer comes through a signed address, straight to the bucket or to the gateway, and waits in
 // `uploads/<run>/` until `takeUpload` has looked at it.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, closeSync, createReadStream, createWriteStream, existsSync, lstatSync, openSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
@@ -39,7 +39,7 @@ function person() {
 
 const TYPES = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' };
 const typeOf = (file) => TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream';
-/** What the helper may send. */
+/** What may be sent. */
 export const SENT = { types: ['video/mp4', 'image/jpeg', 'image/png', 'image/webp'], most: 200 * 1024 * 1024 };
 const HASH = /^[0-9a-f]{64}$/;
 const NOTE = '.kept.json';
@@ -295,6 +295,24 @@ export async function dropFolder(dir) {
   removeAll(dir);
 }
 
+/** The first bytes of a file that is kept, wherever it is, or null when it is not there. */
+export async function firstOf(file) {
+  const there = kept(file);
+  if (!there) return null;
+  if (there.where === 'disk') return headOf(file);
+  const { stream } = await theBucket().get(noteOf(file).key, { from: 0, to: Math.min(FIRST, there.bytes) - 1 }).catch(told);
+  return wholeOf(stream);
+}
+
+/** What is kept at `file`, as a stream: `{ stream, bytes }`. For whoever sends it on without keeping it (cloud/folder.mjs). */
+export async function streamOf(file, { signal = null } = {}) {
+  const there = kept(file);
+  if (!there) throw new UserError('That file is not there any more.');
+  if (there.where === 'disk') return { stream: createReadStream(file, signal ? { signal } : {}), bytes: there.bytes };
+  const { stream } = await theBucket().get(noteOf(file).key, { signal }).catch(told);
+  return { stream, bytes: there.bytes };
+}
+
 /** The first bytes of a file of this disk, to see what it is. */
 export function headOf(file, bytes = FIRST) {
   const buffer = Buffer.alloc(Math.min(bytes, statSync(file).size));
@@ -503,7 +521,7 @@ export async function serveSigned(req, res, text, { keyOf, folderOf }) {
   }
 }
 
-// ---------------------------------------------------------------- what the helper sends
+// ---------------------------------------------------------------- what is sent from somebody's computer
 
 const ANNOUNCED = '.json';
 /**
@@ -555,7 +573,7 @@ const announced = () =>
   );
 
 /**
- * Where the helper is to send a file that will take the place of `file`: `{ upload, method, url, headers, ends }`.
+ * Where to send a file that will take the place of `file`: `{ upload, method, url, headers, ends }`.
  * Whoever has the address can send that one, of that size and type, and no other.
  */
 export async function uploadFor(file, { bytes, type, sha256, run }) {
@@ -575,6 +593,28 @@ export async function uploadFor(file, { bytes, type, sha256, run }) {
   writeJson(join(home(), `${place}${ANNOUNCED}`), { file: path, bytes, type, sha256, key, ends: new Date(ends).toISOString() });
   const url = bucket ? bucket.writeLink(key, { seconds: UPLOAD_SECONDS, type, bytes }) : signedAddress({ f: place, m: 'PUT', e: ends, b: bytes, t: type, h: sha256 });
   return { upload: `${run}.${id}`, method: 'PUT', url, headers: { 'content-type': type, 'content-length': String(bytes) }, ends: new Date(ends).toISOString() };
+}
+
+/**
+ * Takes a file that comes in the body of a request, for `file`, as if it had been announced and sent to its address: whoever
+ * sends it with one plain line says neither its size nor its hash. Answers what `uploadFor` calls `upload`, for `holdUpload`.
+ * `look(first, { bytes })` throws when it is not what it has to be: nothing of it is left then.
+ */
+export async function uploadHere(file, stream, { type = typeOf(file), run, look = null, most = SENT.most, signal = null } = {}) {
+  const part = passing(basename(file));
+  try {
+    const { bytes, sha256 } = await writeDown(stream, part, { most, tooBig: `A file of up to ${Math.round(most / 1024 / 1024)} MB can be sent.`, signal });
+    if (!bytes) throw new UserError(`${basename(file)} came empty.`);
+    await look?.(headOf(part, FIRST), { bytes, type, sha256 });
+    const { upload } = await uploadFor(file, { bytes, type, sha256, run });
+    const place = join(home(), 'uploads', ...upload.split('.'));
+    const { key } = readJson(`${place}${ANNOUNCED}`);
+    if (key) await theBucket().put(key, () => createReadStream(part), { type, bytes, sha256, signal }).catch(told);
+    else moveFile(part, place);
+    return { upload, bytes, sha256 };
+  } finally {
+    discard(part);
+  }
 }
 
 const NOT_IT = 'What arrived is not what was announced. Send it again.';

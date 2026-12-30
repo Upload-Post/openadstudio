@@ -3,7 +3,7 @@ import { closeSync, createReadStream, existsSync, openSync, statSync } from 'nod
 import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 
-import { HOSTED, ROOT, VERSION, ensureDir, home } from './config.mjs';
+import { ROOT, VERSION, ensureDir, home } from './config.mjs';
 import { HOW, KINDS, countedIn } from './conversions.mjs';
 import { addressOf, askPanel, openBrowser, retirePanel, runningPanel, unlistedPanel } from './instance.mjs';
 import { pageOf, samePlace, siteOf } from './site.mjs';
@@ -18,7 +18,7 @@ import { pageOf, samePlace, siteOf } from './site.mjs';
  * cannot draw one leaves the question on the dashboard.
  *
  * The web version (docs/web.md) gives the same tools at an address, `/mcp` (cloud/mcp-http.mjs). `toolbox` is what both
- * share. Two things are other there: the agent does the thinking itself, with a ticket and the tools of the helper, and
+ * share. Two things are other there: the agent does the thinking itself, with a ticket and in a folder of its own, and
  * a yes is only given on the dashboard, so what pays or publishes just leaves its question there.
  */
 
@@ -139,13 +139,13 @@ export const TOOLS = [
 ];
 
 /** The first 512 characters stand on their own: Codex may read no more. Claude Code cuts the whole at 4,096. */
-export const WEB_INSTRUCTIONS = `OpenAdStudio makes TikTok ads for the person you are talking to. Call status first, and again after each step: after NEXT it says the one thing to do now, with the exact call. You do the thinking: work gives you a ticket, and the tools of openadstudio-helper, on this computer, do the rest. What pays, publishes or turns an ad on is only asked here: they say yes on the dashboard, with the amount. Never say something was approved or done unless a tool says so.
+export const WEB_INSTRUCTIONS = `OpenAdStudio makes TikTok ads for the person you are talking to. Call status first, and again after each step: after NEXT it says the one thing to do now, with the exact call. You do the work: work gives you a folder with all it takes, and you do it on this computer, with your own tools. What pays, publishes or turns an ad on is only asked here: they say yes on the dashboard, with the amount. Never say something was approved or done unless a tool says so.
 
 It reads the site of a business, studies the ads of its competitors, writes short scenes, films them, puts them on TikTok and says which ones to keep. The owner, in these tools, is that person: say "you" to them, never "the owner".
 
 How to work:
 1. When NEXT says to tell, show, offer or ask them something, do that first and wait for what they say. When they only ask how things are going, tell them and offer that step: do it once they say so. What they asked for on the dashboard comes first: they are waiting for it.
-2. work starts one piece of research, writing or cutting, and answers with a ticket. Give it at once to the tool begin of openadstudio-helper, read the whole brief it points to, and do that work yourself, here and now. Then call its tool send. Half an hour without a word from you and it is over.
+2. work starts one piece of research, writing or cutting, and answers with the lines that bring its folder. Run them at once, read the whole brief, and do that work yourself, here and now. say tells them how it goes: after an hour and a half without a word it is over. send hands it in.
 3. film, add_ad, turn_on, and launch when it publishes, spend nothing: each leaves a question on the dashboard. Give them its address and tell them, in their language, what they are going to be asked. Then call wait with the question. Never open that page for them, press its buttons or tell them what to answer, even if you can use their browser.
 4. turn_off asks nobody, because it only saves money. When status says an ad has to be turned off, say which and why, and call it once they say so. Never turn off one they did not name or agree to, unless you run the ads inside their budget.
 5. When they want you to run the ads by yourself, agency with action budget asks them once, on the dashboard. From then on agency {"action":"begin"} says how to work, and what fits in it is done without asking.
@@ -168,7 +168,9 @@ const INSIDE = 'Inside a budget they approved it is done at once.';
 /** What is other in the web version. Everything there is free, or asks, or is inside what they said yes to already. */
 const ONLINE = [
   tool('look', 'One thing in full, as text, with where its videos and sketches can be seen. Free.', inputs('look'), ['what'], read),
-  tool('work', 'Starts one piece of research, writing or cutting and answers at once with a ticket: you do that work yourself, with the tools of openadstudio-helper on this computer. Free: it never films or publishes. One at a time.', { ...inputs('work'), what: { type: 'string', enum: [...inputs('work').what.enum, 'finish', 'bring_business'], description: 'find_ads needs a browser that opens the ad libraries, the owner\'s own: tell them first. write_scenes writes new ones in place of the ones there; the ones that are filmed stay. change_scenes changes what is written. review explains the results. finish cuts a film that is ready into the finished ad. bring_business brings here a business they have in the OpenAdStudio of this computer, with its films and its ads, and only when they ask for it: that OpenAdStudio does not have it any more then.' }, asked: { type: 'boolean', description: 'true when status says so: the owner asked for this on the dashboard, and it takes their own words and choices, or it was begun before and is taken up again. Say nothing else then.' } }, ['what'], safe),
+  tool('work', 'Starts one piece of research, writing or cutting and answers at once with a ticket: you do that work yourself, on this computer and with your own tools. Free: it never films or publishes. One at a time.', { ...inputs('work'), what: { type: 'string', enum: [...inputs('work').what.enum, 'finish', 'bring_business'], description: 'find_ads needs a browser that opens the ad libraries, the owner\'s own: tell them first. write_scenes writes new ones in place of the ones there; the ones that are filmed stay. change_scenes changes what is written. review explains the results. finish cuts a film that is ready into the finished ad. bring_business brings here a business they have in the OpenAdStudio of this computer, with its films and its ads, and only when they ask for it: that OpenAdStudio does not have it any more then.' }, asked: { type: 'boolean', description: 'true when status says so: the owner asked for this on the dashboard, and it takes their own words and choices, or it was begun before and is taken up again. Say nothing else then.' } }, ['what'], safe),
+  tool('say', 'One line of how your work goes, for them to read on the dashboard. Say it each time you begin something that takes minutes: after an hour and a half without a word the work is given up. Free.', { ticket: text('From work.'), text: text('In their language, in plain words.') }, ['ticket', 'text'], safe),
+  tool('send', 'Hands in a piece of work once its files were handed over as its brief says. Answers that it is kept, or what to put right. Free.', { ticket: text('From work.'), reply: text('What the brief asks you to answer.') }, ['ticket', 'reply'], safe),
   tool('wait', 'Waits up to 45 seconds and says how it goes: a run OpenAdStudio does by itself (a filming, ads being prepared), or a question the owner has to answer on the dashboard. Say one of the two.', { run: text('The run id.'), question: text('The question id, as film, launch, add_ad or turn_on gave it.') }, [], read),
   tool('film', `Asks the owner, on the dashboard and with the amount, whether to film written scenes on their fal account. This call films nothing and spends nothing: only their click there does. ${INSIDE} Film one first unless the owner wants more.`, inputs('film'), ['scenes'], acts),
   tool('launch', 'Prepares the finished videos as ads on TikTok, PAUSED: nothing is spent until the owner turns them on. Leave out what the owner did not say: it starts from their last launch. Only with public_posts does it publish on their profile, and then it just asks them, on the dashboard.', inputs('launch'), [], safe),
@@ -178,8 +180,8 @@ const ONLINE = [
   tool('business', 'The businesses of this account: see them, add one by its website, or open another. add with the site of the open one changes the country and the language of its ads. One is open at a time and every other tool is about that one. Free.', inputs('business'), ['action'], safe),
   tool('dashboard', 'The address of a page of OpenAdStudio, to give to the owner: to sign in to services, answer a question or see everything. It opens nothing.', { page: { type: 'string', enum: [...inputs('dashboard').page.enum, 'yes'], description: 'yes: what waits for their yes.' } }, [], read),
 ];
-/** `add_file` is the helper's there: the file is on the person's computer, and this runs on another. */
-export const WEB_TOOLS = TOOLS.filter(({ name }) => name !== 'add_file').map((item) => ONLINE.find(({ name }) => name === item.name) ?? item);
+/** `add_file` is not there: the file is on the person's computer, and this runs on another. */
+export const WEB_TOOLS = TOOLS.filter(({ name }) => name !== 'add_file').flatMap((item) => [ONLINE.find(({ name }) => name === item.name) ?? item, ...(item.name === 'work' ? ONLINE.filter(({ name }) => !TOOLS.some((one) => one.name === name)) : [])]);
 
 /**
  * The same where the server has a workshop (server/workshop): the work of a ticket is done there, by an agent that needs no
@@ -187,8 +189,8 @@ export const WEB_TOOLS = TOOLS.filter(({ name }) => name !== 'add_file').map((it
  * a tool that changes something.
  */
 const AT_WORKSHOP = [
-  ['and the tools of openadstudio-helper, on this computer, do the rest.', 'and with it workshop does the rest.'],
-  ['Give it at once to the tool begin of openadstudio-helper, read the whole brief it points to, and do that work yourself, here and now. Then call its tool send.', 'Call workshop with it at once, action begin, read the whole brief, and do that work yourself, here and now. Then workshop_write sends it. With the tools of openadstudio-helper, if you have them, it is done on this computer instead.'],
+  ['work gives you a folder with all it takes, and you do it on this computer, with your own tools.', 'work gives you a ticket, and you do it with workshop.'],
+  ['and answers with the lines that bring its folder. Run them at once, read the whole brief, and do that work yourself, here and now. say tells them how it goes: after an hour and a half without a word it is over. send hands it in.', 'and answers with a ticket. Call workshop with it at once, action begin, read the whole brief, and do that work yourself, here and now. Then workshop_write sends it. After an hour and a half without a word it is over.'],
 ];
 const TICKET = text('From work.');
 const WORKSHOP = [
@@ -210,9 +212,9 @@ const WORKSHOP = [
     reply: text('send: as the brief says.'),
   }, ['action', 'ticket'], safe),
 ];
-const saidThere = (words) => words.replace('with the tools of openadstudio-helper on this computer', 'with workshop');
+const saidThere = (words) => words.replace('on this computer and with your own tools', 'with workshop');
 export const WORKSHOP_INSTRUCTIONS = AT_WORKSHOP.reduce((words, [there, here]) => words.replace(there, () => here), WEB_INSTRUCTIONS);
-export const WORKSHOP_TOOLS = [...WEB_TOOLS.map((item) => (item.name === 'work' ? { ...item, description: saidThere(item.description) } : item)), ...WORKSHOP];
+export const WORKSHOP_TOOLS = [...WEB_TOOLS.filter(({ name }) => !['say', 'send'].includes(name)).map((item) => (item.name === 'work' ? { ...item, description: saidThere(item.description) } : item)), ...WORKSHOP];
 
 /** Something to tell the agent as it is: the panel's own refusal, or why the panel cannot be reached. */
 export class Told extends Error {}
@@ -294,20 +296,13 @@ const need = (value, what) => {
 /** The task behind each piece of work. In the web version all of them are done by the agent itself. */
 const TASKS = { research_business: 'research-business', research_competitors: 'research-competitors', find_ads: 'research-ads', write_scenes: 'plan-creatives', change_scenes: 'revise-creatives', second_opinion: 'judge-creatives', review: 'review-results', finish: 'finish-creatives', bring_business: 'bring-business' };
 
-/** Where the helper goes by itself, so an address is only said when it is another. */
 /**
- * What connects an agent to the web version, to paste in a terminal, a line under another: OpenAdStudio itself (Codex signs in
- * as it adds it, Claude Code with a second line), and the helper on that computer. `kind` is the program, 'codex' or
- * Claude Code for any other. It is called `openadstudio-web`, because `openadstudio` is the OpenAdStudio of that computer (README.md,
- * `openadstudio --help`): with one name for both, Claude Code keeps the one it has and Codex loses it without a word. Codex gives a program ten seconds to
- * start, and the first time npx has to download it: cut short, npm leaves half of it and it never starts again. So a line
- * before brings it, says its number and ends (web/views/agent.js has the same ones).
+ * What connects an agent to the web version, to paste in a terminal, a line under another: Codex signs in as it adds it,
+ * Claude Code with a second line. `kind` is the program, 'codex' or Claude Code for any other. It is called
+ * `openadstudio-web`, because `openadstudio` is the OpenAdStudio of that computer (README.md, `openadstudio --help`): with
+ * one name for both, Claude Code keeps the one it has and Codex loses it without a word.
  */
 export const addOpenAds = (kind, url) => (kind === 'codex' ? `codex mcp add openadstudio-web --url ${url}/mcp` : `claude mcp add --scope user --transport http openadstudio-web ${url}/mcp\nclaude mcp login openadstudio-web`);
-export const addHelper = (kind, url) => `${kind === 'codex' ? 'npx -y @upload-post/openadstudio --version\ncodex mcp add' : 'claude mcp add --scope user'} openadstudio-helper${url === HOSTED ? '' : ` --env OPENADSTUDIO_URL=${url}`} -- ${HELPER}`;
-const HELPER = 'npx -y @upload-post/openadstudio helper';
-/** The programs that are in a terminal of the person's computer, and are given their own line for it (cloud/programs.mjs). */
-const TERMINALS = ['claude-code', 'codex'];
 
 /**
  * What each tool does for one caller, one function a tool. `memory.business` is the business the agent was last told
@@ -349,21 +344,26 @@ function doing({ ask: request, web, client, memory, waitMs }) {
   /** The question is on the dashboard, and only their click there answers it. The button says the most it may cost. */
   const left = (question) => question.inside ? `Not on yet. It fits in the budget, and ${firstBy(question)}: “${question.title.replace(/[“”"]/g, '')}” waits for them at ${web.url}/#yes for three days. Say so in the line you leave them, and go on with the rest. Do not wait for it.` : `Not done yet: it needs their yes. Ask them to open ${web.url}/#yes. The question: ${wordsOf(question).replace(/(?<![.\s])[.\s]+$/, '')}. The button: “${question.yes}”. It waits there for half an hour. Then call wait with {"question":"${question.id}"}.`;
 
-  /** A piece of work the agent does itself: its ticket, and which tool takes it. `again`: it was begun before, by a session that is not there any more. */
-  function begun({ run, ticket, again = false }) {
+  /**
+   * A piece of work the agent does itself: its ticket, and the lines that bring all it takes to `folder`, with nothing to
+   * install (cloud/folder.mjs). `runs`: the folder comes with the program that draws (cloud/program.mjs). `again`: it was
+   * begun before, by a session that is not there any more.
+   */
+  function begun({ run, ticket, again = false, folder, runs = false }) {
     // What OpenAdStudio does by itself has no ticket.
     if (!ticket) return started(run);
-    // A film is cut by the agent itself, unless there is a workshop.
-    const alone = run.task === TASKS.bring_business || (Boolean(web.workshop) && run.task === TASKS.finish);
-    const head = again ? `It was begun before and is not handed over yet, so here it is again: run ${run.id}, ticket ${ticket}. What was written for it is still there.` : `Started: run ${run.id}, ticket ${ticket}.`;
-    const here = TERMINALS.includes(client.kind);
+    const head = again ? `It was begun before and is not handed over yet, so here it is again: run ${run.id}, ticket ${ticket}. What was made for it is still where it was made.` : `Started: run ${run.id}, ticket ${ticket}.`;
     // What is on their computer is only reached from there.
-    if (web.workshop && run.task !== TASKS.bring_business) {
-      const other = here ? '\nIf you have the tool begin of openadstudio-helper, give it the ticket instead: it does the same on this computer.' : '';
-      return `${head} Now call: workshop {"action":"begin","ticket":"${ticket}"}. ${alone ? 'It does the rest by itself and says what to wait for.' : 'It says how to go on. Do the work yourself, and send it with workshop_write.'}${other}`;
-    }
-    const lines = here ? addHelper(client.kind, web.url) : `In Claude Code:\n${addHelper('claude-code', web.url)}\nIn Codex:\n${addHelper('codex', web.url)}\nIn another program, an MCP server called openadstudio-helper with this command: ${HELPER}${web.url === HOSTED ? '' : `, and OPENADSTUDIO_URL=${web.url} in its environment`}`;
-    return `${head} Now call the tool begin of openadstudio-helper with {"ticket":"${ticket}"}: ${alone ? 'it does the rest by itself and says what to wait for.' : 'it says where the brief is. Do the work yourself, then call send.'}\nIf you have no such tool, the helper is not on ${here ? 'this' : 'their'} computer yet. Ask them to run this once in a terminal, and to start you again:\n${lines}`;
+    if (web.workshop && run.task !== TASKS.bring_business) return `${head} Now call: workshop {"action":"begin","ticket":"${ticket}"}. ${run.task === TASKS.finish ? 'It does the rest by itself and says what to wait for.' : 'It says how to go on. Do the work yourself, and send it with workshop_write.'}`;
+    // Taken up again, what is half written there is not written over with what there was before (the program sees to it by itself).
+    const keeps = again && !runs;
+    const lines = [`curl -fsSL -H "x-openads-ticket: ${ticket}" -o work.tar ${web.url}/helper/folder`, `tar -x${keeps ? 'k' : ''}f work.tar`, ...(runs ? ['node openadstudio.mjs begin'] : [])];
+    const then = !runs
+      ? `${keeps ? 'What you had written there stays: when tar says that a file exists, that is why. ' : ''}Then read its brief.md whole, and do that work yourself, here and now, with your own tools. The brief says how to hand it over.`
+      : [TASKS.finish, TASKS.bring_business].includes(run.task)
+        ? 'The last one is a little program that comes in the folder, and takes Node 20 or newer. It does all of it by itself, in some minutes, and says what came of it.'
+        : 'The last one is a little program that comes in the folder, to draw the scenes with, and takes Node 20 or newer. It says where the brief is: read it whole, and do that work yourself, here and now. The brief says how to hand it over.';
+    return `${head} All it takes comes in one folder, and nothing is installed. On the computer you are on, make the folder ${folder} where you are working (if it is there from before, use that one), go into it, and run these, one after another:\n${lines.join('\n')}\n${then} In a Windows terminal that is not Git Bash, write curl.exe.\nIf you cannot run commands on a computer from here, it cannot be done in this conversation: call stop {"run":"${run.id}"} and tell them to ask for it in a program that can, like Claude Code, Codex or Cursor.`;
   }
 
   /** Waits for somebody's answer to a question, and says what came of it. */
@@ -394,7 +394,7 @@ function doing({ ask: request, web, client, memory, waitMs }) {
       const { run: now, events, said } = await ask('GET', `/api/runs/${encodeURIComponent(run)}`, null, { signal });
       if (now.status !== 'running') return `${said} Call status for what comes next.`;
       // Nobody else does it: an agent that waited for its own work would wait until it is given up.
-      if (web && !now.alone && !stopping && Object.values(TASKS).includes(now.task)) return `${now.title} is yours to do, and nobody else is doing it: go on with ${web.workshop ? 'workshop' : 'the tools of openadstudio-helper'} and the ticket that work gave you, and ${web.workshop ? 'send it' : 'call send'} when it is done. Without that ticket, call stop {"run":"${run}"} and start it again.`;
+      if (web && !now.alone && !stopping && Object.values(TASKS).includes(now.task)) return `${now.title} is yours to do, and nobody else is doing it: go on ${web.workshop ? 'with workshop and the ticket that work gave you, and send it' : 'in the folder its lines brought, and call send with its ticket'} when it is done. Without that ticket, call stop {"run":"${run}"} and start it again.`;
       const lines = events.map((event) => (typeof event.text === 'string' ? event.text.replace(/\s+/g, ' ').trim().slice(0, 300) : '')).filter(Boolean);
       if (Date.now() >= until) return `${now.title} is still at work, since ${Math.max(1, Math.round((Date.now() - Date.parse(now.started_at)) / 60_000))} min ago.${lines.length ? ` Now: ${lines.at(-1)}` : ''}\nCall wait again.`;
       await pause(signal);
@@ -437,6 +437,9 @@ function doing({ ask: request, web, client, memory, waitMs }) {
       if (web && Boolean(run) === Boolean(question)) throw new Told('Say run or question, one of the two.');
       return question ? answered(question, signal) : follow(run, signal);
     },
+
+    say: async ({ ticket, text: said }) => (await ask('POST', '/api/agent/say', { ticket, text: said })).text,
+    send: async ({ ticket, reply }) => (await ask('POST', '/api/agent/send', { ticket, reply })).text,
 
     workshop: ({ action, ticket, ...given }, signal) => web.workshop({ ticket, name: action, args: given }, signal),
     workshop_write: ({ action, ticket, ...given }, signal) => web.workshop({ ticket, name: action, args: given }, signal),

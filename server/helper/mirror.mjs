@@ -1,20 +1,19 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, linkSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { homedir, hostname } from 'node:os';
-import { dirname, isAbsolute, join, parse, resolve } from 'node:path';
+import { hostname } from 'node:os';
+import { dirname, join } from 'node:path';
 
 import { readJson, writeJson } from '../config.mjs';
 import { UserError, keptByWindows, normalizeInputs } from '../workspace.mjs';
 import { hashOf, settle } from './client.mjs';
 
 /**
- * The folder the work is done in, on the person's computer: a copy of their business as it is kept on the web, with the
- * names it has always had, so the brief reads as it always did and the code that draws and cuts finds everything where it
- * looks for it (it is its `OPENADSTUDIO_HOME`).
+ * The folder the work is done in: a copy of the business as it is kept on the web, with the names it has always had, so the
+ * brief reads as it always did and the code that draws and cuts finds everything where it looks for it (it is its
+ * `OPENADSTUDIO_HOME`). On somebody's computer it is the one its agent brought the work to, beside the program that draws
+ * (cloud/program.mjs); in the workshop, one of its own.
  *
- *     <the agent's folder>/openadstudio/
- *       .gitignore               `*`: nothing of this goes into anybody's repository
- *       helper.json              the mark of the folder: whose it is, and of which OpenAdStudio
+ *     <the folder>/
  *       workspaces/<business>/   the business's files, and `brief.md`
  *       state/<business>.json    the piece of work that is open there, and what OpenAdStudio has of each file
  *       unsent/<run>/            what a piece of work wrote and never sent, kept when another one begins
@@ -22,8 +21,6 @@ import { hashOf, settle } from './client.mjs';
  * Only what changed is brought. Nothing outside the folder is written, whatever name a file comes with, and nothing the
  * agent wrote is written over without a copy.
  */
-
-const MARK = 'helper.json';
 
 const isFolder = (dir) => {
   try {
@@ -39,91 +36,14 @@ const look = (file) => {
     return null;
   }
 };
-const markOf = (dir) => {
-  const mark = readJson(join(dir, MARK));
-  return mark?.openadstudio === 'helper' ? mark : null;
-};
-
-// ------------------------------------------------------------------ where
-
-/**
- * The folder the agent has open, which ours goes inside of: Codex may only write there. Null when it has to be the
- * person's own `~/OpenAdStudio`: the home folder itself, the root of a disk, Windows' own folder (where a program with no
- * folder is started), or a path with a `%` in it, which ffmpeg reads as the number of a picture.
- */
-export function baseFor(folder, { env = process.env, cwd = process.cwd(), home = homedir() } = {}) {
-  if (folder && !(isAbsolute(folder) && isFolder(folder))) throw new UserError(`There is no folder “${String(folder).slice(0, 200)}”. Give the whole path of the folder you are working in, or leave it out.`);
-  let at = resolve(folder || [env.CLAUDE_PROJECT_DIR, cwd].find((dir) => dir && isAbsolute(dir) && isFolder(dir)) || home);
-  // Opened inside one of ours: that one, never one within another.
-  for (let up = at; up !== dirname(up); up = dirname(up)) {
-    if (markOf(up)) {
-      at = dirname(up);
-      break;
-    }
-  }
-  const alone = at === resolve(home) || parse(at).root === at || at.includes('%') || /^[a-z]:\\windows(\\|$)/i.test(at);
-  return alone ? null : at;
-}
-
-/** Our folder inside `base` for this person of this OpenAdStudio: the one that is theirs, else a new one beside whatever is there. */
-function claim(base, name, owner) {
-  for (let count = 1; count <= 99; count += 1) {
-    const dir = join(base, count === 1 ? name : `${name}-${count}`);
-    const there = look(dir);
-    // A file or a link of that name is somebody else's, and so is a folder with things in it that is not marked: a
-    // checkout of OpenAdStudio itself is called `openadstudio`.
-    if (there && !there.isDirectory()) continue;
-    if (!there) mkdirSync(dir, { mode: 0o700 });
-    if (!markOf(dir)) {
-      if (readdirSync(dir).some((one) => ![MARK, '.gitignore', '.DS_Store'].includes(one))) continue;
-      writeFileSync(join(dir, '.gitignore'), '*\n');
-      try {
-        writeFileSync(join(dir, MARK), `${JSON.stringify({ openadstudio: 'helper', ...owner, made_at: new Date().toISOString() }, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
-      } catch (error) {
-        // Another one marked it in this very moment: whose it is, is read below.
-        if (error.code !== 'EEXIST') throw error;
-      }
-    }
-    const mark = markOf(dir);
-    if (mark?.url === owner.url && mark.person === owner.person) return dir;
-  }
-  throw new UserError(`There are too many folders called ${name} in ${base}. Give another folder.`);
-}
-
-/** Opens (or makes) the folder for `owner` (`{ url, person }`): inside `base`, or in the home folder when that one cannot be written. */
-export function openMirror(base, owner, { home = homedir() } = {}) {
-  if (home.includes('%') && !base) throw new UserError('OpenAdStudio cannot work in a folder with a % in its path. Give it another one: begin with {"folder":"<the whole path>"}.');
-  for (const [at, name] of [...(base ? [[base, 'openadstudio']] : []), [home, 'OpenAdStudio']]) {
-    try {
-      return claim(at, name, owner);
-    } catch (error) {
-      if (!['EACCES', 'EPERM', 'EROFS', 'ENOENT'].includes(error.code)) throw error;
-    }
-  }
-  throw new UserError(`OpenAdStudio could make no folder to work in, neither in ${base ?? home} nor in the home folder. Give it one it may write in: begin with {"folder":"<the whole path>"}.`);
-}
-
 /** A ticket as it is written down here: only to know it again. */
 export const markOfTicket = (ticket) => createHash('sha256').update(String(ticket).toLowerCase()).digest('hex');
 
-/**
- * Where the work of a ticket was begun by a helper that is not here any more (the agent was started again), as
- * `{ dir, business, state }`, or null. Looks only where one is put by itself, and makes nothing.
- */
-export function findWork(base, owner, ticket, { home = homedir() } = {}) {
+/** The work of a ticket in one folder, as `{ dir, business, state }`, or null when it was not begun in it. */
+export function workIn(dir, ticket) {
   const mark = markOfTicket(ticket);
-  for (const [at, name] of [...(base ? [[base, 'openadstudio']] : []), [home, 'OpenAdStudio']]) {
-    for (let count = 1; count <= 99; count += 1) {
-      const dir = join(at, count === 1 ? name : `${name}-${count}`);
-      if (!look(dir)) break;
-      const whose = look(dir).isDirectory() ? markOf(dir) : null;
-      if (whose?.url !== owner.url || whose.person !== owner.person) continue;
-      const states = isFolder(join(dir, 'state')) ? readdirSync(join(dir, 'state')).filter((one) => /^[a-z0-9-]{1,40}\.json$/.test(one)) : [];
-      const found = states.map((one) => ({ dir, business: one.slice(0, -'.json'.length), state: readJson(join(dir, 'state', one)) })).find(({ state }) => state?.ticket === mark);
-      if (found) return found;
-    }
-  }
-  return null;
+  const states = isFolder(join(dir, 'state')) ? readdirSync(join(dir, 'state')).filter((one) => /^[a-z0-9-]{1,40}\.json$/.test(one)) : [];
+  return states.map((one) => ({ dir, business: one.slice(0, -'.json'.length), state: readJson(join(dir, 'state', one)) })).find(({ state }) => state?.ticket === mark) ?? null;
 }
 
 // ------------------------------------------------------------------ names that come from outside
@@ -141,7 +61,7 @@ export function placeIn(root, path) {
   const parts = typeof path === 'string' && path.length <= 240 ? path.split('/') : [];
   const last = parts.at(-1) ?? '';
   const fine = parts.length > 0 && parts.length <= 6 && parts.every((part) => PLAIN.test(part) && !keptByWindows(part) && !/[. ]$/.test(part)) && KIND.test(last) && !ORDERS.test(last.normalize('NFKC'));
-  if (!fine) throw new UserError('OpenAdStudio sent a file with a name that has no place here, and nothing was written. Update the helper, or tell whoever runs OpenAdStudio.');
+  if (!fine) throw new UserError('OpenAdStudio sent a file with a name that has no place here, and nothing was written. Tell whoever runs OpenAdStudio.');
   let at = root;
   for (const part of parts) {
     at = join(at, part);
@@ -178,9 +98,9 @@ function putAway(file, held) {
 }
 
 /**
- * Does `work` while nobody else works in `dir`: another agent on the same folder has a helper of its own, and two of them
- * drawing in the same files would spoil both. The one that waits says so. A helper that died leaves its lock behind: it is
- * let go when its process is gone, or nobody has touched it for a minute. `times`: for tests.
+ * Does `work` while nobody else works in `dir`: two at once drawing in the same files would spoil both, and an agent may start
+ * two commands, or two agents share a folder. The one that waits says so. One that died leaves its lock behind: it is let go
+ * when its process is gone, or nobody has touched it for a minute. `times`: for tests.
  */
 export async function withLock(dir, work, { signal = null, emit = () => {}, times = LOCK } = {}) {
   const file = join(dir, LOCK.file);
@@ -218,7 +138,7 @@ export async function withLock(dir, work, { signal = null, emit = () => {}, time
       // It went in this moment. On Windows one that is being deleted cannot be written yet, for a moment.
       if (why === 'EEXIST') continue;
       shut += times.look;
-      if (shut > times.shut) throw new UserError(`OpenAdStudio cannot write in ${dir} (${why}): something closed that folder. Look at who may write in it, or work in another one: call begin with the same ticket and {"folder":"<the whole path>"}.`);
+      if (shut > times.shut) throw new UserError(`OpenAdStudio cannot write in ${dir} (${why}): something closed that folder. Look at who may write in it, or do the work in another one: nothing is lost.`);
     }
     await new Promise((done) => setTimeout(done, times.look));
   }
@@ -250,9 +170,9 @@ const isLogo = (path) => path === 'brand.json' || path === 'footage/index.json' 
 export const hashText = (text) => createHash('sha256').update(text, 'utf8').digest('hex');
 const isText = (path) => /\.(json|md|txt)$/i.test(path);
 
-/** One business in the folder. `state` is what is known of it between two calls, also after the helper was started again. */
+/** One business in the folder. `state` is what is known of it between two commands. */
 export function mirrorOf(dir, business) {
-  if (!/^[a-z0-9-]{1,40}$/.test(business ?? '')) throw new UserError('OpenAdStudio did not say which business this is for. Update the helper, or tell whoever runs OpenAdStudio.');
+  if (!/^[a-z0-9-]{1,40}$/.test(business ?? '')) throw new UserError('OpenAdStudio did not say which business this is for. Tell whoever runs OpenAdStudio.');
   const root = join(dir, 'workspaces', business);
   const kept = join(dir, 'state', `${business}.json`);
   mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -270,8 +190,8 @@ export function mirrorOf(dir, business) {
 }
 
 /**
- * Takes away what a helper that was closed in the middle left: the profile of a browser that is not there any more, and
- * the half of a file nobody asked for again. Only what is old: another helper may be using its own.
+ * Takes away what one that was closed in the middle left: the profile of a browser that is not there any more, and the half
+ * of a file nobody asked for again. Only what is old: another one may be using its own.
  */
 export function tidy(dir, root) {
   const old = (file, hours) => Date.now() - (look(file)?.mtimeMs ?? Date.now()) > hours * 3_600_000;

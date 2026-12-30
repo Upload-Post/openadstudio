@@ -77,7 +77,7 @@ test('nothing that pays, publishes or signs in leaves this computer, even with a
 
 test('what draws and cuts may still read a public page, and only read it', async () => {
   assert.equal(await (await fetch(here)).text(), 'GET nobody');
-  const refused = (work, name) => assert.rejects(work, (error) => error instanceof UserError && /only draws and cuts/.test(error.message), name);
+  const refused = (work, name) => assert.rejects(work, (error) => error instanceof UserError && /only draws and hands over/.test(error.message), name);
   asked.length = 0;
   await refused(fetch(here, { method: 'POST' }), 'a POST');
   await refused(fetch(here, { method: 'delete' }), 'a DELETE');
