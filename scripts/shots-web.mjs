@@ -231,7 +231,7 @@ async function startPanel(seed) {
 // --------------------------------------------------------- the web version's half
 
 const AGENT = { id: 'a1', name: 'Claude Code', since: ago(4000), last: ago(1) };
-const HELPER = { seen_at: ago(1), version: '0.1.0', system: 'macOS', ffmpeg: '9.1', whisper: true, chrome: true };
+const HELPER = { seen_at: ago(1), version: '0.3.0', system: 'macOS', ffmpeg: '9.1', whisper: true, chrome: true };
 const TITLES = { 'count-results': 'Your site', 'research-business': 'Business', 'research-competitors': 'Competitors', 'research-ads': 'Winning ads', 'plan-creatives': 'Ad plan', 'revise-creatives': 'Change', 'judge-creatives': 'Second opinion', 'review-results': 'Results', 'finish-creatives': 'Finish' };
 const waits = (task, words = null, minutes = 0.2) => ({ id: 'r1', task, title: TITLES[task], words, at: ago(minutes) });
 

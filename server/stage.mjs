@@ -4,8 +4,14 @@
  * model is given: it follows the camera, the places, the poses and the times, and replaces every shape with people and
  * things that look real.
  *
+ * The brain designs all of it from the script. The kinds of thing and the garments below are only what it need not draw
+ * again: whatever else a script asks for (the foils in somebody's hair, a pumpkin, a judo belt, a dentist's chair) it
+ * makes itself out of plain shapes (`made`), stands it on the set or puts it on somebody (`wears`), and it places a body
+ * joint by joint when no pose here is the one it wants (`poses`).
+ *
  * Pure: no disk, no network, no ffmpeg. `drawStage` fills a canvas of pixels for one moment and nothing here runs what
- * the brain wrote: a stage is numbers, colours and words from the lists below, coerced by `normalizeStage`.
+ * the brain wrote: a stage is numbers, colours and words from the lists below, coerced by `normalizeStage`. That holds
+ * for what it makes too, so the drawing of anybody's agent is safe on a computer of ours.
  *
  * Metres and seconds. x goes right, y up and z towards the viewer. `turn` is in degrees: at 0 a person faces the viewer
  * (+z), at 90 the right of the picture, at -90 its left. A person's own left hand is the one at the right of the
@@ -13,7 +19,12 @@
  */
 
 /** The size and pace of the drawing: what the video model gives back, so nothing is resized on the way. */
-export const STAGE = { version: 1, width: 720, height: 1280, fps: 24, people: 4, things: 60, moves: 24, shots: 24 };
+export const STAGE = {
+  version: 1, width: 720, height: 1280, fps: 24, people: 4, things: 60, moves: 24, shots: 24,
+  // What the brain draws itself: how many things it may make, of how many parts, how many a person wears, how many poses
+  // it writes, and how many parts there may be on the set at once, copies and all: it has to be drawn 24 times a second.
+  made: 24, parts: 48, wears: 48, poses: 12, pieces: 600,
+};
 
 /** How much of the picture's height a shot shows, in metres, and where it looks. */
 const SHOTS = {
@@ -26,6 +37,8 @@ const SHOTS = {
   far: { tall: 6, part: 'body' },
 };
 export const SHOT_NAMES = Object.keys(SHOTS);
+/** How much each shows from top to bottom, in metres, as the brain is told it. */
+export const SHOT_TALL = Object.fromEntries(Object.entries(SHOTS).map(([name, { tall }]) => [name, tall]));
 /** The middle of a head sits this far above the middle of the picture, as a share of what it shows: words go below it. */
 const HEAD_UP = { face: 0.16, close: 0.12, medium: 0.17 };
 /** Under this share of the picture's height the captions and the cards are drawn: a mouth must stay above it. */
@@ -39,6 +52,16 @@ export const THING_KINDS = [
 export const MOVES = ['look', 'reach', 'take', 'show', 'put', 'glasses', 'lean', 'turn', 'walk', 'pose', 'smile', 'brows', 'nod', 'shake'];
 const HAIR = ['short', 'curly', 'long', 'bun', 'bald'];
 const HANDS = ['left', 'right'];
+
+/** The shapes the brain makes things of. */
+export const SHAPES = ['box', 'ball', 'cone', 'rod', 'tube', 'spun', 'sheet'];
+/** Where on somebody a thing it made may be worn. */
+export const WORN_ON = [
+  'head', 'neck', 'chest', 'hips', 'left-arm', 'right-arm', 'left-forearm', 'right-forearm', 'left-hand', 'right-hand',
+  'left-leg', 'right-leg', 'left-shin', 'right-shin', 'left-foot', 'right-foot',
+];
+/** What a pose of its own may place. */
+export const JOINTS = ['hip', 'chest', 'head', 'left_hand', 'right_hand', 'left_knee', 'right_knee', 'left_foot', 'right_foot'];
 
 const TAU = Math.PI * 2;
 const finite = (value) => typeof value === 'number' && Number.isFinite(value);
@@ -91,19 +114,90 @@ function normalizeMove(raw, seconds) {
     thing: name(raw.thing),
     target,
     amount: finite(raw.amount) ? clamp(raw.amount, -180, 180) : null,
+    // A step back, or aside: they go there without turning to where they go.
+    back: (kind === 'walk' && raw.back === true) || null,
   });
 }
 
-function normalizePerson(raw, seconds, taken) {
+/** How something is turned: a number is how far round it goes, as everywhere else; three are how far its top leans to the front, how far round, and how far its top leans to the left. */
+const tilt = (value) => (finite(value) ? clamp(value, -360, 360) : Array.isArray(value) && value.length === 3 && value.every(finite) ? value.map((n) => clamp(n, -360, 360)) : null);
+const count = (value, most) => (finite(value) && value >= 2 ? Math.min(most, Math.round(value)) : null);
+const outlineOf = (value, most) => (Array.isArray(value) ? value.filter((one) => Array.isArray(one) && one.length === 2 && one.every(finite)).slice(0, most).map((one) => one.map((n) => clamp(n, -60, 60))) : []);
+
+/** One shape of something the brain makes, in the axes of that thing; `null` for one that cannot be drawn. */
+function normalizePart(raw) {
+  const shape = oneOf(SHAPES, raw.shape);
+  if (!shape) return null;
+  const line = shape === 'rod' || shape === 'tube';
+  const [from, to] = line ? [spot(raw.from), spot(raw.to)] : [];
+  if (line && !(from && to)) return null;
+  const drawn = shape === 'spun' || shape === 'sheet';
+  const outline = drawn ? outlineOf(raw.outline, 32) : null;
+  if (drawn && outline.length < (shape === 'spun' ? 2 : 3)) return null;
+  const size = finite(raw.size) ? [raw.size, raw.size, raw.size] : Array.isArray(raw.size) && raw.size.length === 3 && raw.size.every(finite) ? raw.size : [0.1, 0.1, 0.1];
+  const copies = count(raw.times, 48);
+  const around = count(raw.around, 48);
+  const between = around && Array.isArray(raw.between) && raw.between.length === 2 && raw.between.every(finite) && raw.between[1] > raw.between[0] ? raw.between.map((n) => clamp(n, -360, 360)) : null;
+  return given({
+    shape,
+    at: line ? null : spot(raw.at) ?? [0, 0, 0],
+    from: line ? from : null,
+    to: line ? to : null,
+    size: line || drawn ? null : size.map((n) => clamp(Math.abs(n), 0.002, 200)),
+    outline: shape === 'spun' ? outline.map(([wide, high]) => [Math.abs(wide), high]) : outline,
+    thick: line ? number(raw.thick, 0.02, 0.001, 3) : shape === 'sheet' ? number(raw.thick, 0.01, 0.001, 3) : null,
+    deep: shape === 'spun' ? number(raw.deep, null, 0.05, 4) : null,
+    arc: shape === 'spun' && Array.isArray(raw.arc) && raw.arc.length === 2 && raw.arc.every(finite) && raw.arc[1] > raw.arc[0] ? raw.arc.map((n) => clamp(n, -360, 360)) : null,
+    turn: line ? null : tilt(raw.turn),
+    color: colour(raw.color, '#8FA1AB'),
+    glow: raw.glow === true || null,
+    mirror: raw.mirror === true || null,
+    around,
+    between,
+    times: copies,
+    step: copies ? spot(raw.step) ?? [0.1, 0, 0] : null,
+  });
+}
+
+/** By name, what `one` makes of each entry of an object the brain wrote; never a name of the language itself. */
+function named(raw, most, one) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  return Object.fromEntries(Object.entries(raw).slice(0, most).map(([key, value]) => [name(key), one(value)]).filter(([key, value]) => key && value));
+}
+
+const normalizeMade = (raw) => named(raw, STAGE.made, (value) => {
+  const parts = list(Array.isArray(value) ? value : value?.parts, STAGE.parts).map(normalizePart).filter(Boolean);
+  return parts.length ? parts : null;
+});
+
+const normalizePoses = (raw) => named(raw, STAGE.poses, (value) => {
+  const joints = given(Object.fromEntries(JOINTS.map((joint) => [joint, spot(value?.[joint], 3)])));
+  return Object.keys(joints).length ? joints : null;
+});
+
+/** How many shapes something made comes to, its copies counted; an outline of many corners takes as long to draw as a few of the others. */
+const weightOf = (parts) => parts.reduce((sum, part) => sum + (part.around ?? 1) * (part.times ?? 1) * (part.mirror ? 2 : 1) * Math.max(1, Math.ceil((part.outline?.length ?? 0) / 10)), 0);
+
+function normalizeWorn(raw, seconds, made) {
+  const what = name(raw.made);
+  const on = oneOf(WORN_ON, raw.on);
+  if (!what || !on || !Object.hasOwn(made, what)) return null;
+  return given({ made: what, on, at: spot(raw.at, 3), turn: tilt(raw.turn), size: number(raw.size, null, 0.05, 20), show: window(raw.show, seconds) });
+}
+
+function normalizePerson(raw, seconds, taken, { made, poses }) {
   const id = name(raw.id);
   if (!id || taken.has(id)) return null;
   taken.add(id);
+  const wears = list(raw.wears, STAGE.wears).map((one) => normalizeWorn(one, seconds, made)).filter(Boolean);
   return given({
     id,
     at: spot(raw.at) ?? [0, 0, 0],
     turn: number(raw.turn, 0, -360, 360),
-    pose: oneOf(POSES, raw.pose, 'stand'),
+    pose: oneOf(POSES, raw.pose) ?? (typeof raw.pose === 'string' && Object.hasOwn(poses, raw.pose.trim()) ? raw.pose.trim() : 'stand'),
     seat: number(raw.seat, null, 0.1, 1.2),
+    tall: number(raw.tall, null, 0.9, 2.3),
+    wide: number(raw.wide, null, 0.6, 1.8),
     skin: colour(raw.skin, '#D38C60'),
     hair: oneOf(HAIR, raw.hair, 'short'),
     hair_color: colour(raw.hair_color, '#50342E'),
@@ -116,6 +210,7 @@ function normalizePerson(raw, seconds, taken) {
     hat: colour(raw.hat, null),
     glasses: oneOf(['eyes', 'head'], raw.glasses),
     show: window(raw.show, seconds),
+    wears: wears.length ? wears : null,
     moves: list(raw.moves, STAGE.moves).map((move) => normalizeMove(move, seconds)).filter(Boolean).sort((a, b) => a.from - b.from),
   });
 }
@@ -124,29 +219,33 @@ function normalizePerson(raw, seconds, taken) {
 const window = (value, seconds) =>
   Array.isArray(value) && value.length === 2 && value.every(finite) && value[1] > value[0] ? [round(clamp(value[0], 0, seconds)), round(clamp(value[1], 0, seconds))] : null;
 
-function normalizeThing(raw, seconds, taken) {
-  const kind = oneOf(THING_KINDS, raw.kind);
+function normalizeThing(raw, seconds, taken, { made }) {
+  // A name of its own goes before a kind of ours: who draws their own chair wants theirs.
+  const own = name(raw.kind);
+  const kind = own && Object.hasOwn(made, own) ? own : oneOf(THING_KINDS, raw.kind);
   if (!kind) return null;
   const id = name(raw.id);
   if (id && taken.has(id)) return null;
   if (id) taken.add(id);
+  const mine = kind === own && Object.hasOwn(made, own);
+  const bar = kind === 'rod' && !mine;
   const from = spot(raw.from);
   const to = spot(raw.to);
-  if (kind === 'rod' && !(from && to)) return null;
-  const size = finite(raw.size) ? clamp(raw.size, 0.05, 20) : Array.isArray(raw.size) && raw.size.length === 3 && raw.size.every(finite) ? raw.size.map((n) => clamp(Math.abs(n), 0.004, 200)) : null;
+  if (bar && !(from && to)) return null;
+  const size = finite(raw.size) ? clamp(raw.size, 0.05, 20) : !mine && Array.isArray(raw.size) && raw.size.length === 3 && raw.size.every(finite) ? raw.size.map((n) => clamp(Math.abs(n), 0.004, 200)) : null;
   return given({
     id,
     kind,
-    at: kind === 'rod' ? null : spot(raw.at, 200) ?? [0, 0, 0],
-    from: kind === 'rod' ? from : null,
-    to: kind === 'rod' ? to : null,
-    thick: kind === 'rod' ? number(raw.thick, 0.04, 0.004, 3) : null,
+    at: bar ? null : spot(raw.at, 200) ?? [0, 0, 0],
+    from: bar ? from : null,
+    to: bar ? to : null,
+    thick: bar ? number(raw.thick, 0.04, 0.004, 3) : null,
     size,
     turn: number(raw.turn, null, -360, 360),
-    color: colour(raw.color, null),
-    screen: colour(raw.screen, null),
+    color: mine ? null : colour(raw.color, null),
+    screen: mine ? null : colour(raw.screen, null),
     show: window(raw.show, seconds),
-    moves: kind === 'rod' ? null : list(raw.moves, 8).map((move) => given({ ...span(move, seconds), at: spot(move.at, 200), turn: number(move.turn, null, -720, 720) })).filter((move) => move.at || move.turn !== undefined).sort((a, b) => a.from - b.from),
+    moves: bar ? null : list(raw.moves, 8).map((move) => given({ ...span(move, seconds), at: spot(move.at, 200), turn: number(move.turn, null, -720, 720) })).filter((move) => move.at || move.turn !== undefined).sort((a, b) => a.from - b.from),
   });
 }
 
@@ -154,7 +253,7 @@ function normalizeThing(raw, seconds, taken) {
  * What somebody puts down stays where they put it: written down as a move of the thing itself, so it is not back at its
  * first place the moment the hand opens. A thing with a move of its own from then on goes by that one.
  */
-function leavePut(people, things) {
+function leavePut(people, things, made) {
   for (const person of people) {
     const holds = {};
     for (const move of person.moves) {
@@ -165,7 +264,7 @@ function leavePut(people, things) {
       holds[hand] = null;
       if (!thing?.at || !Array.isArray(move.target) || thing.moves.some((own) => own.at && own.to >= move.from)) continue;
       // What is placed by its middle keeps the height it had when it goes back on the same table.
-      const at = HUNG.has(thing.kind) && Math.abs(thing.at[1] - move.target[1]) < 0.2 ? [move.target[0], thing.at[1], move.target[2]] : move.target;
+      const at = HUNG.has(thing.kind) && !Object.hasOwn(made, thing.kind) && Math.abs(thing.at[1] - move.target[1]) < 0.2 ? [move.target[0], thing.at[1], move.target[2]] : move.target;
       // Put back where it already is: there is nothing to say.
       const there = thing.moves.filter((own) => own.at).at(-1)?.at ?? thing.at;
       if (at.every((n, axis) => Math.abs(n - there[axis]) < 0.005)) continue;
@@ -201,9 +300,23 @@ function normalizeShot(raw, seconds) {
 export function normalizeStage(raw, { seconds = 30 } = {}) {
   if (!raw || typeof raw !== 'object') return null;
   const taken = new Set(['camera', 'down', 'away', 'rest', 'face', 'glasses', 'chest', 'hip', 'eyes', 'head', 'off']);
-  const people = list(raw.people, STAGE.people).map((person) => normalizePerson(person, seconds, taken)).filter(Boolean);
-  const things = list(raw.things, STAGE.things).map((thing) => normalizeThing(thing, seconds, taken)).filter(Boolean);
-  leavePut(people, things);
+  const own = { made: normalizeMade(raw.made), poses: normalizePoses(raw.poses) };
+  // What there is room for: what somebody wears first, then what stands on the set, in the order it was written.
+  let room = STAGE.pieces;
+  const fits = (what) => {
+    const weight = Object.hasOwn(own.made, what) ? weightOf(own.made[what]) : 0;
+    if (weight > room) return false;
+    room -= weight;
+    return true;
+  };
+  const people = list(raw.people, STAGE.people).map((person) => normalizePerson(person, seconds, taken, own)).filter(Boolean)
+    .map((person) => {
+      if (!person.wears) return person;
+      const wears = person.wears.filter((one) => fits(one.made));
+      return given({ ...person, wears: wears.length ? wears : null });
+    });
+  const things = list(raw.things, STAGE.things).map((thing) => normalizeThing(thing, seconds, taken, own)).filter(Boolean).filter((thing) => fits(thing.kind));
+  leavePut(people, things, own.made);
   const known = new Set([...people.map((person) => person.id), ...things.map((thing) => thing.id).filter(Boolean)]);
   const camera = list(raw.camera, STAGE.shots)
     .map((shot) => normalizeShot(shot, seconds))
@@ -213,17 +326,57 @@ export function normalizeStage(raw, { seconds = 30 } = {}) {
   camera[0] = given({ ...camera[0], at: 0, over: null });
   const set = raw.set && typeof raw.set === 'object' ? raw.set : {};
   const kind = oneOf(['room', 'outside'], set.kind, 'room');
+  const light = set.light && typeof set.light === 'object' ? given({ from: spot(set.light.from), color: colour(set.light.color, null), shade: colour(set.light.shade, null) }) : {};
   return {
     set: given(
       kind === 'room'
-        ? { kind, wall: colour(set.wall, '#E9DCCB'), floor: colour(set.floor, '#A5835F'), size: Array.isArray(set.size) && set.size.length === 3 && set.size.every(finite) ? set.size.map((n, i) => clamp(Math.abs(n), i === 1 ? 2 : 1.5, 40)) : [5, 2.8, 5] }
-        : { kind, sky: colour(set.sky, '#8DDAFD'), ground: colour(set.ground, set.water === true ? '#1389B9' : '#9BA58A'), water: set.water === true || null, level: number(set.level, null, -30, 0) },
+        ? { kind, wall: colour(set.wall, '#E9DCCB'), floor: colour(set.floor, '#A5835F'), size: Array.isArray(set.size) && set.size.length === 3 && set.size.every(finite) ? set.size.map((n, i) => clamp(Math.abs(n), i === 1 ? 2 : 1.5, 40)) : [5, 2.8, 5], light: Object.keys(light).length ? light : null }
+        : { kind, sky: colour(set.sky, '#8DDAFD'), ground: colour(set.ground, set.water === true ? '#1389B9' : '#9BA58A'), water: set.water === true || null, level: number(set.level, null, -30, 0), light: Object.keys(light).length ? light : null },
     ),
+    ...(Object.keys(own.made).length ? { made: own.made } : {}),
+    ...(Object.keys(own.poses).length ? { poses: own.poses } : {}),
     people,
     things,
     camera,
     handheld: number(raw.handheld, 0.5, 0, 1),
   };
+}
+
+/** What is in a stage as it was written and will not be seen, each in a sentence for whoever wrote it: nothing is left out in silence. */
+export function stageNotes(raw, stage) {
+  if (!stage || !raw || typeof raw !== 'object') return [];
+  const notes = [];
+  const say = (text) => notes.length < 12 && !notes.includes(text) && notes.push(text);
+  const called = (value) => `“${String(value).slice(0, 40)}”`;
+  const own = raw.made && typeof raw.made === 'object' && !Array.isArray(raw.made) ? raw.made : {};
+  const made = stage.made ?? {};
+  for (const [key, value] of Object.entries(own)) {
+    if (!name(key)) say(`${called(key)} in "made" cannot be drawn under that name: small letters, numbers and dashes, 24 at most.`);
+    else if (!Object.hasOwn(made, key.trim())) say(`${called(key)} in "made" has no part that can be drawn: each one needs a "shape" of ${SHAPES.join(', ')}; a rod and a tube need "from" and "to", and a spun and a sheet their "outline".`);
+    else {
+      const parts = Array.isArray(value) ? value : value?.parts;
+      if (Array.isArray(parts) && parts.length > made[key.trim()].length) say(`${called(key)} in "made" has ${parts.length} parts and ${made[key.trim()].length} are drawn: the others have no known "shape", lack what theirs needs, or are past the ${STAGE.parts} there may be.`);
+    }
+  }
+  const [people, things] = [raw.people, raw.things].map((value) => (Array.isArray(value) ? value.filter((one) => one && typeof one === 'object') : []));
+  const wanted = (what) => typeof what === 'string' && Object.hasOwn(made, what.trim());
+  for (const thing of things) if (!THING_KINDS.includes(thing.kind) && !wanted(thing.kind)) say(`${called(thing.kind)} is not on the set: it is no kind of thing, and there is nothing under that name in "made". Make it there.`);
+  let asked = 0;
+  for (const person of people) {
+    for (const worn of Array.isArray(person.wears) ? person.wears : []) {
+      if (!wanted(worn?.made)) say(`${called(person.id)} does not wear ${called(worn?.made)}: there is nothing under that name in "made".`);
+      else if (!WORN_ON.includes(worn.on)) say(`${called(person.id)} does not wear ${called(worn.made)}: "on" is one of ${WORN_ON.join(', ')}.`);
+      else asked += weightOf(made[worn.made.trim()]);
+    }
+    for (const pose of [person.pose, ...(Array.isArray(person.moves) ? person.moves : []).filter((move) => move?.do === 'pose').map((move) => move.target)]) {
+      if (pose !== undefined && pose !== null && !POSES.includes(pose) && !(typeof pose === 'string' && Object.hasOwn(stage.poses ?? {}, pose.trim()))) say(`${called(pose)} is no pose, and there is none under that name in "poses": ${called(person.id)} stays as they were.`);
+    }
+  }
+  for (const thing of things) if (wanted(thing.kind)) asked += weightOf(made[thing.kind.trim()]);
+  if (asked > STAGE.pieces) say(`What you made comes to ${asked} shapes on the set, copies and all, and there is room for ${STAGE.pieces}: the last ones are left out. Use fewer copies, or fewer parts in each.`);
+  const used = new Set(madeInUse(stage));
+  for (const what of Object.keys(made)) if (!used.has(what) && asked <= STAGE.pieces) say(`${called(what)} is in "made" and nowhere on the stage: put it in "things", or on somebody with "wears".`);
+  return notes;
 }
 
 // ---- The canvas: triangles, nearest first ----
@@ -233,6 +386,11 @@ const NEAR = 0.05;
 
 export function newCanvas(width = STAGE.width, height = STAGE.height) {
   return { width, height, rgb: new Uint8Array(width * height * 3), depth: new Float32Array(width * height), eye: [0, 0, 0], F: [0, 0, -1], R: [1, 0, 0], U: [0, 1, 0], lens: height };
+}
+
+/** What is drawn from here on, for whoever asks what can be seen: a name of `canvas.names`, or nothing in particular. */
+function marking(canvas, what = null) {
+  if (canvas.marks) canvas.mark = what ? canvas.names.indexOf(what) + 1 : 0;
 }
 
 const paint = (hex) => [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
@@ -264,7 +422,7 @@ function triangle(canvas, a, b, c, r, g, bl) {
 }
 
 function raster(canvas, a, b, c, r, g, bl) {
-  const { width: W, height: H, rgb, depth, lens } = canvas;
+  const { width: W, height: H, rgb, depth, lens, marks, mark } = canvas;
   const az = 1 / a[2];
   const bz = 1 / b[2];
   const cz = 1 / c[2];
@@ -313,18 +471,51 @@ function raster(canvas, a, b, c, r, g, bl) {
       rgb[p] = r;
       rgb[p + 1] = g;
       rgb[p + 2] = bl;
+      // Whose point it is, for the checks that ask what can be seen (measureFaults).
+      if (marks) marks[at] = mark;
     }
   }
 }
 
-/** A face of a shape: lit from above the left shoulder, the same on both sides. */
+/**
+ * Whether something that reaches this far from `at` is wholly out of the picture. Asked only for the small pictures that
+ * the checks look at, which are many: what they cannot show is not worked out.
+ */
+function outside(canvas, at, reach) {
+  if (!canvas.marks) return false;
+  const [x, y, z] = seen(canvas, at);
+  if (z + reach < NEAR) return true;
+  const [i, j] = [canvas.width / 2 / canvas.lens, canvas.height / 2 / canvas.lens];
+  return Math.abs(x) - z * i > reach * Math.hypot(1, i) || Math.abs(y) - z * j > reach * Math.hypot(1, j);
+}
+
+/** The light of a set that says its own: where it comes from, its colour and the colour of what it does not reach. */
+const lightOf = ({ light }) => (light ? { way: light.from ? unit(light.from) : LIGHT, lit: paint(light.color ?? '#FFFFFF').map((n) => n / 255), shade: paint(light.shade ?? '#FFFFFF').map((n) => n / 255) } : null);
+
+/** How much of its colour something keeps in the light of a set, red, green and blue: `towards`, from 1 to -1, is how much it looks to where that comes from. */
+const litBy = ({ lit, shade }, towards) => {
+  const gets = 0.32 * Math.max(0, towards);
+  return shade.map((dark, i) => 0.72 * dark + gets * lit[i] * (1 + 1.4 * (1 - dark)));
+};
+
+/** A face of a shape: lit from above the left shoulder unless the set says where from, the same on both sides. */
 function face(canvas, a, b, c, rgb, glow = false) {
+  if (canvas.points) {
+    canvas.points.push(a, b, c);
+    return;
+  }
   const n = cross(sub(b, a), sub(c, a));
   const size = long(n);
   if (size < 1e-9) return;
   let light = 1;
   if (!glow) {
     const side = dot(n, sub(canvas.eye, a)) < 0 ? -1 : 1;
+    if (canvas.light) {
+      const kept = litBy(canvas.light, (side * dot(n, canvas.light.way)) / size);
+      const [r, g, bl] = rgb.map((value, i) => Math.min(255, value * kept[i]));
+      triangle(canvas, seen(canvas, a), seen(canvas, b), seen(canvas, c), r, g, bl);
+      return;
+    }
     light = 0.72 + 0.32 * Math.max(0, (side * dot(n, LIGHT)) / size);
   }
   triangle(canvas, seen(canvas, a), seen(canvas, b), seen(canvas, c), Math.min(255, rgb[0] * light), Math.min(255, rgb[1] * light), Math.min(255, rgb[2] * light));
@@ -340,6 +531,27 @@ const facing = (at, forward) => {
   const X = unit(cross(Math.abs(Z[1]) > 0.98 ? [0, 0, -1] : [0, 1, 0], Z));
   return { at, X, Y: cross(Z, X), Z };
 };
+/** A frame `k` times as large: what is measured on it grows with it. */
+const grown = (frame, k) => (k === 1 ? frame : { ...frame, X: times(frame.X, k), Y: times(frame.Y, k), Z: times(frame.Z, k) });
+/** A frame leaned to the front, turned round and leaned to its left, in degrees and in that order from the outside in: round, then forward, then aside. */
+function tipped(frame, [lean, round, aside]) {
+  const [b, a, c] = [lean, round, aside].map((n) => (n * Math.PI) / 180);
+  const spun = ([x, y, z]) => {
+    const [y1, z1] = [y * Math.cos(b) - z * Math.sin(b), y * Math.sin(b) + z * Math.cos(b)];
+    const [x2, z2] = [x * Math.cos(a) + z1 * Math.sin(a), -x * Math.sin(a) + z1 * Math.cos(a)];
+    return add(add(times(frame.X, x2), times(frame.Y, y1)), times(frame.Z, z2));
+  };
+  return { ...frame, X: spun([Math.cos(c), Math.sin(c), 0]), Y: spun([-Math.sin(c), Math.cos(c), 0]), Z: spun([0, 0, 1]) };
+}
+/** A frame whose up goes along `up`, still looking as much as it can where `frame` does: a limb, or a back that is not straight. */
+function along(at, up, frame) {
+  const Y = unit(up);
+  const across = (way) => sub(way, times(Y, dot(way, Y)));
+  const ahead = across(frame.Z);
+  // An arm held straight out looks nowhere ahead: its front is then the side that was in front before it was raised.
+  const Z = unit(long(ahead) > 0.08 * long(frame.Z) ? ahead : across(times(frame.Y, dot(frame.Z, Y) > 0 ? -1 : 1)));
+  return { at, X: cross(Y, Z), Y, Z };
+}
 const from = (frame, x, y, z) => [
   frame.at[0] + frame.X[0] * x + frame.Y[0] * y + frame.Z[0] * z,
   frame.at[1] + frame.X[1] * x + frame.Y[1] * y + frame.Z[1] * z,
@@ -348,6 +560,7 @@ const from = (frame, x, y, z) => [
 const within = (frame, x, y, z) => ({ ...frame, at: from(frame, x, y, z) });
 
 function box(canvas, frame, w, h, d, rgb, glow = false) {
+  if (outside(canvas, frame.at, (Math.hypot(w, h, d) / 2) * long(frame.X))) return;
   const p = [];
   for (let i = 0; i < 8; i++) p.push(from(frame, i & 1 ? w / 2 : -w / 2, i & 2 ? h / 2 : -h / 2, i & 4 ? d / 2 : -d / 2));
   for (const j of [1, 2, 4]) {
@@ -365,7 +578,7 @@ function ball(canvas, frame, w, h, d, rgb, { cone = false, glow = false } = {}) 
   const away = dot(sub(frame.at, canvas.eye), canvas.F);
   if (away < -Math.max(w, h, d)) return;
   const wide = (canvas.lens * Math.max(w, h, d)) / Math.max(0.2, away);
-  if (wide < 0.6) return;
+  if (wide < 0.6 || outside(canvas, frame.at, Math.hypot(w, h, d) * long(frame.X))) return;
   const rows = wide > 90 ? 12 : wide > 25 ? 9 : 6;
   const columns = rows * 2;
   let last = null;
@@ -386,8 +599,9 @@ function ball(canvas, frame, w, h, d, rgb, { cone = false, glow = false } = {}) 
 }
 
 /** A round bar with round ends: every limb and every rail. */
-function rod(canvas, a, b, r, rgb) {
+function rod(canvas, a, b, r, rgb, glow = false) {
   const d = sub(b, a);
+  if (outside(canvas, mix3(a, b, 0.5), long(d) / 2 + r)) return;
   if (long(d) > 1e-6) {
     const { X, Y } = facing(a, d);
     const sides = 14;
@@ -396,12 +610,142 @@ function rod(canvas, a, b, r, rgb) {
       const q = ((i + 1) * TAU) / sides;
       const u = add(times(X, r * Math.cos(p)), times(Y, r * Math.sin(p)));
       const v = add(times(X, r * Math.cos(q)), times(Y, r * Math.sin(q)));
-      face(canvas, add(a, u), add(a, v), add(b, v), rgb);
-      face(canvas, add(a, u), add(b, u), add(b, v), rgb);
+      face(canvas, add(a, u), add(a, v), add(b, v), rgb, glow);
+      face(canvas, add(a, u), add(b, u), add(b, v), rgb, glow);
     }
   }
-  ball(canvas, upright(a), r, r, r, rgb);
-  ball(canvas, upright(b), r, r, r, rgb);
+  ball(canvas, upright(a), r, r, r, rgb, { glow });
+  ball(canvas, upright(b), r, r, r, rgb, { glow });
+}
+
+// ---- What the brain makes ----
+
+/** How many sides something round of this size is drawn with: as few as its size on the picture lets nobody notice. */
+const sidesFor = (canvas, at, wide) => {
+  const on = (canvas.lens * wide) / Math.max(0.2, dot(sub(at, canvas.eye), canvas.F));
+  return on > 90 ? 28 : on > 25 ? 20 : on > 8 ? 12 : 8;
+};
+
+/** A round bar with flat ends: a pipe, a can, a wheel, a stool. */
+function tube(canvas, a, b, r, rgb, glow = false) {
+  if (outside(canvas, mix3(a, b, 0.5), long(sub(b, a)) / 2 + r)) return;
+  const { X, Y } = facing(a, sub(b, a));
+  const sides = sidesFor(canvas, a, r);
+  const rim = Array.from({ length: sides + 1 }, (_, i) => add(times(X, r * Math.cos((i * TAU) / sides)), times(Y, r * Math.sin((i * TAU) / sides))));
+  for (let i = 0; i < sides; i++) {
+    const [u, v] = [rim[i], rim[i + 1]];
+    face(canvas, add(a, u), add(a, v), add(b, v), rgb, glow);
+    face(canvas, add(a, u), add(b, u), add(b, v), rgb, glow);
+    face(canvas, a, add(a, u), add(a, v), rgb, glow);
+    face(canvas, b, add(b, u), add(b, v), rgb, glow);
+  }
+}
+
+/** An outline (`[how far from the middle, how high]`) turned round the middle: a vase, a bell, a cape. `arc` leaves part of it open; 0 is the front. */
+function spun(canvas, frame, outline, { deep = 1, arc = [0, 360] }, rgb, glow) {
+  if (outside(canvas, frame.at, Math.max(...outline.map(([wide, high]) => Math.hypot(wide * Math.max(1, deep), high))) * long(frame.X))) return;
+  const widest = Math.max(...outline.map(([wide]) => wide));
+  const sides = Math.max(3, Math.ceil((sidesFor(canvas, frame.at, widest) * (arc[1] - arc[0])) / 360));
+  const rings = outline.map(([wide, high]) => Array.from({ length: sides + 1 }, (_, i) => {
+    const a = ((arc[0] + ((arc[1] - arc[0]) * i) / sides) * Math.PI) / 180;
+    return from(frame, wide * Math.sin(a), high, wide * deep * Math.cos(a));
+  }));
+  for (let row = 1; row < rings.length; row++) {
+    for (let i = 0; i < sides; i++) {
+      face(canvas, rings[row - 1][i], rings[row][i], rings[row - 1][i + 1], rgb, glow);
+      face(canvas, rings[row][i], rings[row - 1][i + 1], rings[row][i + 1], rgb, glow);
+    }
+  }
+}
+
+/** A flat outline cut into triangles, corner by corner: it may turn inwards (a star, a leaf). One that crosses itself is closed as it comes. */
+function cutUp(outline) {
+  const ring = outline.map((_, i) => i);
+  const area = outline.reduce((sum, [x, y], i) => sum + x * outline[(i + 1) % outline.length][1] - y * outline[(i + 1) % outline.length][0], 0);
+  if (area < 0) ring.reverse();
+  const side = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  const out = [];
+  while (ring.length > 3) {
+    const n = ring.length;
+    const ear = ring.findIndex((_, i) => {
+      const [a, b, c] = [ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]].map((j) => outline[j]);
+      if (side(a, b, c) <= 1e-12) return false;
+      return !ring.some((j) => {
+        const p = outline[j];
+        return p !== a && p !== b && p !== c && side(a, b, p) >= 0 && side(b, c, p) >= 0 && side(c, a, p) >= 0;
+      });
+    });
+    if (ear < 0) break;
+    out.push([ring[(ear + n - 1) % n], ring[ear], ring[(ear + 1) % n]]);
+    ring.splice(ear, 1);
+  }
+  for (let i = 1; i + 1 < ring.length; i++) out.push([ring[0], ring[i], ring[i + 1]]);
+  return out;
+}
+const CUTS = new WeakMap();
+
+/** A flat outline (`[x, y]`) with a thickness: a sign, an apron, a leaf, a sheet of paper. */
+function sheet(canvas, frame, part, side, k, rgb, glow) {
+  if (outside(canvas, frame.at, Math.max(...part.outline.map(([x, y]) => Math.hypot(x, y, part.thick))) * k * long(frame.X))) return;
+  if (!CUTS.has(part)) CUTS.set(part, cutUp(part.outline));
+  const at = (z) => part.outline.map(([x, y]) => from(frame, side * x * k, y * k, z * k));
+  const [near, far] = [at(part.thick / 2), at(-part.thick / 2)];
+  for (const [a, b, c] of CUTS.get(part)) {
+    face(canvas, near[a], near[b], near[c], rgb, glow);
+    face(canvas, far[a], far[b], far[c], rgb, glow);
+  }
+  for (let i = 0; i < near.length; i++) {
+    const next = (i + 1) % near.length;
+    face(canvas, near[i], near[next], far[i], rgb, glow);
+    face(canvas, far[i], far[next], near[next], rgb, glow);
+  }
+}
+
+/** Something the brain made, part by part and copy by copy, standing on `frame` and `k` times its own size. */
+function drawMade(canvas, frame, parts, k = 1) {
+  for (const part of parts) {
+    const rgb = paint(part.color);
+    const glow = part.glow === true;
+    for (let turn = 0; turn < (part.around ?? 1); turn++) {
+      // All the way round, or from one side to the other of what is left open: a fringe that keeps off the face.
+      const angle = part.between ? part.between[0] + ((part.between[1] - part.between[0]) * turn) / (part.around - 1) : (turn * 360) / (part.around ?? 1);
+      const about = angle ? tipped(frame, [0, angle, 0]) : frame;
+      for (let copy = 0; copy < (part.times ?? 1); copy++) {
+        const off = copy ? times(part.step, copy) : [0, 0, 0];
+        for (const side of part.mirror ? [1, -1] : [1]) {
+          const placed = (p) => from(about, side * (p[0] + off[0]) * k, (p[1] + off[1]) * k, (p[2] + off[2]) * k);
+          if (part.from) {
+            (part.shape === 'tube' ? tube : rod)(canvas, placed(part.from), placed(part.to), part.thick * k, rgb, glow);
+            continue;
+          }
+          const [lean, round, aside] = Array.isArray(part.turn) ? part.turn : [0, part.turn ?? 0, 0];
+          const f = { ...(part.turn ? tipped(about, [lean, side * round, side * aside]) : about), at: placed(part.at) };
+          if (part.shape === 'sheet') sheet(canvas, f, part, side, k, rgb, glow);
+          else if (part.shape === 'spun') spun(canvas, f, part.outline.map(([wide, high]) => [wide * k, high * k]), { deep: part.deep, arc: part.arc && side < 0 ? [-part.arc[1], -part.arc[0]] : part.arc }, rgb, glow);
+          else {
+            const [w, h, d] = times(part.size, k);
+            if (part.shape === 'box') box(canvas, f, w, h, d, rgb, glow);
+            else ball(canvas, f, w / 2, h / 2, d / 2, rgb, { cone: part.shape === 'cone', glow });
+          }
+        }
+      }
+    }
+  }
+}
+
+/** The parts of a thing or a garment the brain made, or null when the name is one of ours. */
+const madeOf = (stage, what) => (stage.made && Object.hasOwn(stage.made, what) ? stage.made[what] : null);
+
+/** The box something made fits in, in its own axes: `[lowest corner, highest corner]`. Its own drawing is what is measured. */
+const BOUNDS = new WeakMap();
+function boundsOf(parts) {
+  if (!BOUNDS.has(parts)) {
+    const points = [];
+    drawMade({ points, eye: [0, 0, 9], F: [0, 0, -1], R: [1, 0, 0], U: [0, 1, 0], lens: 6000 }, upright([0, 0, 0]), parts);
+    const edge = (pick) => [0, 1, 2].map((axis) => points.reduce((most, p) => pick(most, p[axis]), points[0]?.[axis] ?? 0));
+    BOUNDS.set(parts, [edge(Math.min), edge(Math.max)]);
+  }
+  return BOUNDS.get(parts);
 }
 
 // ---- The people: where every joint is at a moment ----
@@ -421,6 +765,63 @@ function bodyOf(pose, seat) {
 
 const mirrored = (p, side) => [p[0] * side, p[1], p[2]];
 const sideOf = (hand) => (hand === 'left' ? 1 : -1);
+const sideName = (side) => (side > 0 ? 'left' : 'right');
+
+/** One side's hand, knee or foot: where its pose puts it, or the left one mirrored in a pose of ours. */
+const joint = (body, what, side) => body[`${sideName(side)}_${what}`] ?? mirrored(body[what], side);
+
+/** From `a` towards `b`, as far as a bone goes: no shorter than `least` and no longer than `most`. */
+function bone(a, b, least, most) {
+  const way = sub(b, a);
+  const size = long(way);
+  return size < 1e-6 ? add(a, [0, -least, 0]) : add(a, times(way, clamp(size, least, most) / size));
+}
+
+/**
+ * A pose the brain wrote, in the person's own axes. What it leaves out hangs from the rest as when they stand, a knee it
+ * does not place bends to the front as far as the foot asks, and no bone is longer than it is.
+ */
+function bodyFrom(pose) {
+  const hip = pose.hip ?? [0, 0.95, 0];
+  const chest = bone(hip, pose.chest ?? add(hip, [0, 0.35, 0]), 0.3, 0.5);
+  const head = bone(chest, pose.head ?? add(chest, [0, 0.31, 0.03]), 0.28, 0.34);
+  const body = { hip, chest, head };
+  for (const side of [1, -1]) {
+    const which = sideName(side);
+    const thigh = add(hip, [side * 0.092, 0, 0]);
+    let foot = pose[`${which}_foot`] ?? null;
+    let knee = pose[`${which}_knee`] ?? null;
+    if (!knee && foot) {
+      foot = bone(thigh, foot, 0.12, 0.92);
+      const way = sub(foot, thigh);
+      const bend = Math.sqrt(Math.max(0, 0.46 ** 2 - (long(way) / 2) ** 2));
+      const axis = unit(way);
+      const front = sub([0, 0.05, 1], times(axis, dot([0, 0.05, 1], axis)));
+      knee = add(mix3(thigh, foot, 0.5), times(unit(front), bend));
+    }
+    knee = bone(thigh, knee ?? add(hip, [side * 0.1, -0.45, 0.03]), 0.3, 0.48);
+    foot = bone(knee, foot ?? add(knee, [side * 0.01, -0.45, 0.02]), 0.3, 0.48);
+    Object.assign(body, { [`${which}_hand`]: pose[`${which}_hand`] ?? add(chest, [side * 0.24, -0.545, 0.06]), [`${which}_knee`]: knee, [`${which}_foot`]: foot });
+  }
+  // The middle of both sides, which is where a shot of the legs or of the whole body ends.
+  for (const what of ['hand', 'knee', 'foot']) body[what] = mirrored(mix3(mirrored(body[`left_${what}`], 1), mirrored(body[`right_${what}`], -1), 0.5), 1);
+  return body;
+}
+
+const BODIES = new WeakMap();
+/** The body at rest in a pose, one of ours or one the brain wrote. */
+function poseOf(stage, what, seat) {
+  const own = stage.poses && Object.hasOwn(stage.poses, what) ? stage.poses[what] : null;
+  if (!own) return bodyOf(what, seat);
+  if (!BODIES.has(own)) BODIES.set(own, bodyFrom(own));
+  return BODIES.get(own);
+}
+
+/** One body on its way to another: a side that only one of them places goes from where the other has it. */
+function between(now, goal, p) {
+  const where = (body, key) => body[key] ?? mirrored(body[key.slice(key.indexOf('_') + 1)], key.startsWith('left_') ? 1 : -1);
+  return Object.fromEntries([...new Set([...Object.keys(now), ...Object.keys(goal)])].map((key) => [key, mix3(where(now, key), where(goal, key), p)]));
+}
 
 /** The state a kind of move leaves behind: each one starts from where the last one arrived. */
 function settled(person, kinds, t, start, blend, pick = () => true) {
@@ -439,16 +840,21 @@ function rootOf(person, t) {
   const walk = settled(person, ['walk'], t, { at: person.at, going: 0, way: null }, (now, move, p) => {
     if (!Array.isArray(move.target)) return now;
     const goal = [move.target[0], person.at[1], move.target[2]];
-    const way = Math.hypot(goal[0] - now.at[0], goal[2] - now.at[2]) > 0.05 ? (Math.atan2(goal[0] - now.at[0], goal[2] - now.at[2]) * 180) / Math.PI : now.way;
+    const way = !move.back && Math.hypot(goal[0] - now.at[0], goal[2] - now.at[2]) > 0.05 ? (Math.atan2(goal[0] - now.at[0], goal[2] - now.at[2]) * 180) / Math.PI : now.way;
     return { at: mix3(now.at, goal, p), going: p > 0 && p < 1 ? Math.sin(Math.PI * p) : 0, way };
   });
   const turn = settled(person, ['turn', 'walk'], t, person.turn, (now, move, p) => {
-    const goal = move.do === 'turn' ? (move.amount ?? now) : walk.way ?? now;
+    const goal = move.do === 'turn' ? (move.amount ?? now) : move.back ? now : walk.way ?? now;
     const by = ((((goal - now) % 360) + 540) % 360) - 180;
     return now + by * (move.do === 'walk' ? Math.min(1, p * 4) : p);
   });
   return { at: walk.at, going: walk.going, turn };
 }
+
+/** How tall a doll is when nobody says: from the floor to the top of its head. */
+const TALL = 1.77;
+/** Where a shoulder is: as far from the middle as they are broad. */
+const shoulderOf = (one, side) => add(one.chest, times(one.frame.X, side * 0.19 * one.wide));
 
 /** The joints of everyone at a moment, in the axes of the set. Nobody's hand depends on the camera except to point at it. */
 function castAt(stage, t, eye) {
@@ -456,17 +862,19 @@ function castAt(stage, t, eye) {
   for (const person of stage.people) {
     if (!there(person, t)) continue;
     const root = rootOf(person, t);
-    const frame = upright(root.at, root.turn);
-    let body = bodyOf(person.pose, person.seat);
+    // How large they are, and how broad: a doll is 1.77 m to the top of its head.
+    const k = person.tall ? person.tall / TALL : 1;
+    const frame = grown(upright(root.at, root.turn), k);
+    let body = poseOf(stage, person.pose, person.seat);
     body = settled(person, ['pose'], t, body, (now, move, p) => {
-      const goal = POSES.includes(move.target) ? bodyOf(move.target, person.seat) : now;
-      return Object.fromEntries(Object.keys(now).map((joint) => [joint, mix3(now[joint], goal[joint], p)]));
+      const known = POSES.includes(move.target) || (stage.poses && typeof move.target === 'string' && Object.hasOwn(stage.poses, move.target));
+      return known ? between(now, poseOf(stage, move.target, person.seat), p) : now;
     });
     const lean = settled(person, ['lean'], t, 0, (now, move, p) => mix(now, clamp(move.amount ?? 0.12, -0.4, 0.5), p));
     const life = 0.006 * Math.sin(t * 1.9 + person.id.length);
     const chest = add(body.chest, [0, life - Math.abs(lean) * 0.12, lean * 0.62]);
     const head = add(body.head, [0.008 * Math.sin(t * 1.3), life * 1.3 - Math.abs(lean) * 0.24, lean]);
-    cast.set(person.id, { person, frame, root, body, chest: from(frame, ...chest), head: from(frame, ...head), hip: from(frame, ...body.hip), hands: {}, asked: {}, held: Object.create(null) });
+    cast.set(person.id, { person, frame, root, body, k, wide: person.wide ?? 1, chest: from(frame, ...chest), head: from(frame, ...head), hip: from(frame, ...body.hip), hands: {}, asked: {}, held: Object.create(null) });
   }
   for (const one of cast.values()) handsOf(stage, cast, one, t, eye);
   for (const one of cast.values()) headOf(stage, cast, one, t, eye);
@@ -479,24 +887,25 @@ function placeOf(stage, cast, target, t, eye) {
   if (target === 'camera') return eye;
   if (cast.has(target)) return cast.get(target).head;
   const thing = stage.things.find((entry) => entry.id === target);
-  return thing ? middleOf(thing, t) : null;
+  return thing ? middleOf(stage, thing, t) : null;
 }
 
 /** From the shoulder to the hand, in metres: an arm goes no further. */
 const ARM = 0.56;
 
 function handsOf(stage, cast, one, t, eye) {
-  const { person, frame, body, root } = one;
+  const { person, frame, body, root, k } = one;
+  const ahead = grown(facing(one.head, frame.Z), k);
   for (const hand of HANDS) {
     const side = sideOf(hand);
-    const shoulder = add(one.chest, times(frame.X, side * 0.19));
+    const shoulder = shoulderOf(one, side);
     const swing = root.going * 0.16 * Math.sin(t * 7.2) * side;
-    const rest = from(frame, ...add(mirrored(body.hand, side), [0, Math.abs(swing) * 0.2, swing]));
+    const rest = from(frame, ...add(joint(body, 'hand', side), [0, Math.abs(swing) * 0.2, swing]));
     const spots = {
       rest,
-      face: add(from(facing(one.head, frame.Z), side * 0.11, -0.03, 0.13), [0, 0, 0]),
-      glasses: from(facing(one.head, frame.Z), side * 0.13, 0.04, 0.1),
-      head: from(facing(one.head, frame.Z), side * 0.12, 0.15, 0.03),
+      face: from(ahead, side * 0.11, -0.03, 0.13),
+      glasses: from(ahead, side * 0.13, 0.04, 0.1),
+      head: from(ahead, side * 0.12, 0.15, 0.03),
       chest: add(one.chest, add(times(frame.X, side * 0.06), times(frame.Z, 0.19))),
       hip: add(one.hip, add(times(frame.X, side * 0.22), times(frame.Z, 0.05))),
     };
@@ -510,7 +919,7 @@ function handsOf(stage, cast, one, t, eye) {
       } else if (move.do === 'show') {
         const place = placeOf(stage, cast, move.target ?? 'camera', t, eye) ?? eye;
         const way = unit(sub(place, shoulder));
-        goal = add(shoulder, add(times(way, 0.46), [0, 0.03, 0]));
+        goal = add(shoulder, add(times(way, 0.46 * k), [0, 0.03, 0]));
         holds = { thing: move.thing ?? holds?.thing, since: holds?.since ?? move.from, toward: mix3(holds?.toward ?? one.head, place, p) };
       } else if (move.do === 'put') {
         goal = Array.isArray(move.target) ? move.target : rest;
@@ -523,7 +932,7 @@ function handsOf(stage, cast, one, t, eye) {
     }, (move) => (move.hand ?? 'right') === hand);
     // An arm has a length: a hand asked too far stops where the arm ends.
     const way = sub(at, shoulder);
-    const reach = Math.min(long(way), ARM);
+    const reach = Math.min(long(way), ARM * k);
     one.asked[hand] = long(way);
     one.hands[hand] = add(shoulder, times(unit(way), reach));
     // What is held sits in front of the fingers and stands above them, so a hand never covers the screen it holds.
@@ -541,26 +950,31 @@ function headOf(stage, cast, one, t, eye) {
     return placeOf(stage, cast, target, t, eye);
   };
   const looks = settled(person, ['look'], t, first, (now, move, p) => mix3(now, ahead(move.target ?? 'camera') ?? now, p));
-  // A neck turns so far and no further: past it the eyes look at the edge of what they can reach.
+  // A neck turns so far and no further: past it the eyes look at the edge of what they can reach. Of somebody who lies
+  // down, or whose back is far from straight, the head goes with the back: ahead of them is then the ceiling, or the floor.
+  const spine = sub(one.head, one.chest);
+  const base = one.body.left_hand && spine[1] < 0.8 * long(spine) ? along(one.head, spine, frame) : one.k === 1 ? frame : grown(frame, 1 / one.k);
   const local = sub(looks, one.head);
-  const x = dot(local, frame.X);
-  const z = dot(local, frame.Z);
+  const x = dot(local, base.X);
+  const z = dot(local, base.Z);
   const flat = Math.hypot(x, z);
   let yaw = clamp(Math.atan2(x, z), -1.25, 1.25);
-  let pitch = clamp(Math.atan2(local[1], Math.max(0.05, flat)), -0.62, 0.55);
+  let pitch = clamp(Math.atan2(dot(local, base.Y), Math.max(0.05, flat)), -0.62, 0.55);
   for (const move of person.moves) {
     if (t < move.from || t > move.to) continue;
     const p = (t - move.from) / Math.max(0.1, move.to - move.from);
     if (move.do === 'nod') pitch -= 0.17 * Math.sin(p * TAU * Math.max(1, Math.round((move.to - move.from) * 2))) * Math.sin(Math.PI * p);
     if (move.do === 'shake') yaw += 0.3 * Math.sin(p * TAU * Math.max(1, Math.round((move.to - move.from) * 2))) * Math.sin(Math.PI * p);
   }
-  const forward = add(add(times(frame.X, Math.sin(yaw) * Math.cos(pitch)), times(frame.Z, Math.cos(yaw) * Math.cos(pitch))), [0, Math.sin(pitch), 0]);
-  one.face = facing(one.head, forward);
+  const forward = add(add(times(base.X, Math.sin(yaw) * Math.cos(pitch)), times(base.Z, Math.cos(yaw) * Math.cos(pitch))), times(base.Y, Math.sin(pitch)));
+  const face = base.Y[1] > 0.99 ? facing(one.head, forward) : { at: one.head, X: unit(cross(base.Y, forward)), Y: unit(cross(forward, unit(cross(base.Y, forward)))), Z: unit(forward) };
+  one.face = grown(face, one.k);
 }
 
 // ---- The things on the set ----
 
-const DEFAULT_SIZE = {
+/** How wide, tall and deep each kind of thing is, in metres, when the brain gives no size: the guide tells them too. */
+export const DEFAULT_SIZE = {
   box: [1, 1, 1], ball: [1, 1, 1], cone: [1, 1, 1], table: [1.2, 0.74, 0.7], counter: [1.8, 1, 0.6], chair: [0.45, 0.92, 0.46], sofa: [1.9, 0.82, 0.88],
   bed: [1.5, 0.52, 2], window: [1.2, 1.3, 0.05], door: [0.9, 2.05, 0.06], shelf: [1, 1.8, 0.3], plant: [0.5, 1, 0.5], lamp: [0.36, 1.5, 0.36],
   laptop: [0.34, 0.24, 0.24], phone: [0.078, 0.16, 0.012], screen: [1.1, 0.65, 0.05], mug: [0.085, 0.1, 0.085], plate: [0.26, 0.03, 0.26],
@@ -589,13 +1003,23 @@ function thingAt(thing, t) {
   return { at, turn };
 }
 
-function middleOf(thing, t) {
+function middleOf(stage, thing, t) {
+  const own = madeOf(stage, thing.kind);
+  const { at, turn } = thing.from ? {} : thingAt(thing, t);
+  if (own) return from(upright(at, turn), ...times(mix3(...boundsOf(own), 0.5), thing.size ?? 1));
   if (thing.kind === 'rod') return mix3(thing.from, thing.to, 0.5);
-  const { at } = thingAt(thing, t);
   return HUNG.has(thing.kind) ? at : add(at, [0, sizeOf(thing)[1] / 2, 0]);
 }
 
-function drawThing(canvas, thing, t, held) {
+function drawThing(canvas, thing, t, held, own = null) {
+  if (own) {
+    const { at, turn } = thingAt(thing, t);
+    // Held by its own middle point (`[0, 0, 0]`), with its front to whoever it is held out to.
+    marking(canvas, thing.kind);
+    drawMade(canvas, held ? facing(held.at, sub(held.toward, held.at)) : upright(at, turn), own, thing.size ?? 1);
+    marking(canvas);
+    return;
+  }
   const rgb = paint(thing.color ?? DEFAULT_COLOUR[thing.kind]);
   if (thing.kind === 'rod') {
     rod(canvas, thing.from, thing.to, thing.thick, rgb);
@@ -672,10 +1096,10 @@ function drawThing(canvas, thing, t, held) {
 // ---- A person, drawn ----
 
 /** The bend of an arm: the elbow goes down and out, as far as the two bones ask. */
-function elbowOf(shoulder, hand, frame, side) {
+function elbowOf(shoulder, hand, frame, side, k = 1) {
   const way = sub(hand, shoulder);
   const half = long(way) / 2;
-  const bend = Math.sqrt(Math.max(0, 0.285 ** 2 - half ** 2));
+  const bend = Math.sqrt(Math.max(0, (0.285 * k) ** 2 - half ** 2));
   const axis = unit(way);
   let out = add(times(frame.X, side * 0.55), [0, -1, 0]);
   out = unit(sub(out, times(axis, dot(out, axis))));
@@ -691,56 +1115,85 @@ const HAIR_ON = [[0, 0.073, -0.04], [0.131, 0.122, 0.128]];
 const HAIR_DOWN = [[0, -0.05, -0.075], [0.158, 0.24, 0.11]];
 const HAT_ON = [[0, 0.11, -0.01], [0.142, 0.1, 0.142]];
 
-function drawPerson(canvas, one, t, talking) {
-  const { person, frame, chest, head, hip, body, root } = one;
+/** Something the brain made, on whoever wears it: it goes with the head, the back or the limb it is on. */
+function drawWorn(canvas, one, worn, parts, limbs) {
+  const back = along(one.chest, sub(one.chest, one.hip), one.frame);
+  const places = {
+    head: one.face,
+    neck: { ...back, at: mix3(one.chest, one.head, 0.5) },
+    chest: back,
+    hips: { ...back, at: one.hip },
+  };
+  const [low, high] = limbs[worn.on] ?? [];
+  // A limb is measured from its lower end up: the wrist, the elbow, the ankle, the knee. A foot looks where they do.
+  const place = places[worn.on] ?? (high ? along(low, sub(high, low), one.frame) : { ...one.frame, at: low });
+  const at = grown({ ...place, X: unit(place.X), Y: unit(place.Y), Z: unit(place.Z) }, one.k);
+  const turn = Array.isArray(worn.turn) ? worn.turn : [0, worn.turn ?? 0, 0];
+  const f = tipped({ ...at, at: from(at, ...(worn.at ?? [0, 0, 0])) }, turn);
+  marking(canvas, worn.made);
+  drawMade(canvas, f, parts, worn.size ?? 1);
+  marking(canvas);
+}
+
+function drawPerson(canvas, one, t, talking, made = null) {
+  const { person, frame, chest, head, hip, body, root, k, wide } = one;
+  // Every bar of a body is as thick as they are tall and broad.
+  const bar = (a, b, r, rgb) => rod(canvas, a, b, r * k * wide, rgb);
+  const limbs = {};
   const skin = paint(person.skin);
   const top = paint(person.top);
   const bottom = paint(person.bottom);
   const hair = paint(person.hair_color);
   const shoe = person.shoes === 'bare' ? skin : paint(person.shoes);
   // The trousers reach the waist, so the top ends in a straight edge over them.
-  ball(canvas, within({ ...frame, at: hip }, 0, 0.02, 0), 0.158, 0.135, 0.15, bottom);
-  rod(canvas, mix3(hip, chest, 0.4), chest, 0.15, top);
-  rod(canvas, add(chest, times(frame.X, -0.14)), add(chest, times(frame.X, 0.14)), 0.1, tint(top, 1.12));
+  ball(canvas, within({ ...frame, at: hip }, 0, 0.02, 0), 0.158 * wide, 0.135, 0.15 * wide, bottom);
+  bar(mix3(hip, chest, 0.4), chest, 0.15, top);
+  bar(add(chest, times(frame.X, -0.14 * wide)), add(chest, times(frame.X, 0.14 * wide)), 0.1, tint(top, 1.12));
   // A skirt ends under the knee and a dress at the ankle; over somebody who sits it lies on the legs and hangs from the knees.
   const cloth = person.legs === 'skirt' || person.legs === 'dress';
   if (cloth) {
     const hem = from(frame, 0, ...mix3(body.knee, body.foot, person.legs === 'dress' ? 0.92 : 0.25).slice(1));
     const seated = body.knee[2] > 0.2;
     const waist = seated ? from(frame, 0, body.knee[1], body.knee[2]) : add(hip, [0, 0.02, 0]);
-    if (seated) for (const x of [-0.1, 0, 0.1]) rod(canvas, add(hip, times(frame.X, x)), add(waist, times(frame.X, x * 1.4)), 0.115, bottom);
-    for (let x = -3; x <= 3; x++) rod(canvas, add(waist, times(frame.X, x * (seated ? 0.052 : 0.028))), add(hem, add(times(frame.X, x * 0.082), times(frame.Z, 0.04 - 0.004 * x * x))), 0.088, tint(bottom, x % 2 ? 0.96 : 1.03));
+    if (seated) for (const x of [-0.1, 0, 0.1]) bar(add(hip, times(frame.X, x)), add(waist, times(frame.X, x * 1.4)), 0.115, bottom);
+    for (let x = -3; x <= 3; x++) bar(add(waist, times(frame.X, x * (seated ? 0.052 : 0.028))), add(hem, add(times(frame.X, x * 0.082), times(frame.Z, 0.04 - 0.004 * x * x))), 0.088, tint(bottom, x % 2 ? 0.96 : 1.03));
   }
   for (const side of [1, -1]) {
     const step = root.going * Math.sin(t * 7.2) * side;
     const thigh = add(hip, times(frame.X, side * 0.092));
-    const knee = add(from(frame, ...mirrored(body.knee, side)), add(times(frame.Z, step * 0.2), [0, Math.max(0, step) * 0.06, 0]));
-    const foot = add(from(frame, ...mirrored(body.foot, side)), add(times(frame.Z, step * 0.32), [0, Math.max(0, step) * 0.05, 0]));
-    rod(canvas, thigh, knee, 0.094, bottom);
-    if (person.legs === 'short') rod(canvas, mix3(thigh, knee, 0.86), knee, 0.09, skin);
-    rod(canvas, knee, foot, 0.07, person.legs === 'long' ? bottom : skin);
-    const flat = Math.abs(foot[1] - knee[1]) < 0.25;
+    const knee = add(from(frame, ...joint(body, 'knee', side)), add(times(frame.Z, step * 0.2), [0, Math.max(0, step) * 0.06, 0]));
+    const foot = add(from(frame, ...joint(body, 'foot', side)), add(times(frame.Z, step * 0.32), [0, Math.max(0, step) * 0.05, 0]));
+    bar(thigh, knee, 0.094, bottom);
+    if (person.legs === 'short') bar(mix3(thigh, knee, 0.86), knee, 0.09, skin);
+    bar(knee, foot, 0.07, person.legs === 'long' ? bottom : skin);
+    const flat = Math.abs(foot[1] - knee[1]) < 0.25 * k;
+    Object.assign(limbs, { [`${sideName(side)}-leg`]: [knee, thigh], [`${sideName(side)}-shin`]: [foot, knee], [`${sideName(side)}-foot`]: [foot, null] });
     ball(canvas, { ...frame, at: add(foot, flat ? [0, 0.06, 0] : times(frame.Z, 0.07)) }, 0.05, flat ? 0.11 : 0.045, flat ? 0.05 : 0.12, shoe);
   }
   for (const hand of HANDS) {
     const side = sideOf(hand);
-    const shoulder = add(chest, times(frame.X, side * 0.19));
-    const elbow = elbowOf(shoulder, one.hands[hand], frame, side);
+    const shoulder = shoulderOf(one, side);
+    const elbow = elbowOf(shoulder, one.hands[hand], frame, side, k);
+    Object.assign(limbs, { [`${hand}-arm`]: [elbow, shoulder], [`${hand}-forearm`]: [one.hands[hand], elbow], [`${hand}-hand`]: [one.hands[hand], elbow] });
     const longSleeve = person.sleeves === 'long';
-    rod(canvas, shoulder, elbow, longSleeve ? 0.064 : 0.052, longSleeve ? top : skin);
-    if (!longSleeve) rod(canvas, shoulder, mix3(shoulder, elbow, 0.45), 0.076, tint(top, 1.05));
+    bar(shoulder, elbow, longSleeve ? 0.064 : 0.052, longSleeve ? top : skin);
+    if (!longSleeve) bar(shoulder, mix3(shoulder, elbow, 0.45), 0.076, tint(top, 1.05));
     const wrist = mix3(elbow, one.hands[hand], 0.82);
-    rod(canvas, elbow, wrist, longSleeve ? 0.05 : 0.042, longSleeve ? top : skin);
-    rod(canvas, wrist, one.hands[hand], 0.034, skin);
-    ball(canvas, upright(one.hands[hand]), 0.046, 0.056, 0.042, tint(skin, 1.06));
+    bar(elbow, wrist, longSleeve ? 0.05 : 0.042, longSleeve ? top : skin);
+    bar(wrist, one.hands[hand], 0.034, skin);
+    ball(canvas, grown(upright(one.hands[hand]), k), 0.046, 0.056, 0.042, tint(skin, 1.06));
   }
-  if (long(sub(canvas.eye, head)) < IN_HEAD) return;
-  rod(canvas, add(chest, [0, 0.06, 0]), head, 0.066, skin);
+  const inside = long(sub(canvas.eye, head)) < IN_HEAD * k;
+  for (const worn of made ? person.wears ?? [] : []) if (there(worn, t) && !(inside && worn.on === 'head')) drawWorn(canvas, one, worn, made[worn.made], limbs);
+  if (inside) return;
+  bar(add(chest, [0, 0.06 * k, 0]), head, 0.066 / wide, skin);
   const f = one.face;
   const smile = settled(person, ['smile'], t, 0.15, (now, move, p) => mix(now, clamp(move.amount ?? 1, 0, 1), p));
   const brows = settled(person, ['brows'], t, 0, (now, move, p) => mix(now, clamp(move.amount ?? 1, -1, 1), p));
   const blink = 1 - 0.95 * Math.max(0, Math.cos(2.3 * t + person.id.charCodeAt(0))) ** 140;
+  marking(canvas, `face of ${person.id}`);
   ball(canvas, f, ...SKULL[1], skin);
+  marking(canvas);
   if (person.hair !== 'bald') {
     ball(canvas, within(f, ...HAIR_ON[0]), ...HAIR_ON[1], hair);
     if (person.hair === 'curly') for (let i = -3; i <= 3; i++) ball(canvas, within(f, i * 0.034, 0.142 - 0.005 * i * i, 0.035), 0.046, 0.05, 0.056, tint(hair, 1.05 + 0.02 * i));
@@ -750,14 +1203,17 @@ function drawPerson(canvas, one, t, talking) {
     }
     if (person.hair === 'bun') ball(canvas, within(f, 0.03, 0.18, -0.075), 0.078, 0.07, 0.074, tint(hair, 1.1));
   }
+  marking(canvas, `face of ${person.id}`);
   if (person.beard) ball(canvas, within(f, 0, -0.095, 0.036), 0.09, 0.075, 0.086, tint(hair, 1.1));
+  marking(canvas);
   if (person.hat) {
     ball(canvas, within(f, ...HAT_ON[0]), ...HAT_ON[1], paint(person.hat));
     ball(canvas, within(f, 0, 0.075, 0.13), 0.1, 0.012, 0.08, tint(paint(person.hat), 0.85));
   }
+  marking(canvas, `face of ${person.id}`);
   for (const x of [-1, 1]) {
     ball(canvas, within(f, x * 0.118, 0, 0), 0.02, 0.036, 0.018, skin);
-    rod(canvas, from(f, x * 0.026, 0.052 + 0.014 * brows, 0.111), from(f, x * 0.074, 0.05 + 0.018 * brows, 0.094), 0.0055, hair);
+    rod(canvas, from(f, x * 0.026, 0.052 + 0.014 * brows, 0.111), from(f, x * 0.074, 0.05 + 0.018 * brows, 0.094), 0.0055 * k, hair);
     ball(canvas, within(f, x * 0.047, 0.018, 0.107), 0.022, 0.0135 * blink, 0.009, paint('#FFF6E2'));
     ball(canvas, within(f, x * 0.047, 0.018, 0.114), 0.0085, 0.0105 * blink, 0.005, paint('#142238'));
   }
@@ -765,16 +1221,17 @@ function drawPerson(canvas, one, t, talking) {
   const open = talking ? 0.25 + 0.75 * Math.abs(Math.sin(t * 15.5) * Math.cos(t * 6.1 + 1)) : 0;
   const lips = paint('#7B3338');
   ball(canvas, within(f, 0, -0.068, 0.108), 0.028 + 0.006 * smile, 0.004 + 0.015 * open, 0.009, lips);
-  for (const x of [-1, 1]) rod(canvas, from(f, x * 0.022, -0.068, 0.11), from(f, x * 0.043, -0.068 + 0.017 * smile, 0.101), 0.0034, lips);
+  for (const x of [-1, 1]) rod(canvas, from(f, x * 0.022, -0.068, 0.11), from(f, x * 0.043, -0.068 + 0.017 * smile, 0.101), 0.0034 * k, lips);
+  marking(canvas);
   const glasses = settled(person, ['glasses'], t, person.glasses === 'eyes' ? 0 : person.glasses === 'head' ? 1 : 2, (now, move, p) => mix(now, { eyes: 0, head: 1, off: 2 }[move.target] ?? now, p));
   if (glasses < 1.5) {
     const up = clamp(glasses, 0, 1);
     for (const x of [-1, 1]) {
       const g = within(f, x * 0.052, 0.02 + 0.115 * up, 0.128 - 0.045 * up);
       ball(canvas, g, 0.047, 0.034, 0.012, paint('#151D31'));
-      rod(canvas, from(g, x * 0.042, 0.008, 0), from(f, x * 0.118, 0.022 + 0.05 * up, 0), 0.005, paint('#151D31'));
+      rod(canvas, from(g, x * 0.042, 0.008, 0), from(f, x * 0.118, 0.022 + 0.05 * up, 0), 0.005 * k, paint('#151D31'));
     }
-    rod(canvas, from(f, -0.02, 0.03 + 0.115 * up, 0.13 - 0.045 * up), from(f, 0.02, 0.03 + 0.115 * up, 0.13 - 0.045 * up), 0.006, paint('#151D31'));
+    rod(canvas, from(f, -0.02, 0.03 + 0.115 * up, 0.13 - 0.045 * up), from(f, 0.02, 0.03 + 0.115 * up, 0.13 - 0.045 * up), 0.006 * k, paint('#151D31'));
   }
 }
 
@@ -832,8 +1289,8 @@ function framing(stage, shot, t, cast) {
     const thing = stage.things.find((entry) => entry.id === shot.on);
     let held = null;
     for (const person of cast.values()) if (thing?.id && person.held[thing.id]) held = person.held[thing.id];
-    middle = held ? held.at : thing ? middleOf(thing, t) : [0, 1.2, 0];
-    forward = held ? unit(sub(held.toward, held.at)) : thing && thing.kind !== 'rod' ? upright([0, 0, 0], thingAt(thing, t).turn).Z : [0, 0, 1];
+    middle = held ? held.at : thing ? middleOf(stage, thing, t) : [0, 1.2, 0];
+    forward = held ? unit(sub(held.toward, held.at)) : thing && !thing.from ? upright([0, 0, 0], thingAt(thing, t).turn).Z : [0, 0, 1];
   }
   const a = ((one ? sideFor(stage, shot, one) : yaw(forward) + (shot.angle ?? 0)) * Math.PI) / 180;
   const way = [Math.sin(a), one ? 0 : clamp(forward[1], -0.8, 0.8), Math.cos(a)];
@@ -933,14 +1390,21 @@ const speaking = (lines, id, t) => lines.some((line) => line.who === id && t >= 
  */
 export function drawStage(stage, t, { lines = [], canvas = newCanvas() } = {}) {
   const view = cameraAt(stage, t);
-  Object.assign(canvas, { eye: view.eye, F: view.F, R: view.R, U: view.U, lens: (canvas.height * view.lens) / 36 });
+  Object.assign(canvas, { eye: view.eye, F: view.F, R: view.R, U: view.U, lens: (canvas.height * view.lens) / 36, light: lightOf(stage.set) });
   backdrop(canvas, stage, t);
+  canvas.marks?.fill(0);
+  marking(canvas);
   if (stage.set.kind === 'room') room(canvas, stage.set);
-  const held = new Map();
-  for (const one of view.cast.values()) for (const [id, place] of Object.entries(one.held)) held.set(id, place);
-  for (const thing of stage.things) if (there(thing, t)) drawThing(canvas, thing, t, thing.id ? held.get(thing.id) : null);
-  for (const one of view.cast.values()) drawPerson(canvas, one, t, speaking(lines, one.person.id, t));
+  drawAll(canvas, stage, t, view.cast, lines);
   return canvas;
+}
+
+/** Everything and everybody on the set at a moment, with nothing behind them. */
+function drawAll(canvas, stage, t, cast, lines = []) {
+  const held = new Map();
+  for (const one of cast.values()) for (const [id, place] of Object.entries(one.held)) held.set(id, place);
+  for (const thing of stage.things) if (there(thing, t)) drawThing(canvas, thing, t, thing.id ? held.get(thing.id) : null, madeOf(stage, thing.kind));
+  for (const one of cast.values()) drawPerson(canvas, one, t, speaking(lines, one.person.id, t), stage.made);
 }
 
 /** Where a point of the set falls on the picture, as shares of its width and height, or null behind the lens. */
@@ -956,7 +1420,18 @@ function onPicture(view, p, width = STAGE.width, height = STAGE.height) {
 const shotAt = (stage, t) => stage.camera.findLast((shot) => shot.at <= t + 1e-6) ?? stage.camera[0];
 
 /** How far somebody's face is turned to the camera: 1 straight at it, 0 in profile, less than 0 away from it. */
-const facingIt = (view, one) => dot(one.face.Z, unit(sub(view.eye, one.head)));
+const facingIt = (view, one) => dot(one.face.Z, unit(sub(view.eye, one.head))) / one.k;
+
+/** With less of its colours than this a face is a shadow. */
+const DARK = 0.55;
+
+/** How much light the side of somebody's face that the camera sees has, up to 1: a light from behind them leaves it in the dark. */
+function lightOnFace(stage, id, t) {
+  const light = lightOf(stage.set);
+  if (!light) return 1;
+  const { eye, cast } = cameraAt(stage, t);
+  return litBy(light, dot(unit(sub(eye, cast.get(id).head)), light.way)).reduce((sum, n) => sum + n, 0) / 3;
+}
 
 /** How a person is seen at a moment: `face` (their lips can be read), `side` (an ear and half a mouth), `back`, or `out` of the picture; with where their mouth and their forehead fall. */
 function seenAt(stage, id, t) {
@@ -1072,11 +1547,23 @@ const NEAR_ENOUGH = 0.15;
 /** Two chests nearer than this are one inside the other. */
 const APART = 0.3;
 
-/** Whether a moment shows something besides the walls or the sky: drawn small twice, with and without what is on the set. */
+/** Whether a moment shows nothing but the walls or the sky: with nobody's head in it, drawn small twice, with and without what is on the set. */
 function empty(stage, t) {
+  if (somebody(stage, t)) return false;
   const small = () => newCanvas(90, 160);
   const [whole, bare] = [drawStage(stage, t, { canvas: small() }), drawStage({ ...stage, people: [], things: [], camera: [cameraNow(stage, t)] }, t, { canvas: small() })];
   return whole.rgb.every((value, at) => value === bare.rgb[at]);
+}
+
+/** Whether somebody's head is in the picture at a moment, on this side of the walls. */
+function somebody(stage, t) {
+  const view = cameraAt(stage, t);
+  const [w, h, d] = stage.set.kind === 'room' ? stage.set.size : [Infinity, Infinity, Infinity];
+  const indoors = ([x, y, z]) => Math.abs(x) < w / 2 && Math.abs(z) < d / 2 && y > 0 && y < h;
+  return indoors(view.eye) && [...view.cast.values()].some(({ head }) => {
+    const at = indoors(head) ? onPicture(view, head) : null;
+    return at && at.x > 0 && at.x < 1 && at.y > 0 && at.y < 1;
+  });
 }
 
 /** The camera at a moment as a shot placed by hand, before the hand that holds it shakes. */
@@ -1085,7 +1572,7 @@ const cameraNow = (stage, t) => {
   return { at: 0, eye: view.eye, look: add(view.eye, view.F), lens: view.lens };
 };
 
-/** Hands sent where their arm does not reach: `{ at, id, hand, far }`, `far` the metres from the shoulder. */
+/** Hands sent where their arm does not reach: `{ at, id, hand, far, arm }`, `far` the metres from the shoulder and `arm` how long theirs is. */
 function farHands(stage, seconds) {
   const out = [];
   for (const person of stage.people) {
@@ -1097,22 +1584,83 @@ function farHands(stage, seconds) {
       const one = cast.get(person.id);
       if (!one) continue;
       const hand = move.hand ?? 'right';
-      const shoulder = add(one.chest, times(one.frame.X, sideOf(hand) * 0.19));
+      const shoulder = shoulderOf(one, sideOf(hand));
       // What is taken is measured from where it lies, or from the hand of whoever has it, just before.
       const before = thing ? cameraAt(stage, Math.max(0, move.from - 0.01)).cast : null;
-      const place = thing ? ([...before.values()].map((other) => other.held[thing.id]?.at).find(Boolean) ?? middleOf(thing, move.from)) : null;
+      const place = thing ? ([...before.values()].map((other) => other.held[thing.id]?.at).find(Boolean) ?? middleOf(stage, thing, move.from)) : null;
       const far = place ? long(sub(place, shoulder)) : one.asked[hand];
-      if (far > ARM + NEAR_ENOUGH) out.push({ at, id: person.id, hand, far });
+      if (far > ARM * one.k + NEAR_ENOUGH) out.push({ at, id: person.id, hand, far, arm: ARM * one.k });
     }
   }
   return out;
 }
 
+/** A picture that is only looked at: beside its colours, whose each point is: 0, or the place in `names` counted from 1. What is behind something else, or out of the picture, has none. */
+const lookingFor = (names, width, height) => Object.assign(newCanvas(width, height), { marks: new Uint8Array(width * height), names, mark: 0 });
+
+/** How many points of a picture each of its `names` has, or of the part of it that `where` keeps. */
+function countOf({ marks, names }, where = null) {
+  const count = new Map(names.map((what) => [what, 0]));
+  for (const [at, mark] of marks.entries()) if (mark && (!where || where[at])) count.set(names[mark - 1], count.get(names[mark - 1]) + 1);
+  return count;
+}
+
+/**
+ * What of somebody's face each of `names` covers at a moment, as shares of it: the face alone, and then with all there is
+ * on the set, from where the camera stands and no wider than the head. What is in front of a face depends only on where
+ * it is looked at from, so these two pictures are small and quick.
+ */
+function overFace(stage, id, t, names) {
+  const view = cameraAt(stage, t);
+  const one = view.cast.get(id);
+  const F = unit(sub(one.head, view.eye));
+  const R = unit(sub(view.R, times(F, dot(view.R, F))));
+  const size = 48;
+  const near = { eye: view.eye, F, R, U: cross(R, F), lens: (size * long(sub(one.head, view.eye))) / (0.36 * one.k) };
+  const [alone, whole] = [[`face of ${id}`], names].map((what) => Object.assign(lookingFor(what, size, size), near));
+  drawPerson(alone, one, t, false);
+  drawAll(whole, stage, t, view.cast);
+  const face = countOf(alone).get(`face of ${id}`);
+  return [...countOf(whole, alone.marks)].map(([what, points]) => [what, points / Math.max(1, face)]);
+}
+
+/** What the brain made that is on the set or on somebody, each name once. */
+const madeInUse = (stage) => (stage.made ? [...new Set([...stage.people.flatMap((person) => (person.wears ?? []).map((worn) => worn.made)), ...stage.things.map((thing) => thing.kind)])].filter((what) => madeOf(stage, what)) : []);
+
+/** Fewer points of a small picture than this and nobody has seen it; and the share of a face that may be covered while they talk. */
+const TOO_SMALL = 4;
+const COVERED = 0.4;
+
+/**
+ * What only something of the brain's own can do wrong: be in no picture at all (inside a wall, behind the camera, too
+ * small), or cover the face of whoever is seen talking. What is in no picture only warns: the film is asked for in words
+ * too, and a moment between two of these may show it.
+ */
+function madeFaults(stage, lines, seconds, say) {
+  const names = madeInUse(stage);
+  if (!names.length) return;
+  const said = lines.map((line) => ({ who: line.who, t: clamp((line.from + line.to) / 2, 0, seconds) }));
+  // Moment by moment until each of them has been seen: most scenes show all they have in the first ones.
+  const unseen = new Set(names);
+  for (const t of new Set([...stageMoments(stage, lines, seconds), ...said.map((one) => one.t)])) {
+    if (!unseen.size) break;
+    for (const [what, points] of countOf(drawStage(stage, t, { canvas: lookingFor(names, 180, 320) }))) if (points >= TOO_SMALL) unseen.delete(what);
+  }
+  for (const what of unseen) say('made-unseen', 0, null, `“${what}” is never seen: it is inside something, out of the picture or too small to notice. Bring it out, make it larger, or leave it out.`, { soft: true });
+  for (const { who, t } of said) {
+    const shot = shotAt(stage, t);
+    if (!(shot.eye || shot.on === who) || !['face', 'side'].includes(seenAt(stage, who, t).how)) continue;
+    const over = overFace(stage, who, t, names).sort((a, b) => b[1] - a[1]);
+    if (over.reduce((sum, [, share]) => sum + share, 0) <= COVERED) continue;
+    say('face-covered', t, who, `At ${t.toFixed(1)} s “${over[0][0]}” covers ${who}'s face while they talk: the eyes and the mouth have to be seen. Move it, make it smaller, or leave its front open with "between".`);
+  }
+}
+
 /**
  * What the drawing shows wrong, measured on it: someone the camera is on who talks out of the picture, from behind, with
  * their forehead cut or their mouth under the captions, a head cut by a side of the picture for a whole shot, a hand sent
- * further than its arm, two people one inside the other, a camera inside a head, a shot with nobody and nothing in it. A
- * line said over a picture of somebody or something else is heard off camera on purpose, and is no fault.
+ * further than its arm, two people one inside the other, a camera inside a head, a shot with nobody and nothing in it,
+ * something the brain made that nobody can see or that covers a face. A line said over a picture of somebody or something else is heard off camera on purpose, and is no fault.
  * `{ code, at, id, text }`.
  *
  * Kept for the last sketches looked at: measuring one takes tens of milliseconds, and the page asks for all of them again
@@ -1134,6 +1682,8 @@ function measureFaults(stage, lines, seconds) {
   const say = (code, at, id, text, more = {}) => found.push({ code, at: round(at), id, text, ...more });
   for (const line of lines) {
     if (!stage.people.some((entry) => entry.id === line.who)) continue;
+    const middle = clamp((line.from + line.to) / 2, 0, seconds);
+    if (!found.some((fault) => fault.code === 'face-dark') && ['face', 'side'].includes(seenAt(stage, line.who, middle).how) && lightOnFace(stage, line.who, middle) < DARK) say('face-dark', middle, line.who, `At ${middle.toFixed(1)} s ${line.who}'s face is in the dark: the "light" of the set comes from behind them, or its "shade" is too dark. Bring its "from" to the viewer's side ("z" over 0), or make "shade" lighter; plain daylight needs no "light" at all.`, { soft: true });
     const told = new Set();
     for (const t of [line.from + 0.05, (line.from + line.to) / 2, line.to - 0.05]) {
       if (t < 0 || t >= seconds) continue;
@@ -1159,11 +1709,12 @@ function measureFaults(stage, lines, seconds) {
     const far = Math.ceil((long(sub(shot.look ?? [0, 0, 0], shot.eye ?? [0, 0, 0])) + back) * 10 + 0.5) / 10;
     say('head-aside', at, ids[0], `At ${at.toFixed(1)} s the side of the picture cuts ${whose}. ${shot.eye ? `Place the camera further back, with "eye" ${far} m from "look", or bring them nearer to the middle.` : 'Use less "aside" in that shot, or a wider one.'}`);
   }
-  for (const { at, id, hand, far } of farHands(stage, seconds)) say('hand-short', at, id, `${id}'s ${hand} hand cannot get there at ${at.toFixed(1)} s: it is ${far.toFixed(2)} m from the shoulder and an arm is ${ARM} m. Bring them nearer.`);
+  for (const { at, id, hand, far, arm } of farHands(stage, seconds)) say('hand-short', at, id, `${id}'s ${hand} hand cannot get there at ${at.toFixed(1)} s: it is ${far.toFixed(2)} m from the shoulder and an arm is ${arm.toFixed(2)} m. Bring them nearer.`);
   for (const [index, shot] of stage.camera.entries()) {
     const at = Math.min(shot.at + (shot.over ?? 0) + 0.02, (stage.camera[index + 1]?.at ?? seconds) - 0.02);
     if (at >= shot.at && at < seconds && empty(stage, at)) say('empty-shot', at, null, `The shot that starts at ${shot.at.toFixed(1)} s shows nobody and nothing. Point the camera at someone.`);
   }
+  madeFaults(stage, lines, seconds, say);
   const inside = new Set();
   const together = new Set();
   for (let t = 0; t < seconds; t += 0.5) {

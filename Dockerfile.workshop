@@ -1,0 +1,65 @@
+# What draws and cuts the videos for the agents that have no computer of their own to do it on: `openadstudio workshop`
+# (docs/server.md, "The workshop"). It is another container than the server's because of what it does: it runs ffmpeg and a
+# browser over what agents write. It keeps nothing, and no sign-in or key of anybody's is ever in it.
+#
+#   docker build -f Dockerfile.workshop -t openadstudio-workshop .
+#   docker run -d --name openadstudio-workshop --stop-timeout 30 --memory 6g -p 127.0.0.1:4530:4530 \
+#     -e OPENADSTUDIO_URL=https://ads.example.com -e OPENADSTUDIO_WORKSHOP_SECRET=... openadstudio-workshop
+#
+# The server is told where it is with OPENADSTUDIO_WORKSHOP and the same OPENADSTUDIO_WORKSHOP_SECRET. Nobody else has to reach it.
+# ---- ffmpeg, with what the captions of a film need: libass to draw them, and the `whisper` filter to know when each word is
+# said, which neither Debian's nor the ready-made ones have. Each file is the one that was looked at, or nothing is built.
+FROM node:22-bookworm-slim AS ffmpeg
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends build-essential ca-certificates cmake curl libass-dev libdav1d-dev libfontconfig-dev libfreetype-dev libharfbuzz-dev libmp3lame-dev libx264-dev nasm pkg-config xz-utils zlib1g-dev
+RUN curl -fsSL --retry 3 -o /tmp/whisper.tar.gz https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.9.6.tar.gz \
+  && echo "7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445  /tmp/whisper.tar.gz" | sha256sum -c - \
+  && mkdir /tmp/whisper && tar -xzf /tmp/whisper.tar.gz -C /tmp/whisper --strip-components=1 \
+  && cmake -S /tmp/whisper -B /tmp/whisper/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/ffmpeg -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=ON \
+    -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=OFF -DWHISPER_BUILD_SERVER=OFF \
+  && cmake --build /tmp/whisper/build -j "$(nproc)" --target install \
+  && echo /opt/ffmpeg/lib > /etc/ld.so.conf.d/ffmpeg.conf && ldconfig
+RUN curl -fsSL --retry 3 -o /tmp/ffmpeg.tar.xz https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz \
+  && echo "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433  /tmp/ffmpeg.tar.xz" | sha256sum -c - \
+  && mkdir /tmp/ffmpeg && tar -xJf /tmp/ffmpeg.tar.xz -C /tmp/ffmpeg --strip-components=1 \
+  && cd /tmp/ffmpeg \
+  && PKG_CONFIG_PATH=/opt/ffmpeg/lib/pkgconfig ./configure --prefix=/opt/ffmpeg \
+    --enable-gpl --enable-libx264 --enable-libmp3lame --enable-libdav1d --enable-libass --enable-libfreetype --enable-libharfbuzz --enable-libfontconfig --enable-whisper \
+    --disable-doc --disable-ffplay --disable-debug --disable-network \
+  && make -j "$(nproc)" && make install \
+  && rm -rf /opt/ffmpeg/include /opt/ffmpeg/share /opt/ffmpeg/lib/*.a /opt/ffmpeg/lib/pkgconfig /opt/ffmpeg/lib/cmake
+
+FROM node:22-bookworm-slim
+
+# Chromium draws the cards over the films, and the Noto fonts have the alphabets that ours does not. tini buries what a
+# browser leaves behind when it is ended. The rest is what ffmpeg was built with.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates chromium curl fontconfig fonts-noto-cjk fonts-noto-color-emoji fonts-noto-core libass9 libdav1d6 libmp3lame0 libx264-164 tini \
+  && rm -rf /var/lib/apt/lists/*
+COPY --from=ffmpeg /opt/ffmpeg /opt/ffmpeg
+RUN echo /opt/ffmpeg/lib > /etc/ld.so.conf.d/ffmpeg.conf && ldconfig \
+  && ln -s /opt/ffmpeg/bin/ffmpeg /opt/ffmpeg/bin/ffprobe /usr/local/bin/ \
+  && ffmpeg -hide_banner -filters | grep -q ' whisper '
+
+# What it hears them with (server/shoot.mjs LISTENER).
+RUN install -d /opt/whisper \
+  && curl -fsSL --retry 3 -o /opt/whisper/ggml-base.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin \
+  && echo "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe  /opt/whisper/ggml-base.bin" | sha256sum -c -
+
+WORKDIR /app
+COPY package.json LICENSE ./
+COPY bin ./bin
+COPY server ./server
+COPY agent ./agent
+COPY assets ./assets
+
+# It starts as root for one thing: each piece of work is then done by a user of its own, who sees nothing of another's
+# (server/workshop/index.mjs). The browser is told to go without its own cage, which needs more than a container is given.
+ENV OPENADSTUDIO_HOST=0.0.0.0 OPENADSTUDIO_PORT=4530 OPENADSTUDIO_WORKSHOP_DIR=/work OPENADSTUDIO_CHROME=/usr/bin/chromium OPENADSTUDIO_CHROME_SANDBOX=off OPENADSTUDIO_WHISPER_MODEL=/opt/whisper/ggml-base.bin
+RUN install -d -m 711 /work
+EXPOSE 4530
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 CMD ["node", "--disable-sigusr1", "-e", "fetch('http://127.0.0.1:' + process.env.OPENADSTUDIO_PORT + '/healthz').then((answer) => process.exit(answer.ok ? 0 : 1), () => process.exit(1))"]
+
+# No signal opens Node's debugger in it, nor in the one above.
+CMD ["tini", "--", "node", "--disable-sigusr1", "bin/openadstudio.mjs", "workshop"]

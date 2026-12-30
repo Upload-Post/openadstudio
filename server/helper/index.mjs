@@ -1,18 +1,20 @@
 import { randomBytes } from 'node:crypto';
-import { statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
 import { VERSION, openWorkspace } from '../config.mjs';
+import { CUT } from '../cut.mjs';
 import { filmedScenes, readPlan } from '../studio.mjs';
 import { UserError } from '../workspace.mjs';
 import { briefText } from './brief.mjs';
 import { bringBusiness } from './bring.mjs';
 import { Over, STOPPED, addressOf, createClient, personOf, readTicket } from './client.mjs';
 import { aboutHere, doctorText, examine } from './doctor.mjs';
+import { PICTURES, editText, fromHere, inOnePlace, pictureOf, picturesIn, readText, writeText } from './far.mjs';
 import { shutOff } from './guard.mjs';
 import { baseFor, bringFiles, findWork, howTheyWere, markOfTicket, mirrorOf, openMirror, tidy, withLock, writtenHere, writtenSince } from './mirror.mjs';
-import { STEPS, checkPlan, draftScenes, pictureAt, plainText, sendWork, takeLogo } from './steps.mjs';
+import { STEPS, checkPlan, draftScenes, filmToCut, pictureAt, plainText, sendWork, takeLogo, whereWrong } from './steps.mjs';
 
 /**
  * `openadstudio helper`: what draws, cuts and sends on the computer of somebody who uses OpenAdStudio on the web (docs/web.md).
@@ -51,7 +53,7 @@ export function linesAtOnce(lines, most = PIECE) {
 const INSTRUCTIONS = `The part of OpenAdStudio that works on this computer: it draws the scenes, cuts the videos and sends them. Use it only with a ticket. The tool work of the other server, openadstudio-web, gives one: call begin here with it, read the brief it names, do that work yourself, and call send. When a tool answers with a job, call wait with it, again and again, until it ends. Everything here is free: it cannot pay, publish or sign in.
 
 How to work:
-1. begin {"ticket":"…"} brings the files of the work to a folder called openadstudio, inside the one you are in, and says where the brief is. Read the brief whole. It is the work: what to read, what to write and how good it has to be. For the finish of a film there is no brief: begin does it all and you only wait.
+1. begin {"ticket":"…"} brings the files of the work to a folder called openadstudio, inside the one you are in, and says where the brief is. Read the brief whole. It is the work: what to read, what to write and how good it has to be. When it is the finish of a film, you are its editor: you cut the film yourself with the tools of this computer, as the brief says. When there is only something to draw, begin does it all and you only wait.
 2. You do the thinking and the writing, in the files the brief names. Nothing is on their dashboard until you call send.
 3. For scenes: save creative/plan.json, call check, open every picture it names and look at each moment. Put right what is wrong and check again. When the pictures are right, call draft and look at the frames of each draft.
 4. send {"ticket":"…","reply":"…"} hands the work over. It answers that it is done, or what to put right: put it right in the same files and call send again.
@@ -68,8 +70,8 @@ const safe = { readOnlyHint: false, destructiveHint: false, openWorldHint: false
 const tool = (name, description, properties, required, annotations) => ({ name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false }, annotations });
 
 export const TOOLS = [
-  tool('begin', 'Begins a piece of work with its ticket: brings its files to this computer and says where the brief is and what to do. For the finish of filmed scenes, and to bring a business of this computer, it does all of it by itself. Calling it again with the same ticket changes nothing you wrote. Free.', { ticket: TICKET, folder: text('Only when the files should go somewhere else than the folder you are in: its whole path. They go in a folder called openadstudio inside it.'), business: text('Only to bring a business from the OpenAdStudio of this computer when it has several: the id of the one they want.'), without_films: { type: 'boolean', description: 'Only to bring a business, and only once they said so: without the films that fal has and that could not be brought here first. They would be paid for again.' } }, ['ticket'], safe),
-  tool('check', 'After each save of creative/plan.json: draws the sketch of every scene and says what is wrong with the plan and what each scene costs to film, with the paths of the pictures to open. Free.', { ticket: TICKET }, ['ticket'], safe),
+  tool('begin', 'Begins a piece of work with its ticket: brings its files to this computer and says where the brief is and what to do. For the finish of a filmed scene it gives you the film and all you need to cut it yourself. To bring a business of this computer, it does all of it by itself. Calling it again with the same ticket changes nothing you wrote. Free.', { ticket: TICKET, folder: text('Only when the files should go somewhere else than the folder you are in: its whole path. They go in a folder called openadstudio inside it.'), business: text('Only to bring a business from the OpenAdStudio of this computer when it has several: the id of the one they want.'), without_films: { type: 'boolean', description: 'Only to bring a business, and only once they said so: without the films that fal has and that could not be brought here first. They would be paid for again.' } }, ['ticket'], safe),
+  tool('check', 'After each save of creative/plan.json: draws the sketch of every scene and says what is wrong with the plan and what each scene costs to film, with the paths of the pictures to open. When you cut a film, after each video you make: measures it, says how much of each line is heard, and lays out its frames for you to open. Free.', { ticket: TICKET }, ['ticket'], safe),
   tool('draft', 'Makes free drafts of the scenes as whole videos (the sketch, plain voices, captions, cards) and answers with their frames to look at. At most three rounds in one piece of work. It takes a while: call wait with the job. Free.', { ticket: TICKET, scenes: { type: 'array', items: { type: 'string' }, description: 'The ids of the scenes to draft, such as the ones you changed; all of them when left out.' } }, ['ticket'], safe),
   tool('send', 'Hands the finished work over to OpenAdStudio: sends the files you wrote and what is drawn from them. Answers that it is done, or what to put right.', { ticket: TICKET, reply: text('What the brief asks you to reply when you end.') }, ['ticket', 'reply'], safe),
   tool('wait', 'Waits up to 40 seconds for a job of this computer and says how it goes, or what came of it. Call it again until it ends.', { job: text('The job another tool answered.') }, ['job'], read),
@@ -78,15 +80,34 @@ export const TOOLS = [
   tool('doctor', 'What this computer has and lacks to draw and cut videos (Node, ffmpeg, the listener, Chrome), what works without each, and the exact command for what is missing. It installs nothing.', {}, [], read),
 ];
 
+/**
+ * The same work for an agent that has nothing of ours installed (docs/web.md, "The workshop"): the files are where this
+ * runs and not where the agent is, so it asks for them. They are actions of one tool, `workshop` (mcp.mjs), always with
+ * the ticket.
+ */
+const line = { type: 'integer', description: 'The line to start from.' };
+export const FAR = [
+  tool('begin', '', { ticket: TICKET }, ['ticket'], safe),
+  tool('read', '', { ticket: TICKET, path: text('Which file.'), from: line }, ['ticket', 'path'], read),
+  tool('write', '', { ticket: TICKET, path: text('Which file.'), text: text('What it has to say, whole.'), add: { type: 'boolean', description: 'true: after what it has already.' } }, ['ticket', 'path', 'text'], safe),
+  tool('edit', '', { ticket: TICKET, path: text('Which file.'), old: text('The part to change, word for word.'), new: text('What goes in its place.') }, ['ticket', 'path', 'old', 'new'], safe),
+  ...['check', 'draft', 'send'].map((name) => TOOLS.find((item) => item.name === name)),
+  tool('wait', '', { ticket: TICKET }, ['ticket'], read),
+];
+
 /** What is wrong with the arguments of a call, or null. */
 function wrong({ inputSchema: { properties, required } }, args) {
   const names = Object.keys(properties);
   const strange = Object.keys(args).find((name) => !names.includes(name));
   if (strange) return `There is no “${strange}” here. It takes: ${names.join(', ') || 'nothing'}.`;
-  const missing = required.find((name) => args[name] === undefined || args[name] === null || args[name] === '');
+  const missing = required.find((name) => args[name] === undefined || args[name] === null || (args[name] === '' && name !== 'new'));
   if (missing) return `“${missing}” is missing: ${properties[missing].description}`;
   for (const [name, value] of Object.entries(args)) {
     if (value === null || value === undefined) continue;
+    if (properties[name].type === 'integer') {
+      if (!Number.isInteger(value)) return `“${name}” has to be a whole number.`;
+      continue;
+    }
     if (properties[name].type === 'array' ? !(Array.isArray(value) && value.length <= 50 && value.every((one) => typeof one === 'string')) : typeof value !== properties[name].type) return `“${name}” has to be ${properties[name].type === 'array' ? 'a list of texts' : 'a text'}.`;
   }
   return null;
@@ -109,8 +130,15 @@ const older = (have, least) => {
 
 const DONE = 'That work is done already. Call status of openadstudio-web: it says what comes next.';
 
-/** The helper for one agent: its tools, the work that is open and the jobs that go on. `waitMs`, `beat`: for tests. */
-export function toolbox({ client: who = { name: '' }, waitMs = WAIT_MS, beat = BEAT, trouble = (error) => console.error(error) } = {}) {
+/**
+ * The helper for one agent: its tools, the work that is open and the jobs that go on. `waitMs`, `beat`: for tests.
+ * `far`: `{ turn, aside }` where what draws and the agent have no disk in common (workshop/worker.mjs). `turn(does, job)` does
+ * `does` when it is this work's turn: there are others.
+ */
+export function toolbox({ client: who = { name: '' }, far = null, waitMs = WAIT_MS, beat = BEAT, trouble = (error) => console.error(error) } = {}) {
+  const tools = far ? FAR : TOOLS;
+  /** One of these calls, as the agent is told it. */
+  const callOf = (name, args) => (far ? `call ${['write', 'edit', 'send'].includes(name) ? 'workshop_write' : 'workshop'} with ${JSON.stringify({ action: name, ...args })}` : `call ${name} with ${JSON.stringify(args)}`);
   /** The work that is open, by its ticket. */
   const open = new Map();
   const jobs = new Map();
@@ -118,18 +146,22 @@ export function toolbox({ client: who = { name: '' }, waitMs = WAIT_MS, beat = B
   let logo = null;
 
   /** Whether the agent takes pictures and sound in, as today's engines say of themselves (engines/index.mjs). */
-  const senses = () => (/codex/i.test(who.name) ? { hears: true, watches: true } : { hears: false, watches: false });
+  const senses = () => (!far && /codex/i.test(who.name) ? { hears: true, watches: true } : { hears: false, watches: false });
   const seen = (work) => Object.assign(work, { seen: Date.now() });
 
   // ---------------------------------------------------------------- the work
 
-  const clientFor = async (ticket) => createClient({ base: addressOf(), ticket, about: aboutHere(await examine()) });
+  const aboutUs = (here) => (far ? `${VERSION}; workshop; whisper ${here.hears && here.model ? 'yes' : 'no'}` : aboutHere(here));
+  const clientFor = async (ticket) => createClient({ base: addressOf(), ticket, about: aboutUs(await examine()) });
 
   /** A piece of work as the steps are given it, inside the job that does it. */
   const forSteps = (work, { signal, emit }) => ({
     ...work,
     signal,
     emit,
+    far: Boolean(far),
+    /** Does what mostly waits for somebody else. Whoever draws for others lets them go on meanwhile. */
+    aside: (does) => (far ? far.aside(does, { signal, emit }) : does()),
     save(change) {
       Object.assign(work.state, change);
       work.mirror.save(work.state);
@@ -153,7 +185,7 @@ export function toolbox({ client: who = { name: '' }, waitMs = WAIT_MS, beat = B
       return withLock(mirror.dir, async () => {
         process.env.OPENADSTUDIO_HOME = mirror.dir;
         openWorkspace(mirror.business);
-        return does();
+        return far ? far.turn(does, { signal, emit }) : does();
       }, { signal, emit });
     })();
     last = Promise.allSettled([before, turn]);
@@ -164,6 +196,7 @@ export function toolbox({ client: who = { name: '' }, waitMs = WAIT_MS, beat = B
   async function workOf(ticket) {
     const known = open.get(ticket);
     if (known?.over) throw new Over(known.over);
+    if (!known && far && !rootOf(ticket)) throw new UserError(`That work is not here. To begin it, or to go on from where it was, ${callOf('begin', { ticket })}.`);
     if (known?.brings) throw new UserError('There is nothing to write or send in that work: begin does all of it. Call begin with the same ticket.');
     if (known) return seen(known);
     const client = await clientFor(ticket);
@@ -177,11 +210,19 @@ export function toolbox({ client: who = { name: '' }, waitMs = WAIT_MS, beat = B
     return work;
   }
 
+  /** The folder of the work of a ticket, also of one that is done; null when it was not begun here. */
+  function rootOf(ticket) {
+    if (open.get(ticket)?.root) return open.get(ticket).root;
+    const found = findWork(baseFor(null), { url: addressOf(), person: personOf(ticket) }, ticket);
+    return found ? mirrorOf(found.dir, found.business).root : null;
+  }
+
   /** Brings the work and lays it out: the first half of `begin`. */
   async function beginWork(ticket, { folder, business, withoutFilms }, job) {
     const client = await clientFor(ticket);
     const { job: item, files, prompt = {}, films = [] } = await client.job({ signal: job.signal });
     const step = STEPS[item?.task];
+    if (far && (step?.brings || (item?.helper && older(VERSION, item.helper)))) throw new UserError(step?.brings ? 'What is on their computer is only brought from there, with the tools of openadstudio-helper.' : 'What draws the videos is being brought up to date. Try again in some minutes: nothing is lost.');
     if (item?.helper && older(VERSION, item.helper)) throw new UserError(`This helper is ${VERSION} and OpenAdStudio needs ${item.helper} or newer. Tell them, and once they say yes run \`npx -y @upload-post/openadstudio@latest --version\`, which brings the new one, and add openadstudio-helper again as it was added, with \`npx -y @upload-post/openadstudio@latest helper\` as its command. Then they start you again, and you call begin with a new ticket.`);
     if (!step || !Array.isArray(files)) throw new UserError('This helper does not know that kind of work. It may be too old: tell them, and once they say yes run `npx -y @upload-post/openadstudio@latest --version` and add openadstudio-helper again with `npx -y @upload-post/openadstudio@latest helper` as its command.');
 
@@ -192,7 +233,15 @@ export function toolbox({ client: who = { name: '' }, waitMs = WAIT_MS, beat = B
       return said;
     }
 
-    const mirror = mirrorOf(openMirror(baseFor(folder ?? null), { url: client.base, person: personOf(ticket) }), item.business);
+    let root;
+    try {
+      root = openMirror(baseFor(folder ?? null), { url: client.base, person: personOf(ticket) });
+    } catch (error) {
+      // Where its folders are is nobody's business there, and nobody can give it another one.
+      if (far) throw new UserError('What draws the videos could not make room for this work. Tell them, and try again later.');
+      throw error;
+    }
+    const mirror = mirrorOf(root, item.business);
     const work = { ticket, client, mirror, root: mirror.root, ws: item.business, run: item.run, task: item.task, title: item.title ?? item.task, options: item.options ?? {}, prompt, films, sent: new Map(), state: null, ...senses(), seen: Date.now() };
     const { signal } = job;
     return inside(mirror, job, async () => {
@@ -212,8 +261,9 @@ export function toolbox({ client: who = { name: '' }, waitMs = WAIT_MS, beat = B
         await takeLogo(at, logo.path);
         logo = null;
       }
-      if (step.alone) {
-        const said = await step.alone(at);
+      const alone = step.alone?.(at);
+      if (alone) {
+        const said = await alone(at);
         open.delete(ticket);
         return said;
       }
@@ -227,9 +277,9 @@ export function toolbox({ client: who = { name: '' }, waitMs = WAIT_MS, beat = B
       }
       const laid = (await step.before?.(at)) ?? {};
       const file = join(work.root, 'brief.md');
-      const brief = briefText({ ...at, ...laid });
+      const brief = briefText({ ...at, ...laid, far: Boolean(far) });
       writeFileSync(file, brief, { mode: 0o600 });
-      return beginning(work, { file, brief, unsent, written: written.map(({ path }) => path) });
+      return beginning(work, { file, brief, unsent, written: written.map(({ path }) => path), deaf: laid.deaf });
     });
   }
 
@@ -240,14 +290,36 @@ export function toolbox({ client: who = { name: '' }, waitMs = WAIT_MS, beat = B
   }
 
   /** What `begin` answers for work the agent has to do. */
-  function beginning(work, { file, brief, unsent, written }) {
+  function beginning(work, { file, brief, unsent, written, deaf = null }) {
     const rows = brief.split('\n');
     const lines = rows.length;
     // Said in lines, which is how they read.
     const parts = linesAtOnce(rows);
     const writes = STEPS[work.task].writes;
     const ticket = JSON.stringify(work.ticket);
+    const cut = filmToCut({ ...work, far });
+    if (cut) {
+      const folder = join(work.root, ...CUT.folder(cut).split('/'));
+      return [
+        `The film of ${cut} is ready for you to cut.`,
+        `First read the whole brief, before you do anything: ${file}\nIt has ${lines} lines${parts < lines ? `: read them all, about ${parts} at a time` : ''}. It says what to do, what there is and what is good enough.`,
+        `You make the video yourself, with the tools of this computer, in ${folder}: \`video.mp4\` and \`cut.json\`.${existsSync(join(folder, 'video.mp4')) ? ' There is one there already, from before: go on from it and from the files beside it.' : ''}`,
+        ...(deaf ? [deaf] : []),
+        `Each time you have made it, call check with {"ticket":${ticket}} and open its frames. When it is right, call send with {"ticket":${ticket},"reply":"…"}.`,
+      ].join('\n\n');
+    }
     const film = STEPS[work.task].draws ? filmedScenes(readPlan(work.ws)?.plan ?? { hooks: [] }, work.ws) : [];
+    if (far) {
+      return [
+        `“${work.title}” is ready for you.`,
+        `First read the whole brief, before you write anything: ${callOf('read', { ticket: work.ticket, path: 'brief.md' })}. It has ${lines} lines and comes in parts: each says how to go on. It says what to do, what to read and what is good enough.`,
+        `You write ${writes.join(', ')}, with write and edit. Every path is as the brief says it.`,
+        written.length ? `It was begun before, and what was written then is still there: ${written.slice(0, 5).join(', ')}${written.length > 5 ? ` and ${written.length - 5} more` : ''}. Look at it and go on from it.` : '',
+        STEPS[work.task].draws
+          ? `Each time you change the plan, call check: its pictures come with the answer, and you look at them. When they are right, call draft. When it is finished, ${callOf('send', { ticket: work.ticket, reply: '…' })}.${film.length ? ` Filmed already: ${film.join(', ')}. Their films are here, and a draft shows them with their captions as they will be.` : ''}`
+          : `When it is written, ${callOf('send', { ticket: work.ticket, reply: '…' })}.`,
+      ].filter(Boolean).join('\n\n');
+    }
     return [
       `“${work.title}” is ready for you.`,
       `First read the whole brief, before you write anything: ${file}\nIt has ${lines} lines${parts < lines ? `: read them all, about ${parts} at a time` : ''}. It says what to do, what to read and what is good enough.`,
@@ -268,11 +340,13 @@ export function toolbox({ client: who = { name: '' }, waitMs = WAIT_MS, beat = B
 
     check: async ({ ticket }) => {
       const work = await workOf(ticket);
-      return start({ ticket, then: 'Looking at the sketches.', does: (job) => inside(work.mirror, job, () => checkPlan(forSteps(work, job))) });
+      const { look } = STEPS[work.task];
+      return start({ ticket, then: look ? 'Looking at the video it made.' : 'Looking at the sketches.', does: (job) => inside(work.mirror, job, () => (look ?? checkPlan)(forSteps(work, job))) });
     },
 
     draft: async ({ ticket, scenes }) => {
       const work = await workOf(ticket);
+      if (filmToCut({ ...work, far })) throw new UserError('There is no draft in this work: the scene is filmed, and you make the video itself. Call check when you have made it.');
       return start({ key: `draft ${ticket} ${JSON.stringify(scenes ?? null)}`, ticket, then: 'Looking at the free drafts.', does: (job) => inside(work.mirror, job, () => draftScenes(forSteps(work, job), { scenes: scenes ?? null })) });
     },
 
@@ -293,7 +367,32 @@ export function toolbox({ client: who = { name: '' }, waitMs = WAIT_MS, beat = B
       });
     },
 
-    wait: async ({ job: id }) => jobs.get(id) ?? { said: `There is no job ${id} here: the helper may have been started again. Call the tool you had called again.`, isError: true },
+    read: async ({ ticket, path, from }) => {
+      const root = rootOf(ticket);
+      if (!root) throw new UserError(`That work is not here. To begin it, or to go on from where it was, ${callOf('begin', { ticket })}.`);
+      if (open.has(ticket)) seen(open.get(ticket));
+      if (!/\.(?:jpe?g|png|webp)$/i.test(path)) return { said: readText(root, fromHere(path, root), from, { how: (next) => `with ${JSON.stringify({ action: 'read', ticket, path, from: next })}` }) };
+      const picture = await pictureOf(root, fromHere(path, root));
+      if (!picture) throw new UserError(`There is no picture ${path} in this work.`);
+      return { said: `${path}:`, pictures: [picture] };
+    },
+
+    write: async ({ ticket, path, text: said, add }) => {
+      const work = await workOf(ticket);
+      const { path: name, lines } = await writeText({ root: work.root, names: STEPS[work.task].writes }, fromHere(path, work.root), said, { add });
+      return { said: `Written: ${name}, ${lines} lines in all.${wrongIn(work, name)}` };
+    },
+
+    edit: async ({ ticket, path, old, new: now }) => {
+      const work = await workOf(ticket);
+      const { path: name, line: at } = await editText({ root: work.root, names: STEPS[work.task].writes }, fromHere(path, work.root), old, now);
+      return { said: `Changed: ${name}, from line ${at}.${wrongIn(work, name)}` };
+    },
+
+    wait: async ({ job: id, ticket }) => {
+      if (!far) return waitFor(id);
+      return [...jobs.values()].filter((job) => job.ticket === ticket).at(-1) ?? { said: 'Nothing is being done for that ticket now. Call again what you had called: what you wrote is still there.', isError: true };
+    },
 
     stop: async ({ job: id }) => {
       const job = jobs.get(id);
@@ -316,6 +415,20 @@ export function toolbox({ client: who = { name: '' }, waitMs = WAIT_MS, beat = B
 
     doctor: () => start({ does: async () => doctorText(await examine({ refresh: true })) }),
   };
+
+  const waitFor = (id) => jobs.get(id) ?? { said: `There is no job ${id} here: the helper may have been started again. Call the tool you had called again.`, isError: true };
+
+  /** What keeps a file that was just written from being read, for whoever goes on writing it: it is said when it is sent, and here first. */
+  function wrongIn({ root }, name) {
+    if (!name.endsWith('.json')) return '';
+    const said = readFileSync(join(root, ...name.split('/')), 'utf8');
+    try {
+      JSON.parse(said);
+      return '';
+    } catch (error) {
+      return ` It is not valid JSON as it is now (${whereWrong(said, error)}).`;
+    }
+  }
 
   // ---------------------------------------------------------------- jobs
 
@@ -423,7 +536,10 @@ export function toolbox({ client: who = { name: '' }, waitMs = WAIT_MS, beat = B
   /** When something of a work was last written, by the agent. Whatever is taken away while this looks is not a reason to end the program. */
   const touched = (work) => {
     try {
-      return Math.max(0, ...writtenHere(work.root, STEPS[work.task].writes).map((path) => statSync(join(work.root, ...path.split('/'))).mtimeMs));
+      const { writes, works } = STEPS[work.task];
+      // A film is cut with files of the agent's own, whatever they are called, and it may take one away while they are looked at.
+      const own = (works?.({ ...work, far }) ?? []).map((path) => join(work.root, ...path.split('/'))).filter(existsSync).flatMap((dir) => readdirSync(dir).map((name) => join(dir, name)));
+      return Math.max(0, ...[...writtenHere(work.root, writes).map((path) => join(work.root, ...path.split('/'))), ...own].map((path) => statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0));
     } catch {
       return 0;
     }
@@ -445,24 +561,50 @@ export function toolbox({ client: who = { name: '' }, waitMs = WAIT_MS, beat = B
     await Promise.race([job.ended, sleep(waitMs), gone]);
     signal?.removeEventListener('abort', away);
     if (job.over) return job.answer;
-    return { said: `Still at work (${clock(Date.now() - job.at)}): ${job.line}\nIt goes on by itself. Call wait with {"job":"${job.id}"}, again and again, until it ends.` };
+    const wait = callOf('wait', far ? { ticket: job.ticket } : { job: job.id });
+    return { said: `Still at work (${clock(Date.now() - job.at)}): ${job.line}\nIt goes on by itself. ${wait[0].toUpperCase()}${wait.slice(1)}, again and again, until it ends.` };
+  }
+
+  /** What an agent that is not here is told: the paths as it can ask for them, and the pictures that are named, to look at. */
+  async function shown(ticket, { said, isError, pictures = null }, name) {
+    const root = ticket ? rootOf(ticket) : null;
+    // What a file says is given as it is.
+    const words = name === 'read' && !isError ? String(said) : inOnePlace(root ? fromHere(said, root) : String(said));
+    const named = root && !pictures && !isError && ['begin', 'check', 'draft', 'wait'].includes(name) ? picturesIn(words, root) : [];
+    const some = pictures ?? [];
+    const came = [];
+    for (const path of named.slice(0, PICTURES.most)) {
+      const picture = await pictureOf(root, path, { most: Math.floor(PICTURES.bytes / Math.min(named.length, PICTURES.most)) }).catch(() => null);
+      if (picture) some.push(picture), came.push(path);
+    }
+    const left = named.filter((path) => !came.includes(path));
+    const tail = came.length ? `\n\nWith this come, in this order: ${came.join(', ')}. ${left.length ? `Read the others by their path: ${left.slice(0, 12).join(', ')}.` : 'If you cannot see one, read it by its path.'}` : '';
+    const { content, ...rest } = answered(words, isError);
+    return { content: [...content.map((item) => ({ ...item, text: item.text + tail })), ...some], ...rest };
   }
 
   return {
     instructions: INSTRUCTIONS,
-    tools: TOOLS,
+    tools,
+    /** Whether the work of a ticket is handed over, or was stopped: there is nothing left to do in it. */
+    isOver(ticket) {
+      const work = open.get(ticket);
+      return work ? Boolean(work.over) : Boolean(findWork(baseFor(null), { url: addressOf(), person: personOf(ticket) }, ticket)?.state.done);
+    },
     async use(name, args, { signal = null } = {}) {
-      const known = TOOLS.find((item) => item.name === name);
+      const known = tools.find((item) => item.name === name);
       if (!known) return answered(`There is no tool ${String(name).slice(0, 60)} here.`, true);
       const given = args ?? {};
       const fault = typeof given === 'object' && !Array.isArray(given) ? wrong(known, given) : 'The arguments have to be an object.';
       if (fault) return answered(fault, true);
       try {
-        const { said, isError } = await answerOf(await DO[name]({ ...given, ...(given.ticket ? { ticket: readTicket(given.ticket) } : {}) }), signal);
-        return answered(said, isError);
+        const ticket = given.ticket ? readTicket(given.ticket) : null;
+        const came = await answerOf(await DO[name]({ ...given, ...(ticket ? { ticket } : {}) }), signal);
+        return far ? await shown(ticket, came, name) : answered(came.said, came.isError);
       } catch (error) {
         if (!(error instanceof UserError)) trouble(error);
-        return answered(error instanceof UserError ? error.message : `This did not work: ${String(error?.message ?? error).split('\n')[0].slice(0, 400)}`, true);
+        const why = error instanceof UserError ? error.message : `This did not work: ${String(error?.message ?? error).split('\n')[0].slice(0, 400)}`;
+        return answered(far ? inOnePlace(why) : why, true);
       }
     },
     /**

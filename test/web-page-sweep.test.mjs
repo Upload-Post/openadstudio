@@ -15,7 +15,7 @@ globalThis.fetch = async (to) => {
 };
 
 const { BROKEN, NOT_HERE, openPage, wordsOf } = await import('./fixtures/web-page/page.mjs');
-const { OPTIONS, agentRun, at, ended, question, standIn, video, waits, working } = await import('./fixtures/web-page/states.mjs');
+const { OPTIONS, ago, agentRun, at, ended, question, runByAgent, standIn, video, waits, working } = await import('./fixtures/web-page/states.mjs');
 
 let server = standIn(at('arrived'));
 const page = await openPage({ serve: (...how) => server.serve(...how) });
@@ -54,6 +54,11 @@ const STATES = [
     data.launch.videos.push({ hook: 'garage', say: 'Who is minding the shop?', show: 'The garage', seconds: 14, kind: 'acted' });
     Object.assign(data.launch, { waiting: ['garage'], add: { garage: offer('garage', 60) } });
   }],
+  ['an agent runs the ads', 'running', runByAgent()],
+  ['an agent runs the ads, before it came', 'running', (data) => { runByAgent()(data); Object.assign(data.agency, { last: null, visits: 0, did: [], tests: [], facts: [] }); }],
+  ['an agent was stopped', 'running', runByAgent({ state: 'stopped', open: false, stopped_at: ago(5), stopped_by: 'owner' })],
+  ['a budget that ended', 'running', runByAgent({ open: false, until: ago(1440).slice(0, 10) })],
+  ['a video the agent waits to put on', 'running', (data) => { runByAgent()(data); data.asks = [question({ what: 'add_ad', title: 'Add “The garage” to your ads', inside: { why: 'It says the price.' } })]; }],
   ['no profile', 'made', null, choices({ profiles: [], accounts: [], pixels: null, audiences: null })],
   ['no ad account', 'made', null, choices({ accounts: [], pixels: null, audiences: null })],
   ['no pixel', 'made', null, choices({ pixels: [], audiences: [] })],

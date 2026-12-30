@@ -6,21 +6,24 @@
 import { appendFileSync, existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { readNumbers } from '../agency.mjs';
+import { callDue, callIfDue, careFor } from '../alarm.mjs';
 import { ROOT, cloud, currentWorkspace, home, readJson, readSettings, updateSettings, writeJson } from '../config.mjs';
 import { uploadPostWho } from '../connections.mjs';
 import { kept, lateAt, linkTo, sweepLate } from '../files.mjs';
 import { filmThere, mayRunThere, numbersThere, readThere, recordsThere, refreshThere, resultsThere } from '../elsewhere.mjs';
 import { fileToGive, ownVideoFile, readAccount, readLaunch, refresh, restsUnread, standingOf } from '../launch.mjs';
 import { OAUTH, falOAuth, uploadPostOAuth } from '../oauth.mjs';
-import { fetchResults, readResults } from '../results.mjs';
-import { busyRun } from '../runs.mjs';
+import { readResults } from '../results.mjs';
+import { busyRun, listRuns } from '../runs.mjs';
 import { tokenMatches } from '../security.mjs';
 import { FILMING, isActed, sketchKey } from '../script.mjs';
 import { siteOf } from '../site.mjs';
 import * as studio from '../studio.mjs';
+import { unfinished } from '../tasks.mjs';
 import { UserError, listBusinesses, workspaceDir } from '../workspace.mjs';
 import { guestIn, guestMay, refusal } from './team.mjs';
-import { LEAST_HELPER, Over, askFor, checkFor, describeJob, dropRequest, isBySite, jobNow, jobOf, onlyThese, placesFor, requestsOf, sayFor, sendFor, sendingNow } from './jobs.mjs';
+import { LEAST_HELPER, Over, askFor, beginJob, checkFor, describeJob, dropRequest, giveUp, isBySite, jobNow, jobOf, onlyThese, placesFor, requestsOf, sayFor, sendFor, sendingNow, wasGiven } from './jobs.mjs';
 
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
@@ -42,11 +45,16 @@ const ELSEWHERE = [
 ];
 export const notHere = (method, pathname) => ELSEWHERE.some((one) => one.test(`${method} ${pathname}`));
 
-/** What an agent may do by itself: nothing here pays, publishes, turns an ad on or says yes. */
+/**
+ * What an agent may do by itself: nothing here says yes. What pays, publishes or turns an ad on goes through one of them,
+ * `/api/asks`, and is a question to the owner unless it fits in a budget they approved (agency.mjs).
+ */
 const AGENTS = [
   /^GET \/api\//,
   /^POST \/api\/runs(?:\/[a-z0-9-]{6,40}\/cancel)?$/,
   /^POST \/api\/asks$/,
+  /^POST \/api\/agent\/agency$/,
+  /^POST \/api\/agent\/events$/,
   /^POST \/api\/launch\/ad\/off$/,
   /^PUT \/api\/results\/signups$/,
   /^(?:PUT \/api\/conversion|POST \/api\/conversion\/(?:installed|check|pixel))$/,
@@ -137,13 +145,13 @@ const stamp = (value) => (Number.isFinite(Date.parse(value)) ? new Date(value).t
  * computer are of whoever looks: somebody else's do not do what they ask for.
  */
 export function cloudState(guest = null) {
-  const { agents: all = [], helper: ours = null, helpers = {} } = outside();
+  const { agents: all = [], helper: ours = null, helpers = {}, deaf = false } = outside();
   const agents = all.filter((agent) => (agent.who ?? null) === (guest?.id ?? null)).map(({ who: _, ...agent }) => agent);
   const helper = guest ? (helpers[guest.id] ?? null) : ours;
-  return { cloud: { ...(guest ? { guest: { role: guest.role, email: guest.email } } : { said_yes: yesOfGuests() }), url: cloud().url, email: readSettings().upload_post?.email ?? null, storage: process.env.OPENADSTUDIO_STORAGE === 'r2' ? 'r2' : 'disk', agents, helper, least_helper: LEAST_HELPER }, requests: requestsOf() };
+  return { cloud: { ...(guest ? { guest: { role: guest.role, email: guest.email } } : { said_yes: yesOfGuests() }), url: cloud().url, email: readSettings().upload_post?.email ?? null, storage: process.env.OPENADSTUDIO_STORAGE === 'r2' ? 'r2' : 'disk', agents, helper, least_helper: LEAST_HELPER, ...(cloud().workshop ? { workshop: true, ...(deaf ? { deaf } : {}) } : {}) }, requests: requestsOf() };
 }
 
-/** `0.2.0; macOS; ffmpeg 9.1; whisper yes; chrome no`, as the helper says of its computer with every call. */
+/** `0.3.0; macOS; ffmpeg 9.1; whisper yes; chrome no`, as the helper says of its computer with every call. */
 function readHelper(header) {
   const [version, system, ...parts] = String(header ?? '').slice(0, 300).split(';').map((part) => part.trim());
   if (!/^\d+\.\d+\.\d+/.test(version ?? '')) return null;
@@ -153,6 +161,13 @@ function readHelper(header) {
 }
 
 function noteHelper(header, who = null) {
+  // The workshop of this server says so of itself. It is nobody's computer: all there is to know of it is whether it hears words.
+  const shop = /^[^;]*;\s*workshop\b(?:;\s*whisper (yes|no)\b)?/.exec(String(header));
+  if (shop) {
+    const deaf = shop[1] === 'no';
+    if (deaf !== Boolean(outside().deaf)) learn({ deaf: deaf || undefined });
+    return;
+  }
   const helper = readHelper(header);
   const { helper: ours, helpers = {} } = outside();
   const before = who ? helpers[who] : ours;
@@ -217,12 +232,70 @@ export function wakeAt() {
     // A film takes minutes. One fal has not given in an hour is looked for now and then.
     times.push((Date.parse(tried ?? '') || Date.now()) + (Date.now() - (Date.parse(since ?? '') || Date.now()) < HOUR ? 5 * MINUTE : HOUR));
   }
+  const finish = finishDue();
+  if (finish !== null) times.push(finish);
+  // Their agent is called at the address they gave, and somebody has to be awake to do it.
+  const call = callDue();
+  if (call) times.push(call.at);
   // Somebody's agent may be at work: whether it went quiet has to be looked at by somebody.
   const job = jobNow();
   if (job) times.push(Date.parse(job.heard_at) + 35 * MINUTE);
   // An address of the bucket goes on working for a while after the work is over: what comes to it then is taken away.
   if (lateAt()) times.push(lateAt());
   return times.length ? new Date(Math.min(...times)).toISOString() : null;
+}
+
+/** Tells whoever started this process that something is due now, and not at the next look of its clock (person.mjs). */
+let tell = () => {};
+export const tellsTheServer = (how) => (tell = how);
+export const lookNow = () => tell();
+
+/** How often the same finish is tried by itself, and how long after a try that came to nothing. Past that it waits for somebody. */
+const TRIES = { most: 3, after: 10 * MINUTE };
+
+/** What can be cut or drawn now in the business that is open, as one mark: another plan, another film or another finish has another one. Null with nothing to do. */
+function leftToFinish() {
+  const { hooks, draw } = unfinished();
+  // A video that is made and whose film nobody could listen to is cut again only when somebody asks: it is another file.
+  if (!draw.length && !studio.toFinish().length) return null;
+  const { plan } = studio.readPlan();
+  return JSON.stringify([hooks.map((id) => studio.versionHash(plan, id)), draw.map((id) => sketchKey(plan.hooks.find((hook) => hook.id === id)))]);
+}
+
+/**
+ * When the films that are ready are to be cut in the workshop with nobody there, or null: there is no workshop, nothing
+ * waits, somebody is at something else, or it failed too often. One they stopped is not begun again by itself.
+ */
+function finishDue() {
+  if (!cloud()?.workshop || busyRun()) return null;
+  const left = leftToFinish();
+  if (!left) return null;
+  const { of, tries = 0, at } = outside().finish ?? {};
+  if (of !== left) return Date.now();
+  const last = listRuns().find((run) => run.task === 'finish-creatives');
+  if (tries >= TRIES.most || (last?.status === 'cancelled' && last.started_at >= at)) return null;
+  return Date.parse(at) + TRIES.after;
+}
+
+/** Begins it: its ticket, for the workshop (people.mjs due), or null when it is not the time. */
+async function finishByItself() {
+  const at = finishDue();
+  if (at === null || at > Date.now()) return null;
+  const left = leftToFinish();
+  const before = outside().finish;
+  learn({ finish: { of: left, tries: before?.of === left ? before.tries + 1 : 1, at: now() } });
+  try {
+    return (await beginJob({ task: 'finish-creatives', alone: true })).ticket ?? null;
+  } catch (error) {
+    if (!(error instanceof UserError)) console.error(error);
+    return null;
+  }
+}
+
+/** The finish they ask for on the page: it begins now, whatever became of the tries before. */
+export function finishNow() {
+  learn({ finish: undefined });
+  lookNow();
 }
 
 let bringing = null;
@@ -263,7 +336,10 @@ export function lookForFilms() {
   bringFilms().catch((error) => error instanceof UserError || console.error(error));
 }
 
-/** What `wake_at` was for: the films that are ready, and the numbers of the ads that are on. What cannot be done now is tried again later. */
+/**
+ * What `wake_at` was for: the films that are ready, the numbers of the ads that are on, and the agent that has to come.
+ * What cannot be done now is tried again later. `ticket`: of what the workshop has to do now.
+ */
 async function doWhatIsDue() {
   await sweepLate();
   const films = await bringFilms().catch((error) => (error instanceof UserError || console.error(error), []));
@@ -285,13 +361,18 @@ async function doWhatIsDue() {
     learn({ tried: { ...(outside().tried ?? {}), [ws]: now() } });
     try {
       const on = adsOn(readLaunch(ws));
-      if (adsOn(await refresh({ ws })) || on) await fetchResults({ ws });
+      if (adsOn(await refresh({ ws })) || on) await readNumbers({ ws });
       if (!read.includes(ws)) read.push(ws);
+      // These numbers are of just now: with nobody there to read them, what only loses money does not go on.
+      await careFor(ws);
     } catch (error) {
       if (!(error instanceof UserError)) console.error(error);
     }
   }
-  return { films, read };
+  const ticket = await finishByItself();
+  // Last, so that what has just been read is one more reason to call.
+  const called = await callIfDue().catch((error) => (console.error(error), null));
+  return { films, read, ticket, called: called?.why ?? null };
 }
 
 /** Whether something is at work that a sleep would cut, besides what index.mjs counts itself. */
@@ -334,7 +415,9 @@ export async function privateRoute(req, pathname, body) {
     learn({ agents: agents.filter((agent) => agent.id) });
     return { status: 200, value: { ok: true } };
   }
+  if (route === 'POST ticket') return { status: 200, value: { given: wasGiven(body.ticket) } };
   if (route === 'POST due') return { status: 200, value: await doWhatIsDue() };
+  if (route === 'POST unfinished') return giveUp(), { status: 200, value: { ok: true } };
   if (route === 'POST leave') {
     await Promise.all(Object.values(OAUTH).map((oauth) => oauth.signOut()));
     updateSettings({ upload_post: null, fal: null });

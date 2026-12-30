@@ -23,7 +23,8 @@ globalThis.fetch = async (url) => {
 };
 
 const { openToAll, outdoors, privateIp } = await import('../server/files.mjs');
-const { askThere, readBrand } = await import('../server/brand.mjs');
+const { readBrand } = await import('../server/brand.mjs');
+const { askThere } = await import('../server/outside.mjs');
 const { findChrome } = await import('../server/chrome.mjs');
 const { readJson } = await import('../server/config.mjs');
 const { footageDir, indexFootage, listFootage } = await import('../server/footage.mjs');

@@ -17,7 +17,7 @@ export const sha = (data) => createHash('sha256').update(data).digest('hex');
 export const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export const noFfmpeg = () => (spawnSync('ffmpeg', ['-version']).status === 0 ? false : 'ffmpeg is not here');
 /** What a helper that lacks nothing says of its computer. */
-export const HELPER = '0.1.0; macOS; ffmpeg 9.1; whisper yes; chrome yes';
+export const HELPER = '0.3.0; macOS; ffmpeg 9.1; whisper yes; chrome yes';
 
 /** Shuts the way out of this computer for this process, and answers the scratch folder it works in. */
 export function sealed() {
@@ -44,10 +44,13 @@ async function freePort() {
 /**
  * Starts all of it and signs somebody in. `r2`: the files go to the made-up bucket. `services`: what the stand-ins are told.
  * `person`: somebody new, as the stand-ins take them (world.person): with nothing more than an email they have just made their account.
+ * `look`: how often the clock of the server looks, in milliseconds, for a test that waits for it.
+ * `workshop`: `{}` for a server with one (test/fixtures/web-workshop/open.mjs takes what is in it), whose clock looks often.
+ * `limits`: how often each one may knock, where it is not what the server comes with (server/cloud/limits.mjs).
  * Every function that asks answers `{ status, body, text }`, and throws when the answer says where something is on the
  * server: no answer may, whoever asks and whatever for.
  */
-export async function drive({ r2 = false, who = 'ana', services = {}, person = null } = {}) {
+export async function drive({ r2 = false, who = 'ana', services = {}, person = null, workshop = null, look = null, limits = {} } = {}) {
   const scratch = sealed();
   const { startServices, visitor } = await import('../../../scripts/fake-services.mjs');
   const world = await startServices({ folder: join(scratch, 'services'), ...services });
@@ -60,14 +63,14 @@ export async function drive({ r2 = false, who = 'ana', services = {}, person = n
     rmSync(scratch, { recursive: true, force: true });
   };
   try {
-    return await started({ scratch, world, visitor, opened, close, r2, who });
+    return await started({ scratch, world, visitor, opened, close, r2, who, workshop, look, limits });
   } catch (error) {
     await close();
     throw error;
   }
 }
 
-async function started({ scratch, world, visitor, opened, close, r2, who }) {
+async function started({ scratch, world, visitor, opened, close, r2, who, workshop, look, limits }) {
   const { UPLOAD_POST_MCP } = await import('../../../server/config.mjs');
   if (UPLOAD_POST_MCP !== world.env.OPENADSTUDIO_UPLOAD_POST_MCP) throw new Error('Something of server/ was loaded before drive(), with the addresses of the real services in it. Load it after, with await import().');
   const { createGateway, readSettings } = await import('../../../server/cloud/gateway.mjs');
@@ -76,7 +79,11 @@ async function started({ scratch, world, visitor, opened, close, r2, who }) {
   const url = `http://127.0.0.1:${port}`;
   const data = join(scratch, 'data');
   mkdirSync(data, { recursive: true, mode: 0o700 });
-  const gate = createGateway(readSettings({ ...world.env, ...(r2 ? world.r2 : {}), OPENADSTUDIO_URL: url, OPENADSTUDIO_PORT: String(port), OPENADSTUDIO_DATA: data }), { print: () => {}, times: { retry: 300 }, limits: { ...LIMITS, read: { most: 9999, seconds: 60 }, change: { most: 9999, seconds: 60 } }, program: fileURLToPath(new URL('./person.mjs', import.meta.url)) });
+  const shop = workshop ? await (await import('../web-workshop/open.mjs')).openWorkshop({ url, dir: scratch, ...workshop }) : null;
+  if (shop) opened.push(shop);
+  const place = shop ? { OPENADSTUDIO_WORKSHOP: shop.address, OPENADSTUDIO_WORKSHOP_SECRET: shop.secret } : {};
+  const said = [];
+  const gate = createGateway(readSettings({ ...world.env, ...(r2 ? world.r2 : {}), OPENADSTUDIO_URL: url, OPENADSTUDIO_PORT: String(port), OPENADSTUDIO_DATA: data, ...place }), { print: (line) => said.push(line), times: { retry: 300, ...(look ? { look } : {}), ...(shop ? { look: 250, workshop: { pause: 60 } } : {}) }, limits: { ...LIMITS, read: { most: 9999, seconds: 60 }, change: { most: 9999, seconds: 60 }, ...limits }, program: fileURLToPath(new URL('./person.mjs', import.meta.url)) });
   opened.push(gate);
   await new Promise((resolve) => gate.server.listen(port, '127.0.0.1', resolve));
   const page = await visitor(url).signIn(who);
@@ -103,6 +110,9 @@ async function started({ scratch, world, visitor, opened, close, r2, who }) {
   return {
     world,
     gate,
+    /** The workshop, when there is one, and what the server printed. */
+    shop,
+    said,
     url,
     scratch,
     page,

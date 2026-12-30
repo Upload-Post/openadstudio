@@ -14,7 +14,7 @@ globalThis.fetch = async (address) => {
 };
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
-const { INSTRUCTIONS, TOOLS, Told, WEB_INSTRUCTIONS, WEB_TOOLS, addHelper, addOpenAds, answerOf, toolbox } = await import('../server/mcp.mjs');
+const { INSTRUCTIONS, TOOLS, Told, WEB_INSTRUCTIONS, WEB_TOOLS, WORKSHOP_INSTRUCTIONS, WORKSHOP_TOOLS, addHelper, addOpenAds, answerOf, toolbox } = await import('../server/mcp.mjs');
 
 const url = 'https://openadstudio.example.com';
 const QUESTION = { id: 'q1', what: 'film', title: 'Film “Dinner”', line: 'One scene of 19 s\non your fal account', yes: 'Yes, spend up to $3.10', amount: 3.1, currency: 'USD' };
@@ -50,6 +50,26 @@ test('the instructions fit where both programs cut them, and their first 512 cha
   assert.doesNotMatch(WEB_INSTRUCTIONS, /—|Type |terminal/);
 });
 
+test('where there is a workshop an agent is told of it in the place of the helper, and all of it still fits', () => {
+  assert.ok(WORKSHOP_INSTRUCTIONS.length <= 4096, `${WORKSHOP_INSTRUCTIONS.length}`);
+  const first = WORKSHOP_INSTRUCTIONS.slice(0, 512);
+  for (const words of ['Call status first', 'NEXT', 'You do the thinking', 'a ticket', 'with it workshop does the rest', 'they say yes on the dashboard', 'Never say something was approved']) assert.ok(first.includes(words), words);
+  assert.match(WORKSHOP_INSTRUCTIONS, /Call workshop with it at once, action begin, read the whole brief/);
+  // The helper is still there for whoever has it, and nobody is sent to it first.
+  assert.equal(WORKSHOP_INSTRUCTIONS.match(/openadstudio-helper/g).length, 1);
+  assert.deepEqual(WORKSHOP_TOOLS.map(({ name }) => name), [...WEB_TOOLS.map(({ name }) => name), 'workshop', 'workshop_write']);
+  assert.ok(JSON.stringify(WORKSHOP_TOOLS).length < 19_000, `${JSON.stringify(WORKSHOP_TOOLS).length}`);
+  for (const { name, description, annotations, inputSchema } of WORKSHOP_TOOLS) {
+    assert.ok(description.length <= 1024, name);
+    assert.equal(inputSchema.additionalProperties, false, name);
+    for (const field of Object.keys(inputSchema.properties)) assert.doesNotMatch(field, /approv|amount|confirm|yes|price/i, name);
+    assert.doesNotMatch(description, /—|this computer into|terminal|openadstudio-helper/, name);
+    assert.notEqual(annotations.destructiveHint, true, name);
+  }
+  const [looks, writes] = ['workshop', 'workshop_write'].map((name) => WORKSHOP_TOOLS.find((item) => item.name === name).annotations);
+  assert.deepEqual([looks.readOnlyHint, writes.readOnlyHint, looks.openWorldHint, writes.openWorldHint], [true, false, false, false]);
+});
+
 test('the terminal keeps its own words and tools', () => {
   const local = toolbox({ ask: async () => ({}), client: { name: 'Codex', asks: false } });
   assert.equal(local.instructions, INSTRUCTIONS);
@@ -57,13 +77,14 @@ test('the terminal keeps its own words and tools', () => {
   assert.ok(TOOLS.some(({ name }) => name === 'add_file'));
 });
 
-test('no tool of the web version is marked as what pays, because none does, and each one says what it is', () => {
+test('no tool of the web version is marked as what cannot be undone, and only what a budget lets go by itself reaches out', () => {
   assert.deepEqual(WEB_TOOLS.map(({ name }) => name).sort(), TOOLS.map(({ name }) => name).filter((name) => name !== 'add_file').sort());
   const reads = ['status', 'look', 'wait', 'dashboard'];
   for (const { name, description, annotations, inputSchema } of WEB_TOOLS) {
     assert.equal(annotations.readOnlyHint, reads.includes(name), name);
     if (!reads.includes(name)) assert.equal(annotations.destructiveHint, false, name);
-    assert.equal(annotations.openWorldHint, false, name);
+    // Inside a budget they approved these three reach fal and TikTok at once.
+    assert.equal(annotations.openWorldHint, ['film', 'add_ad', 'turn_on'].includes(name), name);
     assert.ok(!('idempotentHint' in annotations) || name === 'turn_off', name);
     assert.ok(description.length <= 1024, name);
     assert.equal(inputSchema.additionalProperties, false);
@@ -127,9 +148,9 @@ test('what they asked for on the dashboard is taken up as it is, with nothing of
   assert.deepEqual(asked.map(({ body }) => body), [{ task: 'plan-creatives', asked: true }, { task: 'revise-creatives', asked: true }]);
 });
 
-test('the finish is a piece of work too, that the helper does by itself', async () => {
+test('the finish is a piece of work too: a film is cut by the agent, unless there is a workshop that does it', async () => {
   const { call, asked } = box({ 'POST /api/runs': { run: run('finish-creatives'), ticket: 't-1' } });
-  assert.match(await call('work', { what: 'finish' }), /with \{"ticket":"t-1"\}: it does the rest by itself and says what to wait for\./);
+  assert.match(await call('work', { what: 'finish' }), /with \{"ticket":"t-1"\}: it says where the brief is\. Do the work yourself, then call send\./);
   assert.deepEqual(asked[0].body, { task: 'finish-creatives' });
 });
 

@@ -5,8 +5,9 @@
 // Turning an ad off acts at once, because it only saves money. Anything that may spend asks first, with the most it
 // may cost (one-ad.js).
 
-import { BLOCKED, SENTENCE, act, countedAs, readNetwork, aboutMinutes, adNow, adState, adsCall, agentName, anyOn, api, brain, broughtBy, capital, cloud, counted, dearOf, dueVersions, eachOf, failureText, fmtDay, fmtEnd, fmtTime, follow, go, goWithNew, h, hasBrain, howMany, isFilms, isOn, isOver, justAsked, link, listNames, lockFor, plural, render, requested, runAgain, saveMost, saveSignups, silence, startTask, state, tooEarly, turnOffAds, adName, wanted, withStop } from '../core.js';
+import { BLOCKED, SENTENCE, aboutMinutes, act, adName, adNow, adsCall, adState, agentName, anyOn, api, brain, broughtBy, capital, cloud, counted, countedAs, dearOf, drawsItself, dueVersions, eachOf, failureText, finishIt, finishStopped, fmtDay, fmtEnd, fmtTime, follow, go, goWithNew, h, hasBrain, howMany, isFilms, isOn, isOver, isRun, justAsked, link, listNames, lockFor, plural, readNetwork, render, requested, runAgain, saveMost, saveSignups, silence, startTask, state, tooEarly, turnOffAds, wanted, withStop } from '../core.js';
 import { button, locked, money, pageHead, playVideo, sayBox, tag } from '../parts.js';
+import { agencyBox, agencyNotes, budgetBox, hasBox, runLink } from './agency.js';
 import { askedBox, guideBox, writeScenes } from './create.js';
 import { adVideo, land, mostField, mostTyped } from './launch.js';
 import { networksThatRan } from './networks.js';
@@ -35,7 +36,7 @@ const read = () =>
       // Where they stand is as good as the last time when TikTok does not say; the numbers say why they failed.
       const now = await api('POST', '/api/launch/refresh').catch(() => null);
       if (now) state.data.launch = now.launch;
-      state.data.results = (await api('POST', '/api/results/read')).results;
+      Object.assign(state.data, await api('POST', '/api/results/read'));
       readError = null;
     } catch (error) {
       readError = error.message;
@@ -161,7 +162,8 @@ function guide(box, call, made) {
     const actions = [main, ...links.filter(Boolean).slice(0, 2)].filter(Boolean);
     // Named by their place: the keyboard stays there, whatever the button says next.
     actions.forEach((action, at) => action.setAttribute('data-key', `box-${at}`));
-    return guideBox({ head, lines: [...lines, ...no], asking, actions });
+    // Once an ad ran there is something to run: they may leave it all to their agent.
+    return guideBox({ head, lines: [...lines, ...no], asking, actions: [...actions, runLink()] });
   };
   // A scene that is filmed and only lacks its finish: that is free, and done on Create.
   const filmed = finish ? `${adName(finish)} is filmed. Finishing it is free.` : null;
@@ -212,8 +214,9 @@ function guide(box, call, made) {
   if (call.is === 'count') return say(`Which ad brings ${many}?`, ['TikTok does not count them for these ads. Type yours below, and I say which to keep.'], saveButton(results, 'primary'));
   if (call.is === 'some') return say(howMany(call.uncounted), [`TikTok does not count them for ${call.uncounted.length === 1 ? 'it' : 'them'}. Type yours below, and I say whether to keep ${call.uncounted.length === 1 ? 'it' : 'them'}.`], saveButton(results, 'primary'));
   if (call.is === 'add') return say(stays ? `${name} is your ad. ${adName(add)} can join it.` : `${adName(add)} is ready to go out.`, [each, when, addFailed()], offerButton('add', add, 'box'), [learn]);
-  // On the web the agent finishes it, when it is told.
-  if (call.is === 'finish' && cloud()) return say(`${stays ? `${name} ${on.length ? 'is your ad' : 'was the best'}. ` : ''}${adName(finish)} is filmed.`, [each, when, `I finish it on your computer, for free. Tell me in ${agentName()}:`, sayBox(SENTENCE)], null, [learn]);
+  // On the web OpenAdStudio finishes it by itself, or the agent when it is told.
+  if (call.is === 'finish' && drawsItself()) return say(`${stays ? `${name} ${on.length ? 'is your ad' : 'was the best'}. ` : ''}${adName(finish)} is filmed.`, [each, when, 'The captions, the cards and the ending are free.'], finishStopped() ? button('Finish it', finishIt, { tone: 'primary', busy: state.busy.has('run:finish-creatives') }) : null, [learn]);
+  if (call.is === 'finish' && cloud()) return say(`${stays ? `${name} ${on.length ? 'is your ad' : 'was the best'}. ` : ''}${adName(finish)} is filmed.`, [each, when, `I edit it on your computer, for free. Tell me in ${agentName()}:`, sayBox(SENTENCE)], null, [learn]);
   if (call.is === 'finish') return say(`${stays ? `${name} ${on.length ? 'is your ad' : 'was the best'}. ` : ''}${adName(finish)} is filmed, and finishing it is free.`, [each, when], button(...finishing, { tone: 'primary' }), [learn]);
 
   // Nothing to change: what is worth doing now is the next ad.
@@ -276,6 +279,8 @@ function turnOff(hook, label = `Turn off ${adName(hook)}`, props = {}) {
 
 /** The tag of one ad: what to do with it, else where it stands. One to keep that costs more than they would pay (`dear`) says that. */
 function tagOf(made, { hook, say, until }, currency, dear) {
+  // An agent that runs them decides by more than this arithmetic: here an ad is on, or it is not.
+  if (made && isRun()) return tag(...adState(made, hook));
   if (say === 'keep' && dear) return tag(`More than ${money(dear, currency, true)}`, 'warn');
   if (say === 'keep') return tag('Keep', 'ok');
   if (say === 'off') return tag('Turn off', 'warn');
@@ -292,7 +297,7 @@ function moveOf({ hook, say }, best, dear) {
   const place = { 'data-key': `row-${hook}` };
   // One with no money is on all the same: it spends again when there is some.
   if (isOn(hook) || now.standing === 'broke') {
-    if (say === 'keep' && now.more && !dear) return quiet('More days', openOffer('more', hook, 'row'), { ...place, 'aria-label': `Give ${adName(hook)} more days` });
+    if (say === 'keep' && now.more && !dear && !isRun()) return quiet('More days', openOffer('more', hook, 'row'), { ...place, 'aria-label': `Give ${adName(hook)} more days` });
     return turnOff(hook, 'Turn off', place);
   }
   return now.on && (now.standing !== 'over' || (hook === best && !dear)) ? quiet('Turn on again', openOffer('on', hook, 'row'), { ...place, 'aria-label': `Turn ${adName(hook)} on again` }) : null;
@@ -496,5 +501,19 @@ export function improve() {
   head.querySelector('.page-title-row')?.append(h('p', { class: 'page-updated imp-read' }, reading ? 'Reading…' : [when, active?.task === 'review-results' || !made?.live_since ? null : [' ', quiet('Refresh', read, { 'data-key': 'refresh' })]]));
 
   const call = adsCall();
-  return h('div', { class: 'page improve' }, head, failed ? h('p', { class: 'imp-read-failed', role: 'alert' }, `Could not read the results. ${readError}`) : null, guide(box, call, made), totals(results), ads(box, call, made), mostLine(results, made), others, learned(box, call));
+  // Left to their agent, the page tells what it did and why, in place of what it would do itself.
+  const own = hasBox();
+  return h(
+    'div',
+    { class: 'page improve' },
+    head,
+    failed ? h('p', { class: 'imp-read-failed', role: 'alert' }, `Could not read the results. ${readError}`) : null,
+    own ? agencyBox() : (budgetBox() ?? guide(box, call, made)),
+    totals(results),
+    ads(box, call, made),
+    own ? null : mostLine(results, made),
+    others,
+    own ? null : learned(box, call),
+    agencyNotes()
+  );
 }

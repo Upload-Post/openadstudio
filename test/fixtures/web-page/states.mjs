@@ -11,7 +11,7 @@ const ahead = (days) => new Date(Date.now() + days * DAY).toISOString();
 
 export const URL_ONLINE = 'https://openadstudio.example.com';
 export const AGENT = { id: 'a1', name: 'Claude Code', since: ago(60), last: ago(3) };
-export const HELPER = { seen_at: ago(3), version: '0.1.0', system: 'macOS', ffmpeg: '9.1', whisper: true, chrome: true };
+export const HELPER = { seen_at: ago(3), version: '0.3.0', system: 'macOS', ffmpeg: '9.1', whisper: true, chrome: true };
 export const SCENES = [
   ['quiet-phone', 'The quiet phone', 'Your phone hasn’t rung once.'],
   ['garage', 'The garage', 'Who is minding the shop?'],
@@ -98,11 +98,37 @@ const WAY = {
   },
 };
 
+/** Nobody runs the ads by itself yet, and what a budget for it would start from. */
+const AGENCY = { budget: null, ahead: { all: 60, day: 20 }, limits: { currency: 'EUR', daily: 20, least: 20, most: 2000, days: 30, max_days: 90 }, zone: 'Etc/GMT-1', visiting: null, last: null, visits: 0, did: [], tests: [], facts: [] };
+/** An agent that runs the ads inside a budget: what it has done, what it wants to find out and what it learnt. */
+export const runByAgent = (more = {}) => (data) => {
+  data.agency = {
+    ...AGENCY,
+    budget: { state: 'on', open: true, total: 300, day: 60, films: 10, currency: 'EUR', until: '2031-01-20', show_first: true, spent: 80, coming: 120, left: 100, today: { spent: 12, may: 40, left: 20 }, camera: { paid: 1.52, left: 8.48 }, ...more },
+    last: { id: 'v1', by: 'Claude Code', at: ago(180), ended_at: ago(170), line: 'Nobody bought yet, so I turned one off.', next: ago(-1200) },
+    visits: 1,
+    did: [{ id: 'd2', at: ago(175), what: 'Turned off “Pick one”', by: 'Claude Code', why: 'One signup for €27.40.', amount: null }, { id: 'd1', at: ago(900), what: 'Turned off “By hand”', by: 'owner', hand: true, why: null }],
+    tests: [{ id: 't2', state: 'open', question: 'Does the price bring buyers?', expects: 'One sale.', look: '2031-01-04' }, { id: 't1', state: 'closed', question: 'Does a joke sell?', learned: 'It brings people who never pay.' }],
+    facts: [{ id: 'f1', text: 'They buy within a week.', from: 'their payments' }],
+  };
+};
+
+/** What they save in their AI so that it comes by itself (server/wake.mjs STANDING, whose test holds it). */
+export const WORDS = 'You run my ads with the tools of OpenAdStudio. Call its tool status first.';
+/** What makes their agent come by itself: Claude, called an hour ago for its morning, which came. */
+export const called = ({ to = { door: 'claude', name: 'Claude', host: 'api.anthropic.com', at: ago(3000) }, last = {}, next = ago(-900) } = {}) => (data) =>
+  (data.alarm = to.door === 'own' ? { to, next: null, last: null, words: WORDS } : { to, next, last: { at: ago(60), why: ['morning'], ok: true, problem: null, link: null, came: ago(58), late: false, ...last }, words: WORDS });
+/** OpenAdStudio draws and cuts the videos itself: any AI will do, with nothing on their computer. */
+export const itself = (data) => {
+  data.cloud.workshop = true;
+  data.cloud.helper = null;
+};
+
 /** The state of somebody who has got as far as `step`; `change(data)` makes another one of it. */
 export function at(step, change = () => {}) {
   const data = {
-    version: '0.1.0',
-    serves: 5,
+    version: '0.3.0',
+    serves: 6,
     businesses: [{ id: 'default', name: 'Your business', site: null, current: true }],
     connections: { upload_post: { connected: true, method: 'oauth', email: 'ana@example.com', plan: 'Professional', checked_at: ago(1), tiktok_ad_accounts: 1 }, fal: { connected: false }, engines: [], engine: null },
     workspace: { inputs: null, business: null, competitors: [], competitors_gaps: [], competitors_generated_at: null, ads: [], patterns: null, tests: [] },
@@ -114,13 +140,15 @@ export function at(step, change = () => {}) {
     watch: { usd: 0.05, most: {}, versions: [], waiting: 0 },
     panel: { job: null, last: null },
     chat: { messages: [], rounds_left: 2, opinion_rounds: { total: 0, by: {} }, resumes: false },
+    agency: { ...AGENCY },
     formats: [],
     fields: { yellow: '#FFD60A', lime: '#C6F432' },
     field: 'yellow',
     active_run: null,
     runs: [],
     asks: [],
-    cloud: { url: URL_ONLINE, email: 'ana@example.com', storage: 'r2', agents: [], helper: null, least_helper: '0.1.0' },
+    alarm: { to: null, next: null, last: null, words: WORDS },
+    cloud: { url: URL_ONLINE, email: 'ana@example.com', storage: 'r2', agents: [], helper: null, least_helper: '0.3.0' },
     requests: [],
   };
   const names = Object.keys(WAY);
@@ -183,7 +211,19 @@ export function standIn(state) {
     'POST /api/launch/reset': () => ({ launch: server.state.launch }),
     'POST /api/launch/ad/on': () => ({ launch: server.state.launch, results: server.state.results }),
     'POST /api/launch/ad/off': () => ({ launch: server.state.launch, results: server.state.results }),
-    'POST /api/results/read': () => ({ results: server.state.results }),
+    'POST /api/results/read': () => ({ results: server.state.results, agency: server.state.agency }),
+    'POST /api/agency/budget': ({ body }) => {
+      runByAgent({ total: body.total, day: body.day, films: body.films, show_first: body.show_first })(server.state);
+      return { agency: server.state.agency };
+    },
+    'POST /api/agency/stop': () => {
+      Object.assign(server.state.agency.budget, { state: 'stopped', open: false, stopped_at: ago(0), stopped_by: 'owner' });
+      return { agency: server.state.agency };
+    },
+    'POST /api/agency/on': () => {
+      Object.assign(server.state.agency.budget, { state: 'on', open: true });
+      return { agency: server.state.agency };
+    },
     'PUT /api/results/signups': () => ({ results: server.state.results }),
     'POST /api/connections/fal/oauth': () => ({ url: 'https://fal.example/authorize' }),
     'POST /api/connections/fal/check': () => server.state.connections,
@@ -194,6 +234,18 @@ export function standIn(state) {
     'POST /auth/sign-out-everywhere': () => ({ ok: true }),
     'DELETE /auth/account': () => ({ ok: true }),
     'DELETE /oauth/agents/*': ({ last }) => ({ agents: server.state.cloud.agents.filter((agent) => agent.id !== last) }),
+    'POST /oauth/agents': ({ body }) => {
+      server.state.cloud.agents.push({ id: 'k1', name: body.name, since: ago(0), last: null });
+      return { key: 'oas_made-up-for-a-test', id: 'k1', agents: server.state.cloud.agents };
+    },
+    'PUT /api/agency/alarm': ({ body }) => {
+      server.state.alarm = called({ to: body.own ? { door: 'own', name: body.own, host: null, at: ago(0) } : undefined })(server.state);
+      return { alarm: server.state.alarm };
+    },
+    'DELETE /api/agency/alarm': () => {
+      server.state.alarm = { to: null, next: null, last: null, words: WORDS };
+      return { alarm: server.state.alarm };
+    },
     'DELETE /api/requests/*': () => {
       server.state.requests = [];
       return { ok: true };

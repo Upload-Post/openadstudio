@@ -9,7 +9,8 @@
 // --folder  where the films and the files sent to it go. Without it, one of its own that goes away at the end.
 // --auto    who says yes by itself on the sign-in pages. Without it, the page asks who you are.
 // --env     a file to write what OpenAdStudio has to be told, to load with `source`. It is printed too.
-// --film    the film fal gives. Without it, one is made with ffmpeg, once for each length asked.
+// --film    the film fal gives; or the word sketch, for each scene as it was drawn, with a sound like a voice. Without it,
+//           one is made with ffmpeg, once for each length asked.
 //
 // It stays until Ctrl+C. Then, in another terminal:
 //
@@ -285,12 +286,86 @@ const runs = (who, ad) => standing(who, ad) === 'AD_STATUS_DELIVERY_OK';
 function count(who, hours = 0) {
   if (!who.ads) return;
   const now = Date.now();
+  const ran = new Map();
   for (const ad of who.ads.ads.values()) {
     const running = runs(who, ad);
-    if (ad.since) ad.hours += Math.max(0, Math.min(now, who.ads.adgroups.get(ad.adgroup_id).ends) - ad.since) / HOUR;
-    if (running) ad.hours += hours;
-    ad.since = running ? now : null;
+    const group = who.ads.adgroups.get(ad.adgroup_id);
+    if (ad.since) {
+      ad.hours += Math.max(0, Math.min(now, group.ends) - ad.since) / HOUR;
+      ran.set(group, [...(ran.get(group) ?? []), { ad, since: ad.since }]);
+    }
+    if (running && hours) {
+      ad.hours += hours;
+      // Hours nobody waited for are all of today.
+      const day = dayIn(who.ads.account.timezone, now);
+      ad.days.set(day, (ad.days.get(day) ?? 0) + hours);
+    }
+    ad.since = running ? Math.max(now, group.starts ?? now) : null;
   }
+  for (const [group, ads] of ran) byDay(who, group, ads, Math.min(now, group.ends));
+}
+const dayIn = (zone, at) => new Date(at).toLocaleDateString('en-CA', { timeZone: zone });
+/**
+ * The hours the ads of an ad group were shown, by the day of the ad account's own clock: TikTok tells its numbers of each
+ * one. `shares`: how much of the budget of each day went on each ad. TikTok spends a day's budget in what is left of that
+ * day, so an ad turned on at six in the afternoon takes all of it; and the ads that share one share it, most of it for the
+ * one that is clicked more.
+ */
+function byDay(who, group, ads, until) {
+  const zone = who.ads.account.timezone;
+  const liked = new Map(ads.map(({ ad }) => [ad, who.truth ? who.truth(ad).click ** 2 : 1]));
+  group.gone ??= new Map();
+  for (let at = Math.min(...ads.map(({ since }) => since)); at < until; ) {
+    const next = Math.min(until, (Math.floor(at / HOUR) + 1) * HOUR);
+    const day = dayIn(zone, at);
+    let left = HOUR - (at % HOUR);
+    while (dayIn(zone, at + left) === day) left += HOUR;
+    const gone = group.gone.get(day) ?? 0;
+    const part = (1 - gone) * ((next - at) / left);
+    group.gone.set(day, gone + part);
+    const on = ads.filter(({ since }) => since <= at).map(({ ad }) => ad);
+    const all = on.reduce((sum, ad) => sum + liked.get(ad), 0);
+    for (const ad of on) {
+      ad.days.set(day, (ad.days.get(day) ?? 0) + (next - at) / HOUR);
+      ad.shares.set(day, (ad.shares.get(day) ?? 0) + (part * liked.get(ad)) / all);
+    }
+    at = next;
+  }
+}
+
+/** How many there were when `mean` were to be expected, by a luck that is always the same for the same name and only grows with the mean. */
+function some(mean, name) {
+  const luck = steady(name, 0, 1);
+  if (mean > 40) return Math.max(0, Math.round(mean + Math.sqrt(mean) * Math.log(Math.max(luck, 1e-9) / Math.max(1 - luck, 1e-9)) * 0.55));
+  let [many, chance, sum] = [0, Math.exp(-mean), Math.exp(-mean)];
+  while (luck > sum && many < 200) sum += (chance *= mean / (many += 1));
+  return many;
+}
+/**
+ * What an ad did on some days when somebody has said how good it is (`truth`, for a month that is made up whole:
+ * scripts/month.mjs): `truth(ad)` answers what 1,000 views cost, the share that stays, clicks, signs up and buys, and what
+ * a sale is worth. TikTok writes a sale on the day of its click, but it only comes when they pay: most the same day, some
+ * a week later.
+ */
+function trueNumbers(who, ad, days) {
+  const group = who.ads.adgroups.get(ad.adgroup_id);
+  const { cpm, stay, stay6, end, click, signup, buy, worth } = who.truth(ad);
+  const today = Date.parse(dayIn(who.ads.account.timezone, Date.now()));
+  const all = { spend: 0, impressions: 0, stay: 0, stay6: 0, end: 0, clicks: 0, signups: 0, sales: 0, worth: 0 };
+  for (const day of days) {
+    const share = ad.shares.get(day) ?? 0;
+    const name = `${ad.name} ${day}`;
+    const spend = Math.round(group.budget * share * steady(`${name} pace`, 0.93, 1) * 100) / 100;
+    const impressions = Math.round((spend / cpm / steady(`${name} cpm`, 0.88, 1.14)) * 1000);
+    const clicks = some(impressions * click, `${name} clicks`);
+    const signups = some(clicks * signup, `${name} signups`);
+    const sales = Array.from({ length: some(signups * buy, `${name} sales`) }, (_, n) => {
+      const slow = steady(`${name} sale ${n}`, 0, 1);
+      return slow < 0.6 ? 0 : slow < 0.75 ? 1 : slow < 0.9 ? 3 : 6;
+    }).filter((after) => Date.parse(day) + after * 24 * HOUR <= today).length;
+    for (const [key, value] of Object.entries({ spend, impressions, stay: Math.round(impressions * stay), stay6: Math.round(impressions * stay6), end: Math.round(impressions * end), clicks, signups, sales, worth: sales * worth })) all[key] += value;
+  }
+  return { ...all, spend: Math.round(all.spend * 100) / 100 };
 }
 
 /** The pixel that sees what an ad brings: its group's or, of a plain one, its own. */
@@ -301,31 +376,32 @@ const pixelOf = (who, ad) => who.ads.pixels.find((pixel) => pixel.pixel_id === (
  * its own. It brings what its group looks for and, with a pixel, whatever else its site ever told of: `events` are the
  * numbers of the report that were asked for, how many of each and what they were worth.
  */
-function numbersOf(who, ad, withEvents, events = []) {
+function numbersOf(who, ad, withEvents, events = [], day = null) {
   const group = who.ads.adgroups.get(ad.adgroup_id);
   const sharing = [...who.ads.ads.values()].filter((other) => other.adgroup_id === ad.adgroup_id && other.hours > 0).length || 1;
-  const spend = Math.round(((group.budget * ad.hours) / 24 / sharing) * 100) / 100;
-  const impressions = Math.round((spend / steady(`${ad.ad_id} cpm`, 6, 11)) * 1000);
-  const clicks = Math.round(impressions * steady(`${ad.ad_id} ctr`, 0.007, 0.022));
-  const signups = who.brings === false ? 0 : Math.round(clicks * steady(`${ad.ad_id} signups`, 0.03, 0.16));
-  const others = who.brings === false ? 0 : Math.round(clicks * steady(`${ad.ad_id} results`, 0.02, 0.08));
-  // One that was made elsewhere (`adopt`) goes on from what it had.
-  const had = ad.had ?? {};
+  const known = who.truth ? trueNumbers(who, ad, day ? [day] : [...ad.shares.keys()]) : null;
+  const spend = known?.spend ?? Math.round(((group.budget * (day ? (ad.days.get(day) ?? 0) : ad.hours)) / 24 / sharing) * 100) / 100;
+  const impressions = known?.impressions ?? Math.round((spend / steady(`${ad.ad_id} cpm`, 6, 11)) * 1000);
+  const clicks = known?.clicks ?? Math.round(impressions * steady(`${ad.ad_id} ctr`, 0.007, 0.022));
+  const signups = known?.signups ?? (who.brings === false ? 0 : Math.round(clicks * steady(`${ad.ad_id} signups`, 0.03, 0.16)));
+  const others = known?.sales ?? (who.brings === false ? 0 : Math.round(clicks * steady(`${ad.ad_id} results`, 0.02, 0.08)));
+  // One that was made elsewhere (`adopt`) goes on from what it had, of which nobody knows the days.
+  const had = (day ? null : ad.had) ?? {};
   const with_ = (name, now) => String(Math.round((Number(had[name] ?? 0) + now) * 100) / 100);
   const brings = (event) => (event === 'CompleteRegistration' ? signups : others) + Number(event === group.event ? (had.results ?? 0) : 0);
   const pixel = pixelOf(who, ad);
   const told = {};
   for (const event of [group.event, ...(pixel ? ['CompleteRegistration', ...pixel.heard.map((one) => one.event)] : [])].filter((one) => TOLD[one])) {
     const [, count, value] = TOLD[event];
-    Object.assign(told, { [count]: brings(event), [value]: Math.round(brings(event) * steady(`${ad.ad_id} worth`, 35, 80) * 100) / 100 });
+    Object.assign(told, { [count]: brings(event), [value]: known && event !== 'CompleteRegistration' ? known.worth : Math.round(brings(event) * steady(`${ad.ad_id} worth`, 35, 80) * 100) / 100 });
   }
   return {
     spend: with_('spend', spend),
     impressions: with_('impressions', impressions),
     clicks: with_('clicks', clicks),
-    video_watched_2s: with_('views_2s', Math.round(impressions * steady(`${ad.ad_id} 2s`, 0.15, 0.3))),
-    video_watched_6s: with_('views_6s', Math.round(impressions * steady(`${ad.ad_id} 6s`, 0.05, 0.12))),
-    video_views_p100: with_('finished', Math.round(impressions * steady(`${ad.ad_id} end`, 0.01, 0.04))),
+    video_watched_2s: with_('views_2s', known?.stay ?? Math.round(impressions * steady(`${ad.ad_id} 2s`, 0.15, 0.3))),
+    video_watched_6s: with_('views_6s', known?.stay6 ?? Math.round(impressions * steady(`${ad.ad_id} 6s`, 0.05, 0.12))),
+    video_views_p100: with_('finished', known?.end ?? Math.round(impressions * steady(`${ad.ad_id} end`, 0.01, 0.04))),
     // TikTok's word for whatever the ad group looks for.
     conversion: String(group.event ? brings(group.event) : Number(with_('clicks', clicks))),
     ...(withEvents ? { user_registration: String(brings('CompleteRegistration')) } : {}),
@@ -399,16 +475,28 @@ function adsActions(who, take, base) {
   const newAd = (ad) => {
     const group = given(world.adgroups, ad.adgroup_id, 'ad group');
     const id = world.next();
-    world.ads.set(id, { ad_id: id, campaign_id: group.campaign_id, on: false, hours: 0, since: null, ...ad, adgroup_id: group.adgroup_id });
+    world.ads.set(id, { ad_id: id, campaign_id: group.campaign_id, on: false, hours: 0, since: null, days: new Map(), shares: new Map(), ...ad, adgroup_id: group.adgroup_id });
     return id;
   };
   const wanted = (filter, items) => items.filter((item) => Object.entries(filter).every(([name, ids]) => !ids || list(ids).map(String).includes(String(item[name.replace(/s$/, '').replace(/^smart_plus_/, '')]))));
 
-  /** A row for each of `ids` that was shown. TikTok reports a Smart+ ad by its creatives, never by the ad's own number. */
-  const rowsOf = (ids, metrics) =>
+  /**
+   * A row for each of `ids` that was shown, or one for each of its days between two (`span`: { from, to }). TikTok reports a
+   * Smart+ ad by its creatives, never by the ad's own number.
+   */
+  const rowsOf = (ids, metrics, span = null) =>
     [...world.ads.values()]
       .filter((ad) => ad.hours > 0 || ad.had)
-      .flatMap((ad) => (ad.smart ? ad.creatives.map((creative) => creative.id) : [ad.ad_id]).filter((name) => ids.includes(name)).map((name) => ({ dimensions: { ad_id: name }, metrics: metrics(ad) })));
+      .flatMap((ad) =>
+        (ad.smart ? ad.creatives.map((creative) => creative.id) : [ad.ad_id])
+          .filter((name) => ids.includes(name))
+          .flatMap((name) => (span ? [...ad.days.keys()].filter((day) => day >= span.from && day <= span.to).sort() : [null]).map((day) => ({ dimensions: { ad_id: name, ...(day ? { stat_time_day: `${day} 00:00:00` } : {}) }, metrics: metrics(ad, day) })))
+      );
+  /** The days between two that a report by the day is of. TikTok gives 30 at most. */
+  const spanOf = ({ start_date: from, end_date: to }) => {
+    if (!from || !to || Date.parse(to) - Date.parse(from) > 29 * 24 * HOUR) throw new Refusal(400, 'tiktok_ads_invalid', 'start_date, end_date: at most 30 days by day');
+    return { from, to };
+  };
 
   const actions = {
     accounts: () => ({ accounts: [world.account] }),
@@ -512,6 +600,19 @@ function adsActions(who, take, base) {
       return { adgroup_id: group.adgroup_id };
     },
 
+    /** Why TikTok turned an ad down: a word of its own, or the one a test gave it (`denied`). */
+    reporting_get_reviews: ({ params }) => {
+      const smart = params.level === 'smart_plus_ad';
+      if (!smart && params.level !== 'ad') throw new Refusal(400, 'tiktok_ads_invalid_param', 'level: only ads are here');
+      const map = Object.fromEntries(
+        list(params[smart ? 'smart_plus_ad_ids' : 'ad_ids']).map((id) => {
+          const ad = given(world.ads, id, 'ad');
+          const { reasons = ['Ad content is misleading'], suggestion = null } = typeof ad.denied === 'object' && ad.denied ? ad.denied : {};
+          return [id, ad.denied ? { is_approved: false, review_status: 'UNAVAILABLE', reject_info: [{ reasons, ...(suggestion ? { suggestion } : {}), content_info: { content_type: 'AD_TEXT' } }] } : { is_approved: true, review_status: 'ALL_AVAILABLE', reject_info: [] }];
+        })
+      );
+      return { level: params.level, review_info: { ad_review_map: map } };
+    },
     /** TikTok's own report: only the metrics that were asked for. */
     api_get: ({ endpoint, params }) => {
       if (endpoint !== 'report/integrated/get') throw new Refusal(404, 'not_found', 'This operation is not available.');
@@ -520,10 +621,11 @@ function adsActions(who, take, base) {
       const other = list(params.metrics).find((name) => !known.includes(name));
       if (other || !list(params.metrics).length) throw new Refusal(400, 'tiktok_ads_invalid', `metrics: invalid metric field: ${other}`);
       const ids = JSON.parse(list(params.filtering).find((filter) => filter.field_name === 'ad_ids')?.filter_value ?? '[]');
-      const rows = rowsOf(ids, (ad) => {
-        const metrics = numbersOf(who, ad, false, params.metrics);
+      count(who);
+      const rows = rowsOf(ids, (ad, day) => {
+        const metrics = numbersOf(who, ad, false, params.metrics, day);
         return Object.fromEntries(params.metrics.map((name) => [name, metrics[name]]));
-      });
+      }, list(params.dimensions).includes('stat_time_day') ? spanOf(params) : null);
       return { data: { list: rows, page_info: { page: 1, page_size: params.page_size, total_number: rows.length, total_page: 1 } } };
     },
     /** What a pixel heard between two days, of each event: from the page, from the server, and what an ad brought. */
@@ -545,7 +647,7 @@ function adsActions(who, take, base) {
 
     insights: ({ params }) => {
       count(who);
-      const rows = rowsOf(String(params.ids ?? '').split(',').filter(Boolean), (ad) => numbersOf(who, ad, params.web_events === true));
+      const rows = rowsOf(String(params.ids ?? '').split(',').filter(Boolean), (ad, day) => numbersOf(who, ad, params.web_events === true, params.web_events === true && day ? Object.values(TOLD).map(([, name]) => name) : [], day), params.breakdown === 'day' ? spanOf(params) : null);
       const sum = (key) => rows.reduce((total, row) => total + Number(row.metrics[key]), 0);
       return { currency: world.account.currency, totals: { spend: String(Math.round(sum('spend') * 100) / 100), impressions: String(sum('impressions')), clicks: String(sum('clicks')) }, rows };
     },
@@ -919,13 +1021,14 @@ export async function startServices({ port = 0, folder = null, auto = null, film
 
   /** The film of so many seconds: made once with ffmpeg, a moving picture and a sound like a voice. */
   const making = new Map();
+  const voice = (seconds) => `aevalsrc='0.3*sin(2*PI*170*t)*(0.5+0.5*sin(2*PI*3.7*t))':s=48000:d=${seconds}`;
   function filmOf(seconds) {
-    if (film) return Promise.resolve(film);
+    if (film && film !== 'sketch') return Promise.resolve(film);
     const file = join(root, 'films', `film-${seconds}.mp4`);
     if (existsSync(file)) return Promise.resolve(file);
     if (!making.has(seconds)) {
       const part = join(root, 'films', `making-${seconds}.mp4`);
-      const args = ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', `testsrc2=size=720x1280:rate=24:duration=${seconds}`, '-f', 'lavfi', '-i', `aevalsrc='0.3*sin(2*PI*170*t)*(0.5+0.5*sin(2*PI*3.7*t))':s=48000:d=${seconds}`, '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '34', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ac', '2', '-shortest', '-movflags', '+faststart', part];
+      const args = ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', `testsrc2=size=720x1280:rate=24:duration=${seconds}`, '-f', 'lavfi', '-i', voice(seconds), '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '34', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ac', '2', '-shortest', '-movflags', '+faststart', part];
       const done = promisify(execFile)(process.env.OPENADSTUDIO_FFMPEG || 'ffmpeg', args, { timeout: 60_000 }).then(
         () => (renameSync(part, file), file),
         (error) => {
@@ -937,13 +1040,24 @@ export async function startServices({ port = 0, folder = null, auto = null, film
     }
     return making.get(seconds);
   }
+  /** The film of a job that is its own sketch, for whoever wants to look at it: made once. */
+  function drawnFilm(job) {
+    if (!making.has(job.id)) {
+      const sketch = [...world.files].find(([id]) => job.input.video_urls[0] === `${urls.fal}/files/${id}`)[1];
+      const [part, file] = ['making', 'film'].map((name) => join(root, 'films', `${name}-${job.id}.mp4`));
+      const args = ['-y', '-loglevel', 'error', '-i', sketch.file, '-f', 'lavfi', '-i', voice(job.seconds), '-map', '0:v', '-map', '1:a', '-vf', 'scale=720:1280', '-r', '24', '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-t', String(job.seconds), part];
+      making.set(job.id, promisify(execFile)(process.env.OPENADSTUDIO_FFMPEG || 'ffmpeg', args, { timeout: 60_000 }).then(() => (renameSync(part, file), file)));
+    }
+    return making.get(job.id);
+  }
+  const filmed = (job) => (film === 'sketch' ? drawnFilm(job) : filmOf(job.seconds));
   /** The film of one job: the same picture for all, and bytes of its own (a `free` box at the end, which every player skips), so whose it is can be told. */
   async function filmFor(job) {
     const mark = Buffer.from(`${job.who.id} ${job.id}`);
     const box = Buffer.alloc(8);
     box.writeUInt32BE(8 + mark.length);
     box.write('free', 4);
-    return Buffer.concat([readFileSync(await filmOf(job.seconds)), box, mark]);
+    return Buffer.concat([readFileSync(await filmed(job)), box, mark]);
   }
 
   const jobShown = (job, index) => {
@@ -1003,7 +1117,7 @@ export async function startServices({ port = 0, folder = null, auto = null, film
         world.jobs.set(job.id, job);
         if (job.name) world.names.set(`${who.id} ${job.name}`, job.id);
         who.spent = Math.round((who.spent + usd) * 10_000) / 10_000;
-        filmOf(job.seconds).catch(() => {});
+        filmed(job).catch(() => {});
         return jobShown(job, request.index);
       });
       return { batch_status: 'accepted', jobs };
@@ -1198,7 +1312,7 @@ export async function startServices({ port = 0, folder = null, auto = null, film
           const { video_id: film, image_id: cover } = launch.creatives?.[hook] ?? {};
           for (const [id, kind] of [[film, 'video'], [cover, 'image']]) if (id) ads.library.set(id, { kind, name: hook });
           const info = film && cover ? { video_info: { video_id: film }, image_info: [{ web_uri: cover }], ...(ad.ai_label ? { aigc_disclosure_type: 'SELF_DISCLOSURE' } : {}) } : {};
-          ads.ads.set(String(ad.id), { ad_id: String(ad.id), campaign_id: campaign, adgroup_id: group, name: ad.name ?? hook, smart, url: ad.url, on, hours: 0, since: null, had, denied: ad.state === 'rejected', said: {}, texts: smart && (ad.text ?? launch.settings.ad_text) ? [ad.text ?? launch.settings.ad_text] : [], creatives: [{ id: ads.next(), info }] });
+          ads.ads.set(String(ad.id), { ad_id: String(ad.id), campaign_id: campaign, adgroup_id: group, name: ad.name ?? hook, smart, url: ad.url, on, hours: 0, since: null, days: new Map(), shares: new Map(), had, denied: ad.state === 'rejected', said: {}, texts: smart && (ad.text ?? launch.settings.ad_text) ? [ad.text ?? launch.settings.ad_text] : [], creatives: [{ id: ads.next(), info }] });
         }
       }
       count(who);

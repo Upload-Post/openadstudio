@@ -27,6 +27,9 @@ const eventsFile = (id) => join(runsDir(), `${id}.jsonl`);
 
 /** The run in progress, if any: { run, events, child, cancelled, timer, stderr }. One at a time. `undo`: its worker is outside (startOutside). */
 let active = null;
+/** Who is told that a run is over, once it is written down: whoever has to do something about it at once (cloud/person.mjs). */
+let told = () => {};
+export const whenRunEnds = (does) => (told = does);
 /** True while a run is being prepared, so two requests cannot both get past the "one at a time" check. */
 let starting = false;
 
@@ -153,7 +156,7 @@ export async function startRun({ task: taskId, browser = false, options = {}, wh
  */
 async function work(taskId, task, options, who = null) {
   const id = newId();
-  const run = { id, task: taskId, ...(who ? { who } : {}), workspace: currentWorkspace(), title: task.title, engine: 'openads', browser: false, status: 'running', started_at: new Date().toISOString(), finished_at: null, summary: null, error: null, cost_usd: null, spend_usd: null, duration_ms: null };
+  const run = { id, task: taskId, ...(who ? { who } : {}), ...(options.cap > 0 ? { cap_usd: options.cap } : {}), workspace: currentWorkspace(), title: task.title, engine: 'openads', browser: false, status: 'running', started_at: new Date().toISOString(), finished_at: null, summary: null, error: null, cost_usd: null, spend_usd: null, duration_ms: null };
   const controller = new AbortController();
   const state = { run, events: [], child: null, controller, cancelled: false, timedOut: false };
   active = state;
@@ -195,6 +198,7 @@ async function work(taskId, task, options, who = null) {
       emit(state, { kind: 'end', status: run.status, error: run.error, ...(run.stopped_by ? { stopped_by: run.stopped_by } : {}) });
       save(run);
       active = null;
+      told(run);
     });
   return run;
 }
@@ -370,6 +374,7 @@ async function launch(taskId, task, workspace, browser, options) {
     emit(state, { kind: 'end', status: run.status, error: run.error, ...(run.stopped_by ? { stopped_by: run.stopped_by } : {}) });
     save(run);
     active = null;
+    told(run);
   };
   child.on('error', (error) => finish(null, error));
   child.on('close', (code) => finish(code, null));
@@ -385,7 +390,7 @@ async function launch(taskId, task, workspace, browser, options) {
  * to outlive this process is cloud/jobs.mjs's: `prepare(id)` does the server's half of what comes before and writes it
  * down, and `undo(run, { by })` puts things back when somebody stops the run.
  */
-export async function startOutside({ task: taskId, options = {}, engine, agent = null, prepare, undo, onStart = null }) {
+export async function startOutside({ task: taskId, options = {}, engine, agent = null, alone = false, prepare, undo, onStart = null }) {
   const task = taskOf(taskId);
   if (!task) throw new UserError('Unknown task.');
   if (active || starting) throw new UserError(BUSY);
@@ -395,11 +400,11 @@ export async function startOutside({ task: taskId, options = {}, engine, agent =
     if (notReady) throw new UserError(notReady);
     onStart?.();
     const id = newId();
-    const run = { id, task: taskId, workspace: currentWorkspace(), title: task.title, engine, ...(agent ? { agent } : {}), outside: true, browser: false, status: 'running', started_at: new Date().toISOString(), finished_at: null, summary: null, error: null, cost_usd: null, duration_ms: null };
+    const run = { id, task: taskId, workspace: currentWorkspace(), title: task.title, engine, ...(agent ? { agent } : {}), ...(alone ? { alone: true } : {}), outside: true, browser: false, status: 'running', started_at: new Date().toISOString(), finished_at: null, summary: null, error: null, cost_usd: null, duration_ms: null };
     await prepare(id);
     active = { run, events: [], child: null, cancelled: false, undo };
     save(run);
-    emit(active, { kind: 'notice', text: `Started by ${agent ?? 'your agent'}.` });
+    emit(active, { kind: 'notice', text: alone ? 'OpenAdStudio began this by itself.' : `Started by ${agent ?? 'your agent'}.` });
     return run;
   } finally {
     starting = false;
@@ -424,6 +429,7 @@ export function endOutside(run, outcome) {
   emit(state, { kind: 'end', status: run.status, error: run.error, ...(run.stopped_by ? { stopped_by: run.stopped_by } : {}) });
   save(run);
   if (state === active) active = null;
+  told(run);
 }
 
 function stop(state) {
@@ -466,7 +472,7 @@ export function stopActiveRun() {
 }
 
 /** Who stopped a run, as its log and the page say it. */
-export const STOPPED_BY = { page: 'Stopped with the Stop button.', agent: 'Stopped from Claude Code or Codex.', server: 'Stopped because OpenAdStudio was closed.' };
+export const STOPPED_BY = { page: 'Stopped with the Stop button.', agent: 'Stopped by your agent.', server: 'Stopped because OpenAdStudio was closed.' };
 
 /** What the CLI prints when the session it was asked to resume is gone (Claude Code: "No conversation found"). */
 const lostSession = (stderr) => /no conversation found|session .{0,40}not found|could not resume/i.test(String(stderr ?? ''));

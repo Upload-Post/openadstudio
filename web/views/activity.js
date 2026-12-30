@@ -1,7 +1,7 @@
 // Every run, and for the one picked what it did. This is the one page where logs live: the other pages
 // say a run is working, or that it failed and why, and send the reader here for the steps.
 
-import { TASKS, adSteps, cannotRun, cloud, engineName, failureText, fmtDay, fmtDuration, fmtTime, go, h, nothingLost, openRun, planOptions, startTask, state, steps, usd } from '../core.js';
+import { TASKS, adSteps, cannotRun, cloud, drawsItself, engineName, failureText, fmtDay, fmtDuration, fmtTime, go, h, nothingLost, openRun, planOptions, startTask, state, steps, usd } from '../core.js';
 import { button, capped, elapsed, foldRow, locked, logLine, pageHead, prose, toggle } from '../parts.js';
 
 // The word beside a run that did not simply finish. A finished run needs none.
@@ -33,7 +33,7 @@ function runItem(run) {
 
 // The videos and the launch are OpenAdStudio's own work: what they made stays. A research run that did not finish saved nothing.
 const own = (run) => run.engine === 'openads';
-const keptOf = (run) => (own(run) ? 'What was made is kept.' : run.task === 'finish-creatives' ? 'Nothing is lost.' : run.task === 'bring-business' ? 'It is as it was on your computer.' : run.outside ? 'What your agent had written is still on your computer.' : 'Nothing was saved.');
+const keptOf = (run) => (own(run) ? 'What was made is kept.' : run.task === 'finish-creatives' ? 'Nothing is lost.' : run.task === 'bring-business' ? 'It is as it was on your computer.' : run.outside && !drawsItself() ? 'What your agent had written is still on your computer.' : 'Nothing was saved.');
 
 /**
  * The way on after a run that did not finish, or null. Only for the latest run of its kind: an older

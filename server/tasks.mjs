@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { isRunByAgent, readBook } from './agency.mjs';
 import { brandNote, readBrandFile, readBrandQuietly } from './brand.mjs';
 import { ROOT, cloud, currentWorkspace, getSecret, readJson } from './config.mjs';
 import { countedBy } from './conversions.mjs';
@@ -15,11 +16,12 @@ import { checkTake, clearTake, keepTake } from './record.mjs';
 import { addAd, checkAdd, currencyOf, launchState, launchable, normalizeSettings, otherSince, prepare, readLaunch } from './launch.mjs';
 import { checkPut, putThere, scenesThere } from './elsewhere.mjs';
 import { AD_NETWORKS } from './networks.mjs';
+import { lessonsOf } from './notebook.mjs';
 import { bestOfOurs, layOutOurs, oursNote } from './ours.mjs';
-import { checkReview, decisionOf, fetchResults, learnings, markNewer, readResults } from './results.mjs';
+import { checkReview, decisionOf, fetchResults, learnings, markNewer, readResults, readReview } from './results.mjs';
 import { INSTALL, knownSceneTools, sceneTools } from './scenes.mjs';
 import { ACTED, FILMING, FILMS, askedOf, asksReshoot, inPlace, isActed, keepAsked, leftOut, notePage, takeKey } from './script.mjs';
-import { SHOT_NAMES, STAGE, THING_KINDS } from './stage.mjs';
+import { DEFAULT_SIZE, SHOT_TALL, STAGE, THING_KINDS } from './stage.mjs';
 import { prepareTheirs, readTheirs, theirsNote } from './theirs.mjs';
 import * as studio from './studio.mjs';
 import { DRAFT_ROUNDS, checkPlan, creativeDir, dueItems, filmPrice, filmedScenes, finishedFilms, holdPaid, launchedNames, keepChoices, keepPlan, keepScenes, madeVideos, ownerChoices, paidScenes, paidText, prepareFootage, produce, rawPlan, readPlan, redraftStale, restorePlan, sceneSnapshot, versionHash, watchDrafts, watchPlan } from './studio.mjs';
@@ -391,8 +393,9 @@ export const TASKS = {
 };
 
 /**
- * The tasks there are only in the web version. The finish of a filmed scene is cut on the person's computer, for nothing:
- * the server only says which scenes, and checks and keeps what comes (cloud/jobs.mjs). `draw` are the scenes whose
+ * The tasks there are only in the web version. A filmed scene is cut into the finished ad by the person's own agent, on
+ * their computer and for nothing (cut.mjs), one scene at a time: the server only says which one, and checks and keeps what
+ * comes (cloud/jobs.mjs). The workshop, where there is one, cuts all of them with a program. `draw` are the scenes whose
  * sketch never came, which nobody can film until it does.
  */
 const WEB_TASKS = {
@@ -403,7 +406,12 @@ const WEB_TASKS = {
       const { hooks, draw } = unfinished(options);
       return hooks.length || draw.length ? null : 'Nothing is waiting to be finished.';
     },
-    cloud: { before: (options) => unfinished(options) },
+    cloud: {
+      before: (options) => {
+        const { hooks, draw } = unfinished(options);
+        return { hooks: cloud()?.workshop ? hooks : hooks.slice(0, 1), draw };
+      },
+    },
   },
   // What is in the OpenAdStudio of their own computer, sent by the helper there (cloud/bring.mjs). It leaves files in a business of its own.
   'bring-business': { title: 'Bring a business from their computer', outputs: [], ready: () => null, cloud: {} },
@@ -430,7 +438,7 @@ function unfilmable(plan, hooks) {
   if (!isActed(plan)) return NOT_ONLINE;
   const done = filmedScenes(plan);
   const wanted = plan.hooks.filter((hook) => (hooks ? hooks.includes(hook.id) : !hook.off) && !done.includes(hook.id));
-  if (!wanted.length) return 'It is filmed already. Your agent cuts it on your computer, for nothing: tell it “Do what OpenAdStudio is waiting for”.';
+  if (!wanted.length) return cloud()?.workshop ? 'It is filmed already. OpenAdStudio cuts it by itself, for nothing.' : 'It is filmed already. Your agent cuts it on your computer, for nothing: tell it “Do what OpenAdStudio is waiting for”.';
   const bare = wanted.filter((hook) => !studio.sketchOn(currentWorkspace(), hook)).map((hook) => `“${hook.name ?? hook.id}”`);
   return bare.length ? `Your agent has not drawn ${listed(bare)} yet, and fal films from the drawing. Tell it “Do what OpenAdStudio is waiting for”.` : null;
 }
@@ -444,12 +452,13 @@ const added = ({ add: { launch: shown, ...asked } = {}, yes } = {}) => ({ ...ask
 /** An ad for another network as elsewhere.mjs takes it. */
 const putIn = ({ put = {} } = {}) => put;
 
-/** The make of the web version: the films alone. What follows is cut by the person's agent (`finish-creatives`). */
+/** The make of the web version: the films alone. What follows is cut by the workshop or, without one, by the person's agent (`finish-creatives`). */
 async function film({ cap, hooks = null, yes }, { signal, emit }) {
   const { filmed: ids, spent_usd } = await studio.filmScenes({ cap, hooks, scripts: yes?.scripts, ws: currentWorkspace(), signal, emit });
   const paid = spent_usd > 0 ? `Paid $${spent_usd.toFixed(2)} to fal.` : 'Nothing was paid.';
   // Read by the person on the page and by their agent alike: what comes next is told to each apart.
-  return { summary: `Filmed ${ids.length} ${ids.length === 1 ? 'scene' : 'scenes'}. ${paid} What is left is the finish, which is free.`, spend_usd: spent_usd };
+  const left = cloud()?.workshop ? `OpenAdStudio cuts ${ids.length === 1 ? 'it' : 'them'} now, by itself and for nothing.` : `What is left is to cut ${ids.length === 1 ? 'it' : 'them'}, which is free.`;
+  return { summary: `Filmed ${ids.length} ${ids.length === 1 ? 'scene' : 'scenes'}. ${paid} ${left}`, spend_usd: spent_usd };
 }
 
 /** After the ads were looked for: the old ones let go, and the pictures the research noted fetched now, since their addresses stop working within days. */
@@ -1097,6 +1106,28 @@ function countedNote({ kind, many, money }) {
   return ` These ads count ${many}, not signups: \`signups\` is how many ${many} an ad brought, and \`cost_per_signup\` what each one cost.${money ? ' `value` is what they were worth, and `returned` how many times what was spent; the call goes by how many they were, never by that.' : ''}`;
 }
 
+/**
+ * Who decides on the ads, for the one who reviews them. With a budget its owner approved (agency.mjs) it is the agent that
+ * runs them, with its own reasons, and the arithmetic is one more thing it is told; without one it is the arithmetic, and
+ * the owner does it on the page.
+ */
+const DECIDES = {
+  agent: {
+    who_decides: 'You run these ads by yourself, inside the budget the owner approved: which ad goes off, which one gets more money and what is filmed next is yours to decide, with your own reasons, in your visit (the tool `agency`). What the arithmetic makes of each ad is below: one more opinion, which knows nothing of what you learnt.',
+    who_acts: 'It is only what the arithmetic says. When you decide otherwise, say why in `learned`, and do it with the tools: nothing written here turns an ad on or off.',
+  },
+  page: {
+    who_decides: 'You do not decide the winner, nor which ad is turned off: OpenAdStudio worked both out with arithmetic, and they are below.',
+    who_acts: 'Never propose turning an ad on or off, more days or another budget: the page does that, with its amount.',
+  },
+};
+/** What the ads of before taught: the last review, and what the agent that runs them wrote in its notebook. */
+function lessons() {
+  const [reviewed, noted] = [learnings(), lessonsOf(readBook())];
+  if (!noted) return reviewed;
+  return readReview() ? `${noted}\n\n${reviewed}` : noted;
+}
+
 /** The call on each ad, already made, for the one who explains it. */
 function decisionText() {
   const results = readResults();
@@ -1174,8 +1205,11 @@ export function renderPrompt(taskId, { inputs, browser = false, uploadPost = fal
     film_seconds: `${FILMING.seconds.least} to ${FILMING.seconds.most}`,
     used_ids: films ? usedNames(planning) : '',
     stage_people: STAGE.people,
-    stage_things: THING_KINDS.map((kind) => `\`${kind}\``).join(', '),
-    stage_shots: SHOT_NAMES.map((name) => `\`${name}\``).join(', '),
+    stage_things: THING_KINDS.map((kind) => [`\`${kind}\``, ...(DEFAULT_SIZE[kind] ?? [])].join(' ')).join(', '),
+    stage_shots: Object.entries(SHOT_TALL).map(([name, tall]) => `\`${name}\` ${tall}`).join(', '),
+    stage_made: STAGE.made,
+    stage_parts: STAGE.parts,
+    stage_pieces: STAGE.pieces,
     formats: writing ? formatsNote(planning ? options?.formats : (readPlan()?.plan?.formats ?? []), { revising }) : '',
     scenes: writing ? scenesNote({ planning }) : '',
     proof: writing ? proofNote(workspace, inputs, revising ? readPlan()?.plan : testAbout(chosen)) : '',
@@ -1185,6 +1219,7 @@ export function renderPrompt(taskId, { inputs, browser = false, uploadPost = fal
     // Their ad itself, laid out by the task's `before` (theirs.mjs): empty when its video is not on file.
     their_video: writing ? theirsNote(readTheirs(), { watches, hears }) : '',
     decision: taskId === 'review-results' ? decisionText() : '',
+    ...DECIDES[isRunByAgent() ? 'agent' : 'page'],
     judge: planning ? judgeText(false) : revising ? judgeText(true) : '',
     checks: revising ? checksText() : '',
     message: revising ? messageText(options?.message ?? null) : '',
@@ -1201,7 +1236,7 @@ export function renderPrompt(taskId, { inputs, browser = false, uploadPost = fal
         .filter(Boolean)
         .join('\n\n') || 'Nothing in particular.',
     footage: writing ? footageNote({ films }) : '',
-    learnings: planning ? learnings() : '',
+    learnings: planning ? lessons() : '',
     voices: VOICE_NOTES,
     record_what: taskId === 'record-product' ? recordWhat(options) : '',
     record_ad: taskId === 'record-product' ? recordAd() : '',

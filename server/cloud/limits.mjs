@@ -7,6 +7,8 @@ export const LIMITS = {
   refused: { most: 20, seconds: 300 },
   read: { most: 300, seconds: 60 },
   change: { most: 60, seconds: 60 },
+  // An agent with no computer reads and writes the files of its work one by one, in the workshop.
+  workshop: { most: 120, seconds: 60 },
   // Pictures and pieces of video: a page asks for many at once, and they are no reason to stop reading the numbers.
   media: { most: 1200, seconds: 60 },
   // The door of the agents: by address before anybody has said who they are, and by agent from then on, in all its windows.

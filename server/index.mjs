@@ -3,11 +3,14 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import { join } from 'node:path';
 
-import { LOOKS, agentLook, agentStatus, called, fixesOf, runEnd, short } from './agent.mjs';
-import { answerAsk, askNow, asksState, createAsk, lastAsk, refusedToday, whoIs } from './asks.mjs';
+import { agencyState, approveBudget, goOn, isRunByAgent, isUsed, noteDone, readNumbers, visit, writeDown } from './agency.mjs';
+import { alarmState, askedOfEvents, callNow, noteCame, partingWords, removeAlarm, setAlarm, tookIn } from './alarm.mjs';
+import { reasonOf } from './notebook.mjs';
+import { LOOKS, agentLook, agentStatus, called, fixesOf, nameOf, runEnd, short } from './agent.mjs';
+import { answerAsk, askNow, asksState, createAsk, lastAsk, refusedToday, stopEverything, takeBack, whoIs } from './asks.mjs';
 import { askFor, beginJob, restJobs, resumeJobs } from './cloud/jobs.mjs';
 import { refusal } from './cloud/team.mjs';
-import { ON_THE_DASHBOARD, agentMay, anyAdsOn, atWorkOutside, cloudState, codeIsOn, filmsAreIn, guestOf, notForGuest, noteSite, noteYes, helperRoute, linksOf, lookForFilms, notHere, onItsWay, privateRoute, requestRoute, scrubbed, unseen, waitingElsewhere, wakeAt } from './cloud/routes.mjs';
+import { ON_THE_DASHBOARD, agentMay, anyAdsOn, atWorkOutside, cloudState, codeIsOn, filmsAreIn, finishNow, guestOf, helperRoute, linksOf, lookForFilms, lookNow, noteSite, noteYes, notForGuest, notHere, onItsWay, privateRoute, requestRoute, scrubbed, unseen, waitingElsewhere, wakeAt } from './cloud/routes.mjs';
 import { ROOT, VERSION, cloud, currentWorkspace, deleteSecret, getSecret, home, keyHint, readSettings, setSecret, site, updateSettings } from './config.mjs';
 import { falAccountByKey, falAccountBySignIn, uploadPostAccount, uploadPostAdAccounts, validateFal, validateUploadPost } from './connections.mjs';
 import { detectEngines, engineUsable, pickEngine, publicEngine } from './engines/index.mjs';
@@ -29,7 +32,7 @@ import { watchState } from './watch.mjs';
 import { bestHere, busyThere, connectThere, countThere, filmThere, networksState, mayRunThere, numbersThere, offerThere, optionsThere, pauseThere, putAwayThere, readThere, recordsThere, refreshThere, staleThere, turnOffThere, turnOnThere } from './elsewhere.mjs';
 import { barredFromAds, billedIn, checkPixel, connectAdsUrl, createAudience, createPixel, launchOptions, launchState, lookForAccount, ownVideoFile, pause, pixelNamed, pixelsNow, readLaunch, refresh, restsUnread, settlePosts, start, startOver, sureTheyAreOff, turnOff, turnOn } from './launch.mjs';
 import { AD_NETWORKS, isNetwork, networkOfAd } from './networks.mjs';
-import { fetchResults, readResults, readSignups, resultsState, saveSignups } from './results.mjs';
+import { readResults, readSignups, resultsState, saveSignups } from './results.mjs';
 import { judgeState } from './judge.mjs';
 import { chatState } from './chat.mjs';
 import { FIELDS, FORMATS, LOOK } from './creative.mjs';
@@ -103,7 +106,7 @@ function openFolder(dir) {
  * server did not do before. The page's files are read from disk at every load and this code once, so after an update the
  * page can be newer than the server it talks to; it then says to start OpenAdStudio again, instead of half working.
  */
-export const SERVES = 5;
+export const SERVES = 6;
 
 const isHook = (value) => typeof value === 'string' && /^[a-z0-9-]{1,48}$/.test(value);
 /** An ad by its id: a scene's on TikTok, or one with its network in front (networks.mjs). */
@@ -335,8 +338,11 @@ async function wholeState({ refreshTools = false, guest = null } = {}) {
     runs: listRuns(15),
     // What an agent asked for that waits for the owner's yes (asks.mjs).
     asks: asksState(),
+    // The budget their agent runs the ads in by itself, and what it did and why (agency.mjs).
+    agency: await agencyState(),
     // In the web version: who is signed in, their agents, their helper, and what they asked for that waits for an agent.
-    ...(cloud() ? { ...cloudState(guest), last_ask: lastAsk() } : {}),
+    // Where their agent is called when there is something for it, which is nobody's but theirs (alarm.mjs).
+    ...(cloud() ? { ...cloudState(guest), last_ask: lastAsk(), alarm: guest ? null : alarmState() } : {}),
   };
 }
 
@@ -403,9 +409,11 @@ async function freshHere() {
   const rests = restsUnread(launch, STALE_MS);
   if ((launch?.status !== 'live' && !rests) || adsAtWork()) return [];
   const last = readResults();
-  if (!rests && last?.launch_id === launch.id && Date.now() - Date.parse(last.fetched_at) < STALE_MS) return [];
+  const isNew = (at) => Date.now() - Date.parse(at ?? '') < STALE_MS;
+  // How the ads stand too: the page may have read the numbers alone a moment ago, and one that was rejected would read as on its way.
+  if (!rests && last?.launch_id === launch.id && isNew(last.fetched_at) && isNew(launch.checked_at)) return [];
   readingNumbers ??= refresh()
-    .then((now) => (now.status === 'live' ? fetchResults() : null))
+    .then((now) => (now.status === 'live' ? readNumbers() : null))
     .then(() => null, (error) => `TikTok's numbers could not be read again: ${error instanceof UserError ? error.message : 'something went wrong inside OpenAdStudio.'} The ones below are the last ones.`)
     .finally(() => {
       readingNumbers = null;
@@ -453,8 +461,18 @@ function freeName(name) {
   return `${stem}-${number}${ext}`;
 }
 
-/** Who asks, in the web version: `{ name, id }` of a person's agent, or null for their page. */
-const agentIn = (req) => (cloud() && req.headers['x-openads-by'] === 'agent' ? { name: short(req.headers['x-openads-agent'], 80) || null, id: short(req.headers['x-openads-agent-id'], 12) || null } : null);
+/** Who does it, by its name: on the web the one they signed in, as it is kept there; on a computer, what the program says of itself. */
+const named = (agent, said) => agent?.name ?? whoIs(said);
+/** Who asks, in the web version: `{ name, id }` of a person's agent, or null for their page. Its name is in any letters, and a header is not. */
+function agentIn(req) {
+  if (!cloud() || req.headers['x-openads-by'] !== 'agent') return null;
+  const [said, id] = [String(req.headers['x-openads-agent'] ?? ''), short(req.headers['x-openads-agent-id'], 12) || null];
+  try {
+    return { name: short(decodeURIComponent(said), 80) || null, id };
+  } catch {
+    return { name: short(said, 80) || null, id };
+  }
+}
 
 /** The state as somebody they let in sees it: what is left in the owner's accounts is of nobody else. */
 function forGuest(state, guest) {
@@ -462,6 +480,11 @@ function forGuest(state, guest) {
   const { balance: _balance, account: _account, currency: _currency, billing_url: _billing, ...fal } = state.connections.fal ?? {};
   return { ...state, connections: { ...state.connections, fal } };
 }
+
+/** An ad by its name, on whichever network it is, for what is written of it. */
+const adCalled = (hook) => called(short(recordsThere().find(({ ads }) => ads[hook])?.ads[hook].label ?? nameOf({ launch: { launch: readLaunch() } }, hook), 60));
+/** Something done to the ads by hand, on the page: their agent reads it the next time it comes, or it would not know why an ad is off. */
+const byHand = (guest, what, more) => isUsed() && noteDone({ what, by: guest?.email ?? 'owner', hand: true, ...more });
 
 /** What the agent of a guest is told first: whose ads these are, and who says yes to what costs money. */
 const whoseAds = ({ role, email }) =>
@@ -475,7 +498,14 @@ const whoseAds = ({ role, email }) =>
 async function runOnline(body, agent, guest) {
   const options = runOptions(body);
   if (taskOf(body.task)?.cloud) {
-    if (!agent) return { status: 202, value: { request: await askFor(body.task, options, currentWorkspace(), { who: guest?.id }) } };
+    // With a workshop nobody has to be told of a finish: it is done here.
+    if (!agent && cloud().workshop && body.task === 'finish-creatives') return finishNow(), { status: 202, value: { begun: true } };
+    if (!agent) {
+      const request = await askFor(body.task, options, currentWorkspace(), { who: guest?.id });
+      // Their agent is called for it, when there is where.
+      if (!guest) lookNow();
+      return { status: 202, value: { request, alarm: guest ? null : alarmState() } };
+    }
     return { status: 201, value: await beginJob({ task: body.task, options, agent: agent.name, by: agent.id, who: guest?.id ?? null, asked: body.asked === true, onStart: () => stopPanel() }) };
   }
   // An agent takes up what was asked for without saying what it is.
@@ -513,6 +543,8 @@ async function api(req, res, url, port) {
     if (agent && !agentMay(method, pathname)) return json(res, 403, { error: ON_THE_DASHBOARD });
     const no = notForGuest(guest, method, pathname);
     if (no) return json(res, 403, no);
+    // Asking to be told is no visit: the program of an agent does it by itself, with nobody at work.
+    if (agent && !guest && pathname !== '/api/agent/events') noteCame();
   }
 
   // A page drawn for one business never changes another: it says which one it shows, and is told to reload when
@@ -557,6 +589,36 @@ async function api(req, res, url, port) {
     const id = url.searchParams.get('id');
     return json(res, 200, { text: agentLook(forGuest(await wholeState({ guest }), guest), what, id, { links: cloud() ? await linksOf(what, id) : null }), business: currentWorkspace() });
   }
+  // The agent that runs the ads inside a budget: it comes in, writes in its notebook, asks for a budget, or stops (agency.mjs).
+  if (method === 'POST' && pathname === '/api/agent/agency') {
+    const body = await readBody(req);
+    const by = named(agent, body.by);
+    if (body.action === 'stop') {
+      await stopEverything({ by, hand: false });
+      return json(res, 200, { text: 'Every ad is off and the budget is stopped: nothing more is spent. Only they start it again, on the dashboard.', business: currentWorkspace() });
+    }
+    if (body.action === 'unask') return json(res, 200, { text: takeBack(body.ask, { only: guest ? `${by} of ${guest.email}` : null }), business: currentWorkspace() });
+    // A visit says that these ads are looked after, and until when (alarm.mjs). That is only of who may say yes to money here.
+    const looksAfter = !guest || guest.role === 'approve';
+    if (body.action === 'end' && !looksAfter) return json(res, 200, { text: 'You came to look, so there is no visit of yours to end, and your line was not kept. What you found out stays with the action fact.', business: currentWorkspace() });
+    if (body.action !== 'begin') {
+      const text = writeDown(body);
+      if (!cloud() || body.action !== 'end') return json(res, 200, { text, business: currentWorkspace() });
+      tookIn({ ended: true });
+      return json(res, 200, { text: `${text}${guest ? '' : partingWords()}`, business: currentWorkspace() });
+    }
+    const notes = await freshNumbers();
+    if (cloud()) await lookForAccount({ least: 15_000 });
+    sketch();
+    const text = await visit({ state: await wholeState({ guest }), by, notes, refused: refusedToday(), counts: looksAfter });
+    if (cloud() && looksAfter) tookIn();
+    return json(res, 200, { text: guest ? `${whoseAds(guest)}\n\n${text}` : text, business: currentWorkspace() });
+  }
+  // An agent asks to be told when there is something for it, or lets go of that (alarm.mjs). Only theirs: it is them it works for.
+  if (cloud() && method === 'POST' && pathname === '/api/agent/events') {
+    const { what, params } = await readBody(req);
+    return json(res, 200, guest ? { error: { code: -32602, message: 'Only whoever these ads are of can have an agent called for them.' } } : await askedOfEvents(what, params, { by: named(agent) }));
+  }
   // What counts for them and how to put it on their site: the code comes from TikTok each time, for nothing.
   if (method === 'GET' && pathname === '/api/agent/conversion') {
     const state = await wholeState();
@@ -567,19 +629,23 @@ async function api(req, res, url, port) {
   // ---- what an agent wants that pays or publishes: a question for the owner, and their answer (asks.mjs).
   if (method === 'POST' && pathname === '/api/asks') {
     const body = await readBody(req);
-    return json(res, 200, await createAsk(body, { by: guest ? (agent ? `${whoIs(agent.name)} of ${guest.email}` : guest.email) : whoIs(agent?.name ?? body.by), day: Boolean(guest), page: Boolean(cloud()) && !agent }));
+    // Inside the budget only the agent of who may say yes acts by itself: what somebody else asks for is a question.
+    return json(res, 200, await createAsk(body, { by: guest ? (agent ? `${named(agent)} of ${guest.email}` : guest.email) : named(agent, body.by), day: Boolean(guest), page: Boolean(cloud()) && !agent, self: guest ? Boolean(agent) && guest.role === 'approve' : !cloud() || Boolean(agent) }));
   }
   if ((match = pathname.match(/^\/api\/asks\/([a-f0-9]{12})$/))) {
     // How a question went, for the agent that asked it: in the web version only the page answers.
     if (cloud() && method === 'GET') return json(res, 200, { ask: askNow(match[1]) });
     if (method === 'POST') {
       const { approve, amount, via } = await readBody(req);
-      return json(res, 200, await answerAsk(match[1], { approve: approve === true, amount, via: cloud() || via === 'page' || via === undefined ? 'page' : whoIs(via), who: guest?.email ?? null }));
+      const answer = await answerAsk(match[1], { approve: approve === true, amount, via: cloud() || via === 'page' || via === undefined ? 'page' : whoIs(via), who: guest?.email ?? null });
+      if (cloud()) lookNow();
+      return json(res, 200, answer);
     }
   }
 
   // ---- what they asked for on the page that waits for their agent (web version).
   const asked = cloud() ? await requestRoute(method, pathname, () => readBody(req)) : null;
+  if (asked && method === 'POST' && !guest) lookNow();
   if (asked) return json(res, asked.status, asked.value);
 
   if ((match = pathname.match(/^\/api\/footage\/([^/]{1,300})$/))) {
@@ -699,17 +765,46 @@ async function api(req, res, url, port) {
     return json(res, 200, { conversion: conversionNow() });
   }
 
+  // ---- the budget their agent runs the ads in by itself (agency.mjs): theirs to give, to stop and to let go on.
+  if (method === 'POST' && (match = pathname.match(/^\/api\/agency\/(budget|stop|on)$/))) {
+    const by = guest?.email ?? 'owner';
+    if (match[1] === 'budget') {
+      const { total, day, films, most, days, show_first } = await readBody(req);
+      await approveBudget({ total, day, films, most, days, show_first }, { by });
+      noteYes(guest, 'budget', { title: 'Let your agent run your ads', amount: total, currency: billedIn(readLaunch()) });
+    } else if (match[1] === 'stop') await stopEverything({ by });
+    else goOn();
+    // Whoever may run them now is told at once, when there is where.
+    if (cloud()) lookNow();
+    const launch = await launchState();
+    return json(res, 200, { agency: await agencyState(), launch, asks: asksState(), networks: networksHere(launch), conversion: conversionNow() });
+  }
+
+  // Where their agent is called: theirs alone to say, on this page. Neither an agent nor somebody they let in may.
+  if (cloud() && pathname.startsWith('/api/agency/alarm')) {
+    if (method === 'PUT' && pathname === '/api/agency/alarm') {
+      const { url: to, key, own } = await readBody(req);
+      return json(res, 200, { alarm: await setAlarm(own === undefined ? { url: to, key } : { own }) });
+    }
+    if (method === 'DELETE' && pathname === '/api/agency/alarm') return json(res, 200, { alarm: removeAlarm() });
+    if (method === 'POST' && pathname === '/api/agency/alarm/now') return json(res, 200, { alarm: await callNow() });
+  }
+
   if (method === 'POST' && pathname === '/api/launch/pause') {
     // Stopping the spending never waits for anything else.
     const { network = null } = await readBody(req);
     if (network) await pauseThere(netOf(network));
     else await pause();
+    byHand(guest, network ? `Turned off the ads on ${AD_NETWORKS[network].name}` : 'Turned off every ad on TikTok', { kind: 'off' });
     const launch = await launchState();
     return json(res, 200, { launch, networks: networksHere(launch) });
   }
   // One ad at a time. Turning off only saves money, so nothing is asked first and no run holds it back.
   if (method === 'POST' && pathname === '/api/launch/ad/off') {
-    const { hooks } = await readBody(req);
+    const { hooks, why = null, by = null } = await readBody(req);
+    // An agent says who it is, and the page does not. One that runs the ads by itself gives its reason with everything.
+    const mine = agent || by ? named(agent, by) : null;
+    const reason = mine && isRunByAgent() ? reasonOf({ why }) : typeof why === 'string' ? why : null;
     const asked = Array.isArray(hooks) ? [...new Set(hooks)].slice(0, 50) : [];
     if (!asked.length) throw new UserError('Say which ads to turn off.');
     // Said and wrong is refused before any is turned off: left out, it would go on spending with everybody believing it off.
@@ -718,7 +813,16 @@ async function api(req, res, url, port) {
     if (odd !== undefined) throw new UserError(`Say which ads to turn off by their ids: ${called(short(odd, 60))} is none, so nothing was turned off.${there.length ? ` There is: ${there.join(', ')}.` : ''}`);
     // One that cannot be turned off never leaves the others on.
     const failed = [];
-    for (const hook of asked) await (networkOfAd(hook) ? turnOffThere : turnOff)({ hook }).catch((error) => failed.push(error));
+    for (const hook of asked) {
+      try {
+        await (networkOfAd(hook) ? turnOffThere : turnOff)({ hook });
+        const what = `Turned off ${adCalled(hook)}`;
+        if (mine) noteDone({ what, kind: 'off', ad: hook, why: reason, by: mine });
+        else byHand(guest, what, { kind: 'off', ad: hook });
+      } catch (error) {
+        failed.push(error);
+      }
+    }
     if (failed.length) throw failed.find((error) => !(error instanceof UserError)) ?? (failed.length === 1 ? failed[0] : new UserError(failed.map((error) => error.message).join(' ')));
     const launch = await launchState();
     return json(res, 200, { launch, results: resultsState(), networks: networksHere(launch) });
@@ -729,11 +833,13 @@ async function api(req, res, url, port) {
     if (networkOfAd(hook)) {
       await turnOnThere({ hook, days: Number.isInteger(days) && days > 0 ? days : 0, approved: Number(approved), ends_at: typeof ends_at === 'string' ? ends_at : null, shown: idOf(launch) });
       noteYes(guest, 'turn_on', { title: `Turn on ${hook}`, amount: Number(approved) || null });
+      byHand(guest, `Turned on ${adCalled(hook)}`, { kind: 'on', ad: hook });
       return json(res, 200, { networks: await networksNow() });
     }
     if (adsAtWork()) throw new UserError('An ad is being prepared on TikTok. Wait for it to finish.');
     await turnOn({ hook, days: Number.isInteger(days) && days > 0 ? days : 0, approved: Number(approved), ends_at: typeof ends_at === 'string' ? ends_at : null, shown: idOf(launch) });
     noteYes(guest, 'turn_on', { title: `Turn on ${hook}`, amount: Number(approved) || null, currency: billedIn(readLaunch()) });
+    byHand(guest, Number.isInteger(days) && days > 0 ? `Gave ${adCalled(hook)} ${days} more ${days === 1 ? 'day' : 'days'}` : `Turned on ${adCalled(hook)}`, { kind: 'on', ad: hook, amount: Number(approved) || null, currency: billedIn(readLaunch()) });
     return json(res, 200, { launch: await launchState(), results: resultsState() });
   }
   if (method === 'POST' && pathname === '/api/networks/refresh') {
@@ -748,6 +854,7 @@ async function api(req, res, url, port) {
     if (match[1] === 'start') {
       const { approved, launch } = await readBody(req);
       await start({ approved: Number(approved), shown: idOf(launch) });
+      byHand(guest, 'Turned on every ad that was ready', { kind: 'on', amount: Number(approved) || null, currency: billedIn(readLaunch()) });
       noteYes(guest, 'turn_on_all', { title: 'Turn on the ads', amount: Number(approved) || null, currency: billedIn(readLaunch()) });
     }
     else if (match[1] === 'refresh') await refresh();
@@ -765,8 +872,8 @@ async function api(req, res, url, port) {
 
   // ---- step 6: what the ads did
   if (method === 'POST' && pathname === '/api/results/read') {
-    await fetchResults();
-    return json(res, 200, { results: resultsState() });
+    await readNumbers();
+    return json(res, 200, { results: resultsState(), agency: await agencyState() });
   }
   if (method === 'PUT' && pathname === '/api/results/signups') {
     const { signups, hook, count, value } = await readBody(req);

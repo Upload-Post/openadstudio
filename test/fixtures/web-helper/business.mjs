@@ -67,3 +67,18 @@ export async function filmed(root, plan, id, { ffmpeg }) {
   put(root, path.replace(/\.mp4$/, '.json'), { hook: id, made_at: '2026-12-23T04:00:00.000Z', endpoint: 'meta/muse-video-2/video-to-video', seconds: 6, usd: 0.96, prompt: 'A small kitchen in the morning.' });
   return path;
 }
+
+/**
+ * What an agent leaves of a film it cut by itself, in the folder of the scene: the film from `from` to `to`, made larger, and two seconds
+ * of an end after it. `change`: what is other in how it writes the video down; `size`, `indexed`: in the video itself.
+ */
+export async function cutByHand(dir, { ffmpeg, from = 0, to = 6, end = 2, how = 'Words at y 1400, 72 px, white on a dark plate. The end is two seconds of indigo.', change = {}, size = '1080:1920', indexed = true }) {
+  const long = to - from;
+  await ffmpeg([
+    '-i', join(dir, 'film.mp4'), '-f', 'lavfi', '-i', `gradients=s=${size.replace(':', 'x')}:r=24:d=${end}:c0=0x4F46E5:c1=0x1E1B4B:speed=0.2`, '-f', 'lavfi', '-i', `anoisesrc=r=48000:a=0.02:d=${end}`,
+    '-filter_complex', `[0:v]trim=${from}:${to},setpts=PTS-STARTPTS,scale=${size}:flags=lanczos,setsar=1,format=yuv420p[a];[1:v]setsar=1,format=yuv420p[b];[0:a]atrim=${from}:${to},asetpts=PTS-STARTPTS[c];[a][c][b][2:a]concat=n=2:v=1:a=1[v][s];[s]loudnorm=I=-14:TP=-1.5,aresample=48000[l]`,
+    '-map', '[v]', '-map', '[l]', '-r', '24', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ac', '2', ...(indexed ? ['-movflags', '+faststart'] : []), '-y', join(dir, 'video.mp4'),
+  ]);
+  writeFileSync(join(dir, 'cut.json'), JSON.stringify({ pieces: [{ at: 0, from, to }], how, ...change }));
+  return long + end;
+}

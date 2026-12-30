@@ -3,11 +3,12 @@
 // In the web version (docs/web.md) they are other three: the Upload-Post one signs in with, the agent on the person's own
 // computer, and fal. No engine, no keys, nothing of the computer the panel runs on.
 
-import { BRAIN_SETUP, SERVICE_NAME, agents, anyOn, checkFal, chooseEngine, cloud, connect, copyText, deleteAccount, disconnect, dropAgent, guest, h, installVoice, isFilms, launchNow, link, nextAction, plural, recheckEngines, render, signIn, signOut, state, words } from '../core.js';
+import { BRAIN_SETUP, SERVICE_NAME, agents, anyOn, checkFal, chooseEngine, cloud, connect, copyText, deleteAccount, disconnect, drawsItself, dropAgent, guest, h, installVoice, isFilms, launchNow, link, nextAction, plural, recheckEngines, render, signIn, signOut, state, words } from '../core.js';
 import { ask, button, pageHead, tag, toggle } from '../parts.js';
 import { hasNothing } from './how.js';
 import { everywhere, everywhereLink, guestConnections, people } from './people.js';
 import { ago, agentLines, copyLines, lackRow, lacks } from './agent.js';
+import { alarmLine, alarmSteps, isAsking } from './alarm.js';
 
 const UPLOAD_POST_APP = 'https://app.upload-post.com';
 const FAL_BILLING = 'https://fal.ai/dashboard/billing';
@@ -370,17 +371,23 @@ function inkRow() {
 
 // ------------------------------------------------------------------ the web version
 
-/** The agents that are connected and what the helper found on the person's computer. With none, the lines that connect one. */
+/** The agents that are connected and, where their videos are drawn there, what the helper found on the person's computer. With none, what connects one. */
 function agentRows() {
   const all = agents();
+  const itself = drawsItself();
+  // A key they made and nobody has come in with.
+  const unused = cloud().agents.filter((agent) => !agent.last).map((agent) => row({ said: 'Not used yet', name: agent.name, fact: facts('Nobody has used its key yet'), controls: quietly('Take it back', () => dropAgent(agent), `agent:${agent.id}`) }));
   if (!all.length) {
-    return [row({ said: 'Not connected', name: 'Your agent', mark: tag('Needed first'), wide: true, fact: h('div', { class: 'conn-setup' }, h('p', null, 'Claude Code or Codex does the work, on your computer.'), agentLines(), copyLines()) })];
+    const what = `It does the work${itself ? '' : ' on your computer'}, on the plan you already have. Which one do you use?`;
+    return [row({ said: 'Not connected', name: 'Your AI', mark: tag('Needed first'), wide: true, fact: h('div', { class: 'conn-setup' }, h('p', null, what), agentLines(), copyLines()) }), ...unused];
   }
   const { helper } = cloud();
   const missing = lacks(helper);
   return [
-    ...all.map((agent) => row({ lamp: 'ok', said: 'Connected', name: agent.name, fact: facts(`Last seen ${ago(agent.last ?? agent.since)}`), controls: quietly('Disconnect', () => dropAgent(agent), `agent:${agent.id}`) })),
-    row({
+    // How it comes back is said once, under the one that was here last.
+    ...all.map((agent, index) => row({ lamp: 'ok', said: 'Connected', name: agent.name, fact: facts(`Last seen ${ago(agent.last ?? agent.since)}`), controls: quietly('Disconnect', () => dropAgent(agent), `agent:${agent.id}`), more: index ? [] : [isAsking() ? alarmSteps() : alarmLine({ mine: false })] })),
+    ...unused,
+    itself ? null : row({
       lamp: !helper ? '' : missing.length ? 'warn' : 'ok',
       said: !helper ? 'Not seen yet' : missing.length ? 'Something to fix' : 'Ready',
       name: 'Your computer',
@@ -430,7 +437,7 @@ function webConnections() {
       agentRows(),
       fal.connected ? falRow(ink === 'fal') : missingRow('fal', ink === 'fal', false)
     ),
-    agents().length ? h('div', { class: 'conn-another' }, opener('agent-lines', more ? 'Hide the lines' : 'Connect another agent'), more ? agentLines() : null) : null,
+    agents().length ? h('div', { class: 'conn-another' }, opener('agent-lines', more ? (drawsItself() ? 'Hide the steps' : 'Hide the lines') : 'Connect another agent'), more ? agentLines() : null) : null,
     people(),
     leaving() ?? h('p', { class: 'conn-foot' }, state.data.version ? [`v${state.data.version}`, sep()] : null, h('button', { class: 'link-btn', type: 'button', onclick: drop }, 'Delete my account'), hasNothing() ? [sep(), h('a', { href: '/auth/new' }, 'Had your ads under another email?')] : null)
   );

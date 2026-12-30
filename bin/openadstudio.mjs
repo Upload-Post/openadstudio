@@ -35,6 +35,18 @@ if (args[0] === 'serve' && !args.includes('--help') && !args.includes('-h')) {
   await new Promise(() => {});
 }
 
+if (args[0] === 'workshop' && !args.includes('--help') && !args.includes('-h')) {
+  // What draws and cuts for the people of that server whose agent has no computer to do it on. It ends when it is told to.
+  try {
+    const { serve } = await import('../server/workshop/index.mjs');
+    await serve();
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
+  }
+  await new Promise(() => {});
+}
+
 if (args[0] === 'import' && !args.includes('--help') && !args.includes('-h')) {
   // What somebody has in the OpenAdStudio of their computer, put into theirs on this server by whoever runs it. No signal
   // opens a debugger in it (gateway.mjs serve): it can read what everybody has there.
@@ -69,6 +81,8 @@ Usage:
                               codex mcp add openadstudio -- ${command}
   openadstudio serve        run OpenAdStudio on a server, for many people at an address: each signs in with
                             Upload-Post and has their own. Settings by environment, below. Needs Node 22.13 or newer
+  openadstudio workshop     beside that server, on the same network and in another container: draws and cuts the
+                            videos for agents that have no computer to do it on. Needs ffmpeg
   openadstudio import <folder> --email <who>
                             put the businesses of the OpenAdStudio of a computer (its whole data folder) into the
                             account of somebody who has signed in to that server, with the server's own settings.
@@ -96,7 +110,17 @@ Environment of openadstudio serve:
   OPENADSTUDIO_BEHIND_PROXY   1 when a proxy of yours is in front, so that it says who is calling (0: none)
   OPENADSTUDIO_SLEEP_AFTER    the seconds after which somebody who asks for nothing is put to sleep (default 900)
   OPENADSTUDIO_AWAKE          how many people can be awake at once (default: what the memory takes)
-  OPENADSTUDIO_UPLOAD_POST_CLIENT  the client id to sign in with at Upload-Post (default: one is asked for once)`);
+  OPENADSTUDIO_UPLOAD_POST_CLIENT  the client id to sign in with at Upload-Post (default: one is asked for once)
+  OPENADSTUDIO_WORKSHOP       where openadstudio workshop listens, such as http://workshop:4530 (without it, only agents
+                              that have a computer can make videos), with OPENADSTUDIO_WORKSHOP_SECRET
+
+Environment of openadstudio workshop:
+  OPENADSTUDIO_URL            the public address of that server (needed)
+  OPENADSTUDIO_WORKSHOP_SECRET  the same 16 characters or more that the server has (needed): openssl rand -base64 32
+  OPENADSTUDIO_HOST           where it listens (default 127.0.0.1), and OPENADSTUDIO_PORT (default 4530)
+  OPENADSTUDIO_WORKSHOP_DIR   where it works: nothing there is kept (default: a folder of the system for such things)
+  OPENADSTUDIO_WORKSHOP_AT_ONCE  how many videos are drawn or cut at once (default: one for every four processors)
+  OPENADSTUDIO_WORKSHOP_OPEN  how many pieces of work are open at once (default 12, or four for each of those)`);
   process.exit(0);
 }
 

@@ -132,7 +132,7 @@ test('an agent: the question says it all, the yes does it, and a no is not asked
   }
   await assert.rejects(createAsk({ what: 'turn_on', hook: 'x_nobody' }), /not one of the ads/);
   assert.throws(() => askSpec({ what: 'add_ad', hook: 'garage', network: 'myspace' }), /tiktok, x or pinterest/);
-  assert.throws(() => askSpec({ what: 'add_ad', hook: 'garage', text: 'Other words' }), /only for x and pinterest/);
+  assert.throws(() => askSpec({ what: 'add_ad', hook: 'garage', title: 'Other words' }), /only for x and pinterest/);
 });
 
 test('an agent: another site is said to be another, and an address with a user name in it is refused', async () => {

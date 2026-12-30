@@ -17,7 +17,7 @@ import { lettersFrom } from './letters.mjs';
 import { ffmpeg, ffmpegFrom, mp4Facts, probe, videoTools } from './media.mjs';
 import { FILMING, calledOf, filmingCost, filmingInput, takeKey } from './script.mjs';
 import { STAGE, chinAt, drawStage, newCanvas, onCamera, stageMoments } from './stage.mjs';
-import { whisperModel } from './theirs.mjs';
+import { EAR, unled, whisperModel } from './theirs.mjs';
 import { UserError } from './workspace.mjs';
 
 /**
@@ -149,10 +149,14 @@ export async function soundOf(file, { signal = null } = {}) {
   return { samples, levels: levelsOfSound(oneChannel(samples), RATE, HOP), seconds: info.seconds || samples.length / 2 / RATE, silent: false };
 }
 
-/** The seconds a film changes shot, read on a small picture (a third of a second of work); none when it cannot be read. */
-export async function turnsOf(file, { signal = null } = {}) {
+/**
+ * The seconds a film changes shot, read on a small picture (a third of a second of work); none when it cannot be read.
+ * `least`: how much has to change for it. Two shots of one room in the same light differ little (11 where others differ 15
+ * to 30), and the cut of the free drafts goes on with the measure it was made with.
+ */
+export async function turnsOf(file, { least = 12, signal = null } = {}) {
   try {
-    const { stderr } = await ffmpeg(['-loglevel', 'info', '-i', file, '-an', '-vf', 'scale=180:-2,scdet=threshold=12', '-f', 'null', '-'], { signal, timeoutMs: 60_000 });
+    const { stderr } = await ffmpeg(['-loglevel', 'info', '-i', file, '-an', '-vf', `scale=180:-2,scdet=threshold=${least}`, '-f', 'null', '-'], { signal, timeoutMs: 60_000 });
     return [...String(stderr).matchAll(/lavfi\.scd\.time:\s*([\d.]+)/g)].map((found) => Number(found[1]));
   } catch {
     signal?.throwIfAborted();
@@ -234,17 +238,18 @@ export async function hearWords(file, { language = 'en', work, signal = null } =
   // What an earlier sound left would be read as the words of this one.
   removeAll(bin);
   removeAll(words);
-  const listen = (name, to, cwd) => ffmpeg(['-i', file, '-vn', '-af', `aresample=16000,whisper=model=${name}:language=${/^[a-z]{2}$/.test(language) ? language : 'auto'}:queue=30:max_len=1:destination=${to}:format=json`, '-f', 'null', '-'], { signal, cwd, timeoutMs: 5 * 60_000 });
+  const read = (text) => parseWords(text).map((word) => ({ ...word, from: unled(word.from), to: unled(word.to) }));
+  const listen = (name, to, cwd) => ffmpeg(['-i', file, '-vn', '-af', `${EAR.filter},whisper=model=${name}:language=${/^[a-z]{2}$/.test(language) ? language : 'auto'}:queue=30:max_len=1:destination=${to}:format=json`, '-f', 'null', '-'], { signal, cwd, timeoutMs: 5 * 60_000 });
   try {
     try {
       symlinkSync(model, bin);
     } catch {
       // Windows lets few people make one: it is read where it is, and says the words to its own output.
-      if (/^[\w.-]+$/.test(basename(model))) return parseWords((await listen(basename(model), '-', dirname(model))).stdout);
+      if (/^[\w.-]+$/.test(basename(model))) return read((await listen(basename(model), '-', dirname(model))).stdout);
       copyFileSync(model, bin);
     }
     await listen('listener.bin', 'words.json', work);
-    return parseWords(readFileSync(words, 'utf8'));
+    return read(readFileSync(words, 'utf8'));
   } catch (error) {
     if (signal?.aborted) throw error;
     return null;
@@ -584,13 +589,14 @@ export async function filmTakes(plan, due, { fal, sketchFile, look = () => {}, r
   });
 }
 
-/** The words of a take, heard once and kept in its record. */
+/** The words of a take, heard once and kept in its record. Ones that were heard before a sound was given its silence (theirs.mjs EAR) are heard once more. */
 export async function wordsOfTake(file, { language, work, signal = null, hear = hearWords } = {}) {
   const record = takeRecord(file) ?? {};
-  if (Array.isArray(record.heard)) return record.heard;
+  const before = Array.isArray(record.heard) ? record.heard : null;
+  if (before && record.ear === EAR.v) return before;
   const heard = await hear(file, { language, work, signal });
-  if (heard) writeJson(file.replace(/\.mp4$/, '.json'), { ...record, heard });
-  return heard;
+  if (heard) writeJson(file.replace(/\.mp4$/, '.json'), { ...record, heard, ear: EAR.v });
+  return heard ?? before;
 }
 
 // ---------------------------------------------------------------- the finished video

@@ -82,6 +82,46 @@ test('the agent of a guest is told whose ads these are, asks in their name, and 
   assert.equal((await benAgent('POST', '/api/runs', { task: 'plan-creatives', from: 'formats' }, 'see')).status, 403);
 });
 
+test('the agent of a guest who may not say yes only looks: its visits are not of whoever runs the ads', { skip }, async () => {
+  const visits = async () => {
+    const { agency } = (await kit.it.page.api('GET', '/api/state')).body;
+    return [agency.visits, agency.visiting?.by ?? null, agency.last?.line ?? null];
+  };
+  const agency = (body, as) => benAgent('POST', '/api/agent/agency', body, as);
+  const before = await visits();
+  for (const may of ['run', 'see']) {
+    const begun = await agency({ action: 'begin' }, may);
+    if (may === 'see') assert.equal(begun.status, 403);
+    else assert.match(begun.text, /agency/, 'it reads how everything stands');
+    assert.deepEqual(await visits(), before, may);
+  }
+  // The owner's own agent is at work, and the guest's cannot end that visit in its name.
+  await kit.it.agent('POST', '/api/agent/agency', { action: 'begin' });
+  const mine = await visits();
+  assert.notDeepEqual(mine, before);
+  const ended = await agency({ action: 'end', line: 'Nothing to do.', next: new Date(Date.now() + 20 * 86_400_000).toISOString() }, 'run');
+  assert.match(ended.text, /You came to look, so there is no visit of yours to end/);
+  assert.deepEqual(await visits(), mine);
+  // One who may say yes to money looks after them as the owner does.
+  await agency({ action: 'end', line: 'All is well.', next: new Date(Date.now() + 86_400_000).toISOString() }, 'approve');
+  assert.equal((await visits())[2], 'All is well.');
+});
+
+test('what makes the owner’s agent come by itself is the owner’s alone, whatever a guest may do', { skip }, async () => {
+  assert.equal((await kit.it.page.api('GET', '/api/state')).body.alarm.to, null);
+  for (const may of ['see', 'run', 'approve']) {
+    await role(may);
+    assert.equal((await ben.api('GET', '/api/state')).body.alarm, null, may);
+    for (const [method, path, body] of [['PUT', '/api/agency/alarm', { own: 'Hermes' }], ['PUT', '/api/agency/alarm', { url: 'https://agents.example/hooks/agent', key: 'x' }], ['DELETE', '/api/agency/alarm', {}], ['POST', '/api/agency/alarm/now', {}]]) {
+      const said = await ben.api(method, path, body);
+      assert.deepEqual([said.status, said.body.guest], [403, true], `${may}: ${method} ${path}`);
+    }
+    assert.equal((await benAgent('POST', '/api/agent/events', { what: 'subscribe', params: {} }, may)).status, 403, may);
+  }
+  await role('run');
+  assert.equal((await kit.it.page.api('GET', '/api/state')).body.alarm.to, null);
+});
+
 test('who may say yes pays with the owner’s accounts, and the owner sees who it was', { skip }, async () => {
   await role('approve');
   await kit.finish();

@@ -383,6 +383,11 @@ describe('two people at once', () => {
       assert.equal((await raw(one.port, { path: '/api/state', headers: { ...headers, origin } })).status, 403, origin);
       assert.equal((await raw(one.port, { method: 'DELETE', path: '/auth/account', headers: { ...headers, origin } })).status, 403, origin);
     }
+    // An agent of the web says the site of its company at /mcp, where its own token is asked for, and nowhere else.
+    const agent = { host: headers.host, origin: 'https://chatgpt.com' };
+    assert.equal((await raw(one.port, { method: 'POST', path: '/mcp', headers: agent })).status, 401);
+    assert.equal((await raw(one.port, { method: 'POST', path: '/mcp', headers: { ...agent, origin: 'https://evil.example' } })).status, 403);
+    assert.equal((await raw(one.port, { method: 'POST', path: '/api/test/echo', headers: { ...headers, ...agent } })).status, 403);
     assert.ok([400, 405].includes((await raw(one.port, { method: 'OPTIONS', path: '/api/state', headers })).status));
     assert.ok(one.store.get(one.idOf('ana@example.com')), 'she is still here');
   });
@@ -1038,11 +1043,11 @@ describe('limits, agents, the helper and the files', () => {
     const id = one.idOf('ana@example.com');
     const ask = (ticket, path = '/helper/job', headers = {}) => raw(one.port, { path, headers: { host: `127.0.0.1:${one.port}`, ...(ticket ? { 'x-openads-ticket': ticket } : {}), ...headers } });
     const ticket = `${id}-0123456789abcdefghjk`;
-    await ask(ticket, '/helper/job', { 'x-openads-helper': '0.1.0; macOS', cookie: 'openadstudio=x', 'x-openads-private': 'x' });
+    await ask(ticket, '/helper/job', { 'x-openads-helper': '0.3.0; macOS', cookie: 'openadstudio=x', 'x-openads-private': 'x' });
     const { url, headers } = one.told(id).seen.at(-1);
     assert.equal(url, '/helper/job');
     assert.equal(headers['x-openads-ticket'], ticket);
-    assert.equal(headers['x-openads-helper'], '0.1.0; macOS');
+    assert.equal(headers['x-openads-helper'], '0.3.0; macOS');
     for (const name of ['cookie', 'x-openads-private']) assert.equal(headers[name], undefined);
     assert.equal((await ask(ticket, '/helper/../api/private/who')).status, 404);
     assert.equal((await ask(ticket, '/api/state')).status, 401, 'a ticket opens the helper\'s routes alone');

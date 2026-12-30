@@ -1,6 +1,6 @@
 import { CALLS_TO_ACTION, fieldName, jobKey, LOOK, normalizeModelledOn, words } from './creative.mjs';
 import { countWords, needsLetters, unspaced, wordsIn } from './letters.mjs';
-import { STAGE, cameraWork, normalizeStage, onCamera, stageFaults } from './stage.mjs';
+import { STAGE, cameraWork, normalizeStage, onCamera, stageFaults, stageNotes } from './stage.mjs';
 import { UserError, hostOf, keptByWindows, list, oneOf, safeHttpUrl, slugify, str, withoutLogin } from './workspace.mjs';
 
 /**
@@ -236,7 +236,8 @@ function normalizeEnd(raw) {
 /**
  * How the finished video is cut, all of it free: `pause` is the longest silence kept between two lines, `tail` how long
  * the last picture is held after the last word, `end` how long the closing card stays, `cuts` are stretches of the take
- * to leave out (its own seconds), `zoom: false` leaves the picture as it was filmed.
+ * to leave out (its own seconds), `zoom: false` leaves the picture as it was filmed. `notes` is what they ask of it in
+ * words, for the agent that cuts it by itself (cut.mjs): the program that cuts for the local panel reads only the numbers.
  */
 function normalizeEdit(raw) {
   const edit = obj(raw);
@@ -245,7 +246,8 @@ function normalizeEdit(raw) {
     .slice(0, 8)
     .map(([from, to]) => [round(Math.max(0, from)), round(Math.max(0, to))])
     .sort((a, b) => a[0] - b[0]);
-  const out = given({ pause: num(edit.pause) === null ? null : round(clamp(edit.pause, 0.1, 2)), tail: num(edit.tail) === null ? null : round(clamp(edit.tail, 0.3, 6)), end: num(edit.end) === null ? null : round(clamp(edit.end, 1.5, 4)), cuts: cuts.length ? cuts : null, zoom: edit.zoom === false ? false : null });
+  const notes = [edit.notes].flat().map((one) => (typeof one === 'string' ? str(one, 240) : null)).filter(Boolean).slice(0, 8);
+  const out = given({ notes: notes.length ? notes : null, pause: num(edit.pause) === null ? null : round(clamp(edit.pause, 0.1, 2)), tail: num(edit.tail) === null ? null : round(clamp(edit.tail, 0.3, 6)), end: num(edit.end) === null ? null : round(clamp(edit.end, 1.5, 4)), cuts: cuts.length ? cuts : null, zoom: edit.zoom === false ? false : null });
   return Object.keys(out).length ? out : null;
 }
 
@@ -281,6 +283,7 @@ function normalizeFilm(raw, index, notes, problems) {
     // A colour, as the fields beside it take, is not read as a yes: a scene that was filmed without the beard would be another one.
     for (const one of Array.isArray(item.stage.people) ? item.stage.people : []) if (drawn.has(one?.id) && ![undefined, null, true, false].includes(one.beard)) notes.push(`${where}: ${one.id} is drawn with no beard. "beard" takes true, and it has the colour of the hair.`);
     for (const id of drawn) if (!people.some((person) => person.id === id)) notes.push(`${where}: ${id} is on the stage and not in "people": say who they are there, or the filming invents them.`);
+    for (const text of stageNotes(item.stage, stage)) notes.push(`${where}: ${text}`);
   }
   const name = str(item.name, 40);
   const id = idOf(item, index);

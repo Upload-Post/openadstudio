@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, readdirSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { addDays, dayIn, dayNumber, midnight } from './clock.mjs';
 import { cloud, currentWorkspace, ensureDir, readJson, readSettings, updateSettings, writeJson } from './config.mjs';
 import { KINDS, countedBy, kindOf, pixelOf, wordsOf } from './conversions.mjs';
 import { checkConversion, checkedNow, isHeard, kindNow, readConversion } from './counting.mjs';
@@ -9,6 +10,7 @@ import { limitsIn, mostIn } from './currency.mjs';
 import { copyKept, dropKept, kept, linkTo, openToAll } from './files.mjs';
 import { ffmpeg } from './media.mjs';
 import { ACTED, isActed, leftOut } from './script.mjs';
+import { siteOf } from './site.mjs';
 import { creativeState, madeVideos, stillFile, videoFile } from './studio.mjs';
 import { AI_LABEL, PIXEL_ID, TARGET_ID, UploadPostError, identityFields, refused, tiktokCallToAction, undone, unsure, withUploadPost } from './uploadpost.mjs';
 import { NO_LOGIN, UserError, hasLogin, hostOf, readInputs, readWorkspace, safeHttpUrl, withoutLogin, workspaceDir } from './workspace.mjs';
@@ -61,33 +63,7 @@ const SMART = { objective: 'WEB_CONVERSIONS', age: 'OVER_EIGHTEEN', maxExcluded:
 const launchDir = (ws) => join(workspaceDir(ws), 'launch');
 const launchFile = (ws) => join(launchDir(ws), 'launch.json');
 const DAY_MS = 86_400_000;
-export const addDays = (date, days) => new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
-
-/** A moment as the clocks of a time zone show it, written as if it were UTC. A zone nobody knows reads as UTC. */
-const clocks = new Map();
-function wall(at, zone) {
-  const name = zone || 'UTC';
-  if (!clocks.has(name)) {
-    const clock = (timeZone) => new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' });
-    try {
-      clocks.set(name, clock(name));
-    } catch {
-      clocks.set(name, clock('UTC'));
-    }
-  }
-  const part = Object.fromEntries(clocks.get(name).formatToParts(at).map(({ type, value }) => [type, Number(value)]));
-  return Date.UTC(part.year, part.month - 1, part.day, part.hour, part.minute, part.second);
-}
-/** The day it is somewhere, `YYYY-MM-DD`: a budget a day is spent by the days of the ad account, not by UTC's. */
-export const dayIn = (zone, at = Date.now()) => new Date(wall(at, zone)).toISOString().slice(0, 10);
-/** That day as a number, to count days between two moments. */
-export const dayNumber = (zone, at) => Date.parse(`${dayIn(zone, at)}T00:00:00Z`) / DAY_MS;
-/** When a day begins there, in milliseconds. Worked out twice: the clocks may have changed between the two moments. */
-export function midnight(date, zone) {
-  const utc = Date.parse(`${date}T00:00:00Z`);
-  const near = utc - (wall(utc, zone) - utc);
-  return utc - (wall(near, zone) - near);
-}
+export { addDays, dayIn, dayNumber, midnight };
 /** The day it is in the ad account of a launch: what its numbers are asked by. */
 export const accountDay = (launch, at = Date.now()) => dayIn(launch?.account?.timezone, at);
 const short = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -294,7 +270,7 @@ export function otherSince({ plan, videos, settings, seen = {}, covers = {}, cap
 }
 
 /** Every launch there was, the one on file first and then the newest. */
-function launches(ws) {
+export function launches(ws = currentWorkspace()) {
   const dir = join(launchDir(ws), 'history');
   const past = existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith('.json')).map((name) => readJson(join(dir, name))) : [];
   return [readLaunch(ws), ...past.filter((one) => one?.version === 1).sort((one, other) => String(other.created_at).localeCompare(String(one.created_at)))].filter(Boolean);
@@ -386,19 +362,49 @@ export async function launchState(ws = currentWorkspace(), creative = null) {
   };
 }
 
-/** What an ad put in now says, and the page it sends people to: the plan's of its video, or else the launch's. */
-const saysNow = (plan, settings) => ({ text: adText(plan?.caption) || settings.ad_text, page: plan?.landing_url ?? settings.landing_url });
 const ofIts = (map, hook) => (Object.hasOwn(map ?? {}, hook) ? map[hook] : null);
+/** What an ad put in now says, and the page it sends people to: its own when it was given some (`ownWords`), the plan's of its video, or else the launch's. */
+export const saysNow = (plan, settings, own = null) => ({ text: adText(plan?.caption) || settings.ad_text, page: plan?.landing_url ?? settings.landing_url, ...own });
+
+/**
+ * What one ad says, or the page it opens, when it is not what the plan says: another promise needs its own words, and a
+ * page that goes on with them. Whoever runs the ads may write them with nobody looking, so an ad only opens a page of the
+ * business's own site, whatever was read on the way.
+ */
+export function ownWords({ text = null, page = null } = {}, ws = currentWorkspace()) {
+  const own = {};
+  const said = adText(text, Infinity);
+  if (said.length > AD_TEXT_MAX) throw new UserError(`The text of an ad on TikTok is ${AD_TEXT_MAX} characters at most, and this one is ${said.length}.`);
+  if (said) own.text = said;
+  if (page !== null && page !== undefined) {
+    if (hasLogin(page)) throw new UserError(NO_LOGIN);
+    const address = safeHttpUrl(page);
+    if (!address?.startsWith('https://')) throw new UserError('The page of an ad is an address that begins with https://.');
+    const launch = readLaunch(ws);
+    const plan = readJson(join(workspaceDir(ws), 'creative', 'plan.json'));
+    const sites = [...new Set([readInputs(ws)?.url, plan?.landing_url, launch?.settings.landing_url].filter(Boolean).map(siteOf).filter(Boolean))];
+    const site = siteOf(address);
+    if (!sites.some((one) => site === one || site.endsWith(`.${one}`))) throw new UserError(`An ad only opens a page of their own site: ${sites.join(' or ') || 'none is on file'}.`);
+    own.page = address;
+  }
+  return own;
+}
+
+/**
+ * What the ad of `video` that a try left made says, and the page it opens, when it is the one that would be turned on: made
+ * with this same video, with days still to run and, when words or a page are asked for now (`own`), with those. Else null.
+ */
+function leftMade(launch, video, own = null) {
+  const [was, ad] = [goingOn(launch, video.hook), ofIts(launch.ads, video.hook)];
+  if (!was || !ad || isRefused(ad) || was.video !== videoId(video) || Date.parse(was.ends_at ?? '') <= Date.now()) return null;
+  const says = { text: ad.text ?? launch.settings.ad_text, page: pageOf(ad.url) ?? launch.settings.landing_url };
+  return (own?.text && own.text !== says.text) || (own?.page && pageOf(own.page) !== pageOf(says.page)) ? null : says;
+}
 /**
  * What the ad of `video` says, and the page it opens, when it is put beside the others of a launch: of one that a try
- * left made, with this same video and days still to run, what it was made with, because that one is turned on; of any
- * other the plan's, because it is made now.
+ * left made, what it was made with, because that one is turned on; of any other its own words or the plan's, because it is made now.
  */
-export function saysBeside(launch, video, plan) {
-  const [was, ad] = [launch.adding, launch.ads].map((map) => ofIts(map, video.hook));
-  const left = was && ad && was.video === videoId(video) && !(Date.parse(was.ends_at ?? '') <= Date.now());
-  return left ? { text: ad.text ?? launch.settings.ad_text, page: pageOf(ad.url) ?? launch.settings.landing_url } : saysNow(plan, launch.settings);
-}
+export const saysBeside = (launch, video, plan, own = null) => leftMade(launch, video, own) ?? saysNow(plan, launch.settings, own);
 /** The yes to one more ad is to the words and the page it was read with. Without them (null) nobody said any. */
 function sameWords({ text = null, page = null }, says, name) {
   if ((text !== null && text !== says.text) || (page !== null && pageOf(page) !== pageOf(says.page))) throw new UserError(`What ${name} says, or the page it opens, changed since you were asked. Look at it first.`);
@@ -1544,9 +1550,13 @@ async function build({ settings: rawSettings, seen = {}, covers = {}, caption = 
 
 const DELETED = 'It is no longer on TikTok.';
 
+const statusOf = (ad) => `${ad?.secondary_status ?? ''} ${ad?.operation_status ?? ''}`.toUpperCase();
+/** Whether it is this ad that TikTok turned down, and not the whole account. */
+const isTurnedDown = (ad) => adState(ad).state === 'rejected' && !/PUNISH/.test(statusOf(ad));
+
 /** How TikTok reports an ad, in one word and a note when something needs the user. */
 export function adState(ad) {
-  const status = `${ad?.secondary_status ?? ''} ${ad?.operation_status ?? ''}`.toUpperCase();
+  const status = statusOf(ad);
   if (/DELETE/.test(status)) return { state: 'deleted', note: DELETED };
   if (/PUNISH/.test(status)) return { state: 'rejected', note: 'TikTok has suspended the ad account. Open TikTok Ads Manager to see why.' };
   if (/AUDIT_DENY|REJECT/.test(status)) return { state: 'rejected', note: short(ad?.reject_reason ?? 'TikTok rejected this ad. Open it in TikTok Ads Manager to see why.', 300) };
@@ -1613,6 +1623,13 @@ export const isSmart = (launch) => launch?.settings?.goal === 'signups';
  * launch's own ad group. A launch without one reads as before.
  */
 const inOwn = (ad) => Boolean(ad?.adgroup_id && ad?.campaign_id);
+/**
+ * The ads that another took the place of, because TikTok turned them down (`addAd`), each by a name no version has. They
+ * are off for good, and what they had spent by then was spent.
+ */
+const replacedIn = (launch) => (launch?.replaced ?? []).map((ad) => [`${ad.hook}_${ad.round ?? 1}`, ad]);
+/** Every ad TikTok has of a launch, those among them: `[name, ad]`. */
+export const everyAd = (launch) => [...Object.entries(launch?.ads ?? {}), ...replacedIn(launch)].filter(([, ad]) => ad?.id);
 // One ad per ad group of its own: two ads in it share its budget.
 const ownCampaign = (launch) => [...new Map(Object.values(launch?.ads ?? {}).filter(inOwn).map((ad) => [String(ad.adgroup_id), ad])).values()];
 const distinct = (ids) => [...new Set(ids.filter(Boolean).map(String))];
@@ -1634,7 +1651,7 @@ const groupOf = (launch, ad) => (inOwn(ad) ? groupAt(launch, ad, { id: ad.adgrou
 /** The ad groups of a launch, its own first. */
 const groupsOf = (launch) => [ownGroup(launch), ...ownCampaign(launch).map((ad) => groupOf(launch, ad))];
 /** Every ad group of a launch, its own first. */
-export const adgroupIds = (launch) => distinct(groupsOf(launch).map((group) => group.id));
+export const adgroupIds = (launch) => distinct([...groupsOf(launch).map((group) => group.id), ...replacedIn(launch).map(([, ad]) => ad.adgroup_id)]);
 /** Every campaign of a launch, its own first. */
 export const campaignIds = (launch) => distinct(groupsOf(launch).map((group) => group.campaign));
 const money = (value) => Math.round(value * 100) / 100;
@@ -1757,6 +1774,59 @@ export const aheadOf = (launch, hooks, now = Date.now()) => money(freedBy(launch
 export const savedBy = (launch, hooks, now = Date.now()) =>
   money(freedBy(launch, hooks, now).reduce((sum, group) => sum + group.daily * (group.endless || Number.isNaN(group.ends) ? group.days : (group.ends - Math.max(now, group.starts || 0)) / DAY_MS), 0));
 
+/**
+ * Every budget a day of a launch, for whoever adds up what they come to (budget.mjs): `{ launch, id, hooks, daily, on,
+ * since, off_at, last_off_at, ends }`. The ads that share one have it once. Times are milliseconds, null when they are not
+ * known; one that is on with no `ends` runs until somebody stops it. An ad with no money to spend counts as on: it goes on
+ * by itself when there is some. One that TikTok turned down ran until then at the latest, also when another took its place;
+ * one turned off there, until it was seen to be off; and one that nobody turned off, until its days were over.
+ */
+export function budgetsOf(launch, now = Date.now()) {
+  const groups = new Map();
+  const at = (value) => (Number.isFinite(Date.parse(value ?? '')) ? Date.parse(value) : null);
+  const least = (...times) => times.filter((time) => time !== null).sort((a, b) => a - b)[0] ?? null;
+  const most = (...times) => times.filter((time) => time !== null).sort((a, b) => b - a)[0] ?? null;
+  for (const [hook, ad] of everyAd(launch)) {
+    const group = groupOf(launch, ad);
+    const id = String(group.id);
+    const one = groups.get(id) ?? { launch: launch.id, id, hooks: [], daily: group.daily, on: false, since: null, off_at: null, last_off_at: null, ends: Number.isNaN(group.ends) ? null : group.ends };
+    groups.set(id, one);
+    one.hooks.push(hook);
+    // Of two that share it, the one read last may be the only one that knows of its new days.
+    one.ends = one.ends === null || Number.isNaN(group.ends) ? null : Math.max(one.ends, group.ends);
+    const on = isOn(standingOf(launch, ad, now));
+    // One made to start at midnight is on before that, and spends nothing.
+    const began = most(group.starts || null, at(ad.on_at) ?? at(launch.live_since));
+    one.since = least(one.since, began);
+    one.off_at = most(one.off_at, on ? null : (least(at(ad.off_at), at(ad.seen_off), at(ad.refused?.at)) ?? (group.ends <= now ? group.ends : null)));
+    one.last_off_at = most(one.last_off_at, at(ad.last_off_at));
+    one.on ||= on;
+  }
+  return [...groups.values()];
+}
+
+/** Whether TikTok turned an ad down and has not taken it since. Off, or with its days over, it still is. */
+const isRefused = (ad) => Boolean(ad?.id && ad.refused);
+export const isRefusedIn = (launch, hook) => Object.hasOwn(launch?.ads ?? {}, hook) && isRefused(launch.ads[hook]);
+/** Why TikTok turned an ad down and what it suggests, in its own words. Null when it said neither. */
+export const refusalOf = (ad) => [ad?.refused?.why, ad?.refused?.fix && `TikTok suggests: ${ad.refused.fix}`].filter(Boolean).join(' ') || null;
+/** The end of a sentence that says TikTok turned an ad down. */
+const refusedFor = (ad) => (refusalOf(ad) ? `: ${refusalOf(ad)}` : '. Open it in TikTok Ads Manager to see why.');
+
+/** Whether an ad went in with this very finished video. On the web it is known by what is in its file, too. */
+export const isSameVideo = (launch, hook, video) => Boolean(video) && videoId(video) === videoOf(launch, hook) && (!cloud() || (Boolean(video.sha256) && launch.creatives?.[hook]?.sha256 === video.sha256));
+
+/**
+ * Stops an ad that TikTok turned down from going in again as it was: it would say the same. `video` is the finished one
+ * there is now of that version, `text` and `page` what it would say and open.
+ */
+export function changedSince({ launch, hook, video, text, page }) {
+  if (!isRefusedIn(launch, hook)) return;
+  const ad = launch.ads[hook];
+  if (!isSameVideo(launch, hook, video) || text !== (ad.text ?? launch.settings.ad_text) || (ad.url && pageOf(page) !== pageOf(ad.url))) return;
+  throw new UserError(`TikTok turned down this same ad${refusedFor(ad)} Change what it objects to first: the words beside the video, the page it opens and the finish of a film cost nothing.`);
+}
+
 /** An ad by the name the pages give it. */
 const nameOf = (launch, hook) => launch.ads[hook]?.label || `Version ${launch.settings.hooks.indexOf(hook) + 1}`;
 const isoOf = (at) => (Number.isNaN(at) ? null : new Date(at).toISOString());
@@ -1784,7 +1854,7 @@ export function offerOn({ launch, hook, days = 0, now = Date.now() }) {
   if (!Number.isInteger(days) || days < 0 || days > LAUNCH.maxDays) throw new UserError(`Give it between 1 and ${LAUNCH.maxDays} days.`);
   const name = nameOf(launch, hook);
   const standing = standingOf(launch, ad, now);
-  if (standing === 'rejected') throw new UserError(`TikTok rejected ${name}. Open it in TikTok Ads Manager to see why.`);
+  if (standing === 'rejected' || isRefused(ad)) throw new UserError(`TikTok rejected ${name}${refusedFor(ad)}`);
   if (standing === 'broke') throw new UserError(`${name} has no money to spend: the ad account is empty. Look at it in TikTok Ads Manager first.`);
   if (ad.state === 'deleted') throw new UserError(`${name} is no longer on TikTok.`);
   if (standing === 'over' && ad.closed) throw new UserError(`TikTok gave ${name} no more days once its own were over.`);
@@ -1803,9 +1873,9 @@ export function offerOn({ launch, hook, days = 0, now = Date.now() }) {
     return offer(shared ? 0 : group.daily * left, group.ends);
   }
   if (!isSmart(launch)) throw new UserError(`OpenAdStudio gives more days only to ads that look for ${countedBy(launch).many}. Do it in TikTok Ads Manager.`);
-  // The days are the ad group's: they cannot be given to one of its ads alone.
-  const beside = inGroup(launch, hook);
-  if (beside.length) throw new UserError(`${name} shares its budget and its days with ${beside.map((other) => nameOf(launch, other)).join(' and ')}, so it cannot be given days of its own.`);
+  // The days are the ad group's: all of its ads that are on would get them, so it has to be the only one.
+  const beside = inGroup(launch, hook).filter((other) => isOn(standingOf(launch, launch.ads[other], now)));
+  if (beside.length) throw new UserError(`${name} shares its budget and its days with ${beside.map((other) => nameOf(launch, other)).join(' and ')}. Turn ${beside.length > 1 ? 'those' : 'that one'} off first, and it can have more days.`);
   if (on && Number.isNaN(group.ends)) throw new UserError(`${name} ${NO_END}`);
   const from = group.ends > now ? group.ends : now;
   const ends = midnight(addDays(dayIn(zone, from), days), zone);
@@ -1821,7 +1891,7 @@ export function offerAll(launch, now = Date.now()) {
   if (!Object.keys(launch?.ads ?? {}).length) throw new UserError('Prepare the ads first.');
   notFromHere(launch);
   if (launch.status === 'live' && !quiet(launch)) throw new UserError('The ads are on already.');
-  const hooks = Object.keys(launch.ads).filter((hook) => launch.ads[hook]?.id && launch.ads[hook].off !== true && standingOf(launch, launch.ads[hook], now) === 'off');
+  const hooks = Object.keys(launch.ads).filter((hook) => launch.ads[hook]?.id && launch.ads[hook].off !== true && !isRefused(launch.ads[hook]) && standingOf(launch, launch.ads[hook], now) === 'off');
   const all = groupsOf(launch);
   if (!hooks.length) {
     if (!all.every((group) => group.ends <= now)) throw new UserError('No ad is left to turn on with the rest: each was turned off by itself, is over or was rejected. Turn on the one you want.');
@@ -1834,22 +1904,32 @@ export function offerAll(launch, now = Date.now()) {
   return { hooks, days: 0, daily: sum((group) => group.daily), currency: launch.account?.currency ?? '', amount: sum((group) => group.daily * daysLeft(launch, group, now)), ends_at: isoOf(Math.max(...groups.map((group) => group.ends))) };
 }
 
+/** What was begun of an ad that `addAd` puts in, and not ended: of the one there is or, once TikTok turned that one down, of the one that takes its place. */
+function goingOn(launch, hook) {
+  const [ad, begun] = [launch.ads, launch.adding].map((map) => (Object.hasOwn(map ?? {}, hook) ? map[hook] : null));
+  return begun && (begun.instead_of ?? null) === (isRefused(ad) ? ad.id : null) ? begun : null;
+}
+
 /**
  * Putting one more video beside the ads of a launch that runs, or ran, in a campaign of its own for `days` whole days
- * from today: `{ hook, days, daily, currency, amount, ends_at }`. Throws a UserError when it cannot be done.
+ * from today, or from the next midnight of the ad account (`later`, with `starts_at`): `{ hook, days, daily, currency,
+ * amount, ends_at }`. Throws a UserError when it cannot be done.
  */
-export function offerAdd({ launch, hook, days = 2, daily = null, now = Date.now() }) {
+export function offerAdd({ launch, hook, days = 2, daily = null, later = false, now = Date.now() }) {
   if (!launch?.live_since || !launch.adgroup?.id || !Object.keys(launch.ads ?? {}).length) throw new UserError('No ad has run yet. Prepare the ads with this one among them.');
   notFromHere(launch);
   if (!isSmart(launch)) throw new UserError(`These ads look for clicks. OpenAdStudio adds one beside others only when they look for ${countedBy(launch).many}.`);
   if (typeof hook !== 'string' || !/^[a-z0-9-]{1,40}$/.test(hook)) throw new UserError('Choose which video to add.');
   // One that stopped halfway goes on, with the budget its ad group was made with.
-  const begun = Object.hasOwn(launch.adding ?? {}, hook) ? launch.adding[hook] : null;
-  if (Object.hasOwn(launch.ads, hook) && (!begun || isOn(standingOf(launch, launch.ads[hook], now)))) throw new UserError(`${nameOf(launch, hook)} is one of these ads already.`);
+  const ad = ofIts(launch.ads, hook);
+  const begun = goingOn(launch, hook);
+  // One that TikTok turned down goes in again, changed, as a new ad (`changedSince`).
+  if (ad && !isRefused(ad) && (!begun || isOn(standingOf(launch, ad, now)))) throw new UserError(`${nameOf(launch, hook)} is one of these ads already.`);
   const { settings, problems } = normalizeSettings({ ...launch.settings, landing_url: withoutLogin(launch.settings.landing_url), days, daily_budget: begun?.daily_budget ?? daily ?? launch.settings.daily_budget, hooks: [hook], ad_text: 'x' }, { videos: [{ hook }], currency: launch.account?.currency });
   if (problems.length) throw new UserError(problems[0]);
   const zone = zoneOf(launch);
-  return { hook, days: settings.days, daily: settings.daily_budget, currency: launch.account?.currency ?? '', amount: ceiling(settings), ends_at: isoOf(midnight(addDays(dayIn(zone, now), settings.days), zone)) };
+  const from = addDays(dayIn(zone, now), later ? 1 : 0);
+  return { hook, days: settings.days, daily: settings.daily_budget, currency: launch.account?.currency ?? '', amount: ceiling(settings), ...(later ? { starts_at: isoOf(midnight(from, zone)) } : {}), ends_at: isoOf(midnight(addDays(from, settings.days), zone)) };
 }
 
 /** An offer, or null when it cannot be made: the page draws nothing for it. */
@@ -1949,9 +2029,15 @@ function sameLaunch(launch, shown) {
  */
 const markOff = (ad, how = true) => Object.assign(ad, { off: how, off_at: new Date().toISOString(), ...(how === 'all' || ad.state === 'rejected' ? {} : { state: 'paused' }) });
 /** Writes on the launch that an ad was turned on. TikTok looks at it again before it says it runs. */
-function markOn(ad) {
+function markOn(launch, hook) {
+  const ad = launch.ads[hook];
+  // Until when it ran before: what it spent that day may not be in TikTok's numbers yet (budget.mjs). One just made never ran.
+  const { ends } = groupOf(launch, ad);
+  const until = [ad.off_at, ad.seen_off].filter(Boolean).sort()[0] ?? (ends <= Date.now() ? isoOf(ends) : null);
+  if (until && (ad.on_at || !launch.adding?.[hook])) ad.last_off_at = until;
   delete ad.off;
   delete ad.off_at;
+  delete ad.seen_off;
   ad.on_at = new Date().toISOString();
   if (['paused', 'ended'].includes(ad.state ?? 'paused')) ad.state = 'in review';
 }
@@ -1997,6 +2083,27 @@ async function listAds(up, launch) {
   for (const id of adgroupIds(launch)) all.push(...(await up.list('ads', account, { adgroup_id: id })));
   return all;
 }
+/** How often TikTok is asked again why it turned an ad down, while it does not say. */
+const WHY_MS = 60 * 60_000;
+/**
+ * The same, and why TikTok turned down the ones it did (`told`, by the id of the ad): whoever runs the ads can put most of
+ * it right without waiting for the owner to look for it in TikTok Ads Manager. Known once, it is not asked again.
+ */
+async function adsAndWhy(up, launch) {
+  const ads = await listAds(up, launch);
+  const told = {};
+  for (const { id, refused } of Object.values(launch.ads)) {
+    if (!id || refused?.why || Date.now() - Date.parse(refused?.asked_at ?? '') < WHY_MS || Object.keys(told).length > 4) continue;
+    const found = ads.find((item) => String(item?.smart_plus_ad_id ?? item?.ad_id) === id);
+    if (!found || !isTurnedDown(found)) continue;
+    told[id] = await up.whyRefused(launch.account.id, { id, smart: isSmart(launch) }).catch((error) => {
+      // That it was turned down is worth knowing without the reason.
+      if (error instanceof UploadPostError) return {};
+      throw error;
+    });
+  }
+  return { ads, told };
+}
 /** Its ad groups, with the dates and the budgets they have now. */
 async function listGroups(up, launch) {
   const account = launch.account.id;
@@ -2033,16 +2140,20 @@ async function reread(up, launch, ws, about) {
 /** Where the dates of an ad are kept: on itself in a campaign of its own, else on the launch's ad group. */
 const datesOf = (launch, hook) => (inOwn(launch.ads[hook]) ? launch.ads[hook] : launch.adgroup);
 
+/** Every place where the dates of an ad's budget are kept: the ones that share it have them too. */
+const allDatesOf = (launch, hook) => [hook, ...inGroup(launch, hook)].map((one) => [one, datesOf(launch, one)]);
+
 /** Writes on the launch the end an ad was given, and the days that makes. */
 function writeEnd(launch, hook, ends_at) {
-  const at = datesOf(launch, hook);
-  const [start, end] = [Date.parse(at.starts_at), Date.parse(ends_at)];
-  Object.assign(at, { ends_at }, start < end ? { days: Math.ceil((end - start) / DAY_MS) } : {});
+  for (const [, at] of allDatesOf(launch, hook)) {
+    const [start, end] = [Date.parse(at.starts_at), Date.parse(ends_at)];
+    Object.assign(at, { ends_at }, start < end ? { days: Math.ceil((end - start) / DAY_MS) } : {});
+  }
 }
 
 /**
  * Gives the ad group of an ad another end on TikTok. An answer that leaves it in doubt is settled by reading it: taken for
- * a no, the same days would be bought again.
+ * a no, the same days would be bought again. When that has no answer either, the error says so (`maybe`).
  */
 async function setEnd(up, launch, hook, ends_at) {
   const { id } = groupOf(launch, launch.ads[hook]);
@@ -2055,7 +2166,7 @@ async function setEnd(up, launch, hook, ends_at) {
       if (again instanceof UploadPostError) return [];
       throw again;
     });
-    if (!group) throw new UserError(`TikTok did not answer, so ${nameOf(launch, hook)} may have the new days. Read the ads again before giving it more.`);
+    if (!group) throw Object.assign(new UserError(`TikTok did not answer, so ${nameOf(launch, hook)} may have the new days. Read the ads again before giving it more.`), { maybe: true });
     if (group.schedule_end_time !== end) throw error;
   }
 }
@@ -2090,11 +2201,13 @@ async function switchOn(up, launch, hooks, stopped, ws, { ends_at = null, all = 
       if (now.id !== launch.id || !hooks.every((hook) => now.ads[hook])) throw new UserError(GONE);
       fn(now);
     });
-  for (const other of inCampaign(launch, hooks[0])) {
-    if (!hooks.includes(other) && ['off', 'over'].includes(standingOf(launch, launch.ads[other]))) await rest(up, launch, 'ad', launch.ads[other].id);
-  }
+  const asleep = inCampaign(launch, hooks[0]).filter((other) => !hooks.includes(other) && ['off', 'over'].includes(standingOf(launch, launch.ads[other])));
+  for (const other of asleep) await rest(up, launch, 'ad', launch.ads[other].id);
+  // With more days for the budget they share, one whose days were over would read as on.
+  const over = ends_at ? asleep.filter((other) => !launch.ads[other].off && launch.ads[other].state !== 'deleted') : [];
   write((now) => {
-    for (const hook of hooks) markOn(now.ads[hook]);
+    for (const other of over) if (now.ads[other]) markOff(now.ads[other]);
+    for (const hook of hooks) markOn(now, hook);
     if (ends_at) writeEnd(now, hooks[0], ends_at);
     markLive(now, hooks);
   });
@@ -2122,7 +2235,7 @@ async function switchOn(up, launch, hooks, stopped, ws, { ends_at = null, all = 
     const closed = untouched && error.status === 400 && standingOf(launch, launch.ads[hooks[0]]) === 'over';
     write((now) => {
       for (const hook of hooks) markOff(now.ads[hook], launch.ads[hook].off ?? (live ? true : 'all'));
-      if (!dated) Object.assign(datesOf(now, hooks[0]), { ends_at: datesOf(launch, hooks[0]).ends_at, days: datesOf(launch, hooks[0]).days });
+      if (!dated) for (const [one, at] of allDatesOf(now, hooks[0])) Object.assign(at, { ends_at: datesOf(launch, one).ends_at, days: datesOf(launch, one).days });
       if (closed) now.ads[hooks[0]].closed = true;
       if (!live && quiet(now)) Object.assign(now, { status: launch.status, step: launch.step, error: launch.error, live_since: launch.live_since });
       markPaused(now);
@@ -2197,7 +2310,8 @@ export async function pause({ ws = currentWorkspace(), fetchImpl } = {}) {
       try {
         const left = await rest(up, launch, 'campaign', id);
         write((one) => {
-          if (one.id !== launch.id) return false;
+          // One that never ran is as it was: ready, and off.
+          if (one.id !== launch.id || !one.live_since) return false;
           for (const hook of inThis(one, id)) Object.assign(markOff(one.ads[hook], 'all'), left);
         });
       } catch (error) {
@@ -2208,7 +2322,7 @@ export async function pause({ ws = currentWorkspace(), fetchImpl } = {}) {
     }
     if (failed.length) throw new UserError(`TikTok did not pause ${listed(failed.map((hook) => nameOf(mine, hook)))}: ${sentence(adsProblem(why))} ${failed.length > 1 ? 'They' : 'It'} may still be spending.`);
     write((one) => {
-      if (one.id !== launch.id) return false;
+      if (one.id !== launch.id || !one.live_since) return false;
       Object.assign(one, { status: 'paused', step: 'Paused' });
     });
     if (unwritten) throw unwritten;
@@ -2263,45 +2377,66 @@ export async function turnOn({ hook, days = 0, approved, ends_at = null, shown =
     if (days && accountDay(now, Date.parse(offer.ends_at)) !== until) throw new UserError(`${name} ends on another day now. Read it again and confirm.`);
     const end = days && !given ? offer.ends_at : null;
     if (!on) return switchOn(up, now, [hook], stopped, ws, { ends_at: end });
-    await setEnd(up, now, hook, end);
-    changeLaunch(ws, (one) => {
-      if (one.id !== launch.id || !one.ads[hook]) return false;
-      writeEnd(one, hook, end);
-    });
+    const write = () =>
+      changeLaunch(ws, (one) => {
+        if (one.id !== launch.id || !one.ads[hook]) return false;
+        writeEnd(one, hook, end);
+      });
+    try {
+      await setEnd(up, now, hook, end);
+    } catch (error) {
+      // It may run until then: until TikTok says when it ends, what those days cost is spoken for.
+      if (error.maybe) write();
+      throw error;
+    }
+    write();
   }), fetchImpl));
   return readLaunch(ws);
+}
+
+/** Refuses a new ad whose last day is not the one it was offered with (`ends_at`, when whoever asks says it). */
+function sameEnd(launch, offer, ends_at, called) {
+  const said = Date.parse(ends_at ?? '');
+  if (Number.isFinite(said) && accountDay(launch, said) !== accountDay(launch, Date.parse(offer.ends_at))) throw new UserError(`${called} ends on another day now. Read it again and confirm.`);
 }
 
 /**
  * What putting a video beside the ads needs before TikTok is asked anything: the amount approved, the video made, and that
  * all of it is what the yes was read with: the launch (`shown`), the words and the page of the ad, the video (`seen`) and
- * its cover (`covers`).
+ * its cover (`covers`). `ends_at`: when it would end as it was offered. Asked just before midnight and done just after, the
+ * same days end a day later, which may be past what they said the ads may spend.
  */
-export async function checkAdd({ hook, days = 2, daily = null, approved, shown = null, text = null, page = null, seen = {}, covers = {}, ws = currentWorkspace() } = {}) {
+export async function checkAdd({ hook, days = 2, daily = null, later = false, approved, ends_at = null, shown = null, text = null, page = null, own: given = null, seen = {}, covers = {}, ws = currentWorkspace() } = {}) {
   const launch = prepared(ws);
   sameLaunch(launch, shown);
   free(ws);
-  agree(approved, offerAdd({ launch, hook, days, daily }).amount);
+  const offer = offerAdd({ launch, hook, days, daily, later });
+  agree(approved, offer.amount);
   const { plan, videos } = await creativeState(ws);
   const video = inTest(plan, videos.filter((item) => item.current)).find((item) => item.hook === hook);
   const file = videoFile(hook, ws);
   if (!video || !file) throw new UserError('Make this video first.');
-  sameWords({ text, page }, saysBeside(launch, video, plan), namedIn(video, launch.settings.hooks.length));
-  refuse(madeAgain(hook, file, seen, namedIn(video, launch.settings.hooks.length)) ?? otherCover(hook, coverIn(video, ws), covers, namedIn(video, launch.settings.hooks.length)));
-  return { launch, plan, video, file };
+  const called = namedIn(video, launch.settings.hooks.length);
+  sameEnd(launch, offer, ends_at, called);
+  const own = given && ownWords(given, ws);
+  const says = saysBeside(launch, video, plan, own);
+  sameWords({ text, page }, says, called);
+  refuse(madeAgain(hook, file, seen, called) ?? otherCover(hook, coverIn(video, ws), covers, called));
+  changedSince({ launch, hook, video, ...says });
+  return { launch, plan, video, file, own };
 }
 
 /**
  * Puts a made video beside the ads that run, or ran, in a campaign of its own (TikTok takes no second budget in one):
- * the same people, pixel and countries as theirs, and the words and the page of the plan the video is in. All of it is
+ * the same people, pixel and countries as theirs, and the words and the page of the plan the video is in, or its `own`. All of it is
  * made paused; then it is turned on, because `approved` (the amount of `offerAdd`) was for that. What is made is written
  * down as it is made (`launch.adding`), so a run that stops halfway goes on from there and makes nothing twice.
  */
-export async function addAd({ hook, days = 2, daily = null, approved, shown = null, text: said = null, page: opens = null, seen = {}, covers = {}, ws = currentWorkspace(), signal = null, emit = () => {}, fetchImpl } = {}) {
+export async function addAd({ hook, days = 2, daily = null, later = false, approved, ends_at = null, shown = null, text: said = null, page: opens = null, own: given = null, seen = {}, covers = {}, ws = currentWorkspace(), signal = null, emit = () => {}, fetchImpl } = {}) {
   const since = sinceNow(ws);
   // Stopping the run that puts it in turns it off too.
   const stopped = (one) => Boolean(signal?.aborted) || since(one);
-  const { launch, plan, video, file } = await checkAdd({ hook, days, daily, approved, shown, text: said, page: opens, seen, covers, ws });
+  const { launch, plan, video, file, own: words } = await checkAdd({ hook, days, daily, later, approved, ends_at, shown, text: said, page: opens, own: given, seen, covers, ws });
   const { settings, account } = launch;
   const counts = countedBy(launch);
   const into = (fn) =>
@@ -2312,35 +2447,43 @@ export async function addAd({ hook, days = 2, daily = null, approved, shown = nu
   await turningOn(ws, () => onAds('TikTok did not take the new ad', async (up) => {
     // Its days end at midnight in the ad account: by another clock it would run into one more than was approved.
     const zone = await readZone(up, launch);
-    const offer = offerAdd({ launch: into((now) => Object.assign(now.account, zone)), hook, days, daily });
+    const offer = offerAdd({ launch: into((now) => Object.assign(now.account, zone)), hook, days, daily, later });
     agree(approved, offer.amount);
+    sameEnd(launch, offer, ends_at, namedIn(video, settings.hooks.length));
 
     const own = (map) => ofIts(map, hook);
-    const was = own(launch.adding);
+    // One that TikTok turned down stays on the launch, as it is, until the one that takes its place is made.
+    const refused = isRefusedIn(launch, hook) ? launch.ads[hook] : null;
+    const was = goingOn(launch, hook);
     const there = async (level, id) => !id || (await up.smart.list(`${level}s`, account.id, { [`${level}_ids`]: [id] })).some((item) => String(item?.[`${level}_id`]) === id);
-    // What was begun for a video made again since, or its days are over, or it is no longer on TikTok, stays there, off.
-    const anew = Boolean(was) && (was.video !== videoId(video) || Date.parse(was.ends_at ?? '') <= Date.now() || !(await there('campaign', was.campaign_id)) || !(await there('adgroup', was.adgroup_id)));
-    const begun = anew ? { round: (was.round ?? 1) + 1 } : { ...was };
+    // What was begun for a video made again since, or its days are over, or it is no longer on TikTok, stays there, off. So does an ad that says something else than what is asked for now.
+    const old = own(launch.ads) && !refused ? !leftMade(launch, video, words) : was?.video !== videoId(video) || Date.parse(was.ends_at ?? '') <= Date.now();
+    const stale = Boolean(was) && (old || !(await there('campaign', was.campaign_id)) || !(await there('adgroup', was.adgroup_id)));
+    const anew = stale || (Boolean(refused) && !was);
+    const round = Math.max(...[was, own(launch.adding), own(launch.ads)].map((one) => one?.round ?? 1)) + 1;
+    const begun = anew ? { round, ...(refused ? { instead_of: refused.id } : {}) } : { ...was };
+    // TikTok may still change its mind about the one it turned down: off, it spends nothing beside the one that takes its place.
+    if (refused) await inTurn(() => rest(up, launch, ...switchOf(launch, hook)));
     const keep = (more) => {
       Object.assign(begun, more);
       into((now) => {
         now.adding = { ...now.adding, [hook]: { ...begun } };
       });
     };
-    if (anew) into((now) => {
+    if (anew && !refused) into((now) => {
       delete now.ads[hook];
       delete now.videos?.[hook];
       now.settings.hooks = now.settings.hooks.filter((one) => one !== hook);
     });
     // Once more with what is made or turned on here: what a try left may not be on TikTok any more, and then it is made anew.
-    sameWords({ text: said, page: opens }, anew ? saysNow(plan, settings) : saysBeside(launch, video, plan), namedIn(video, settings.hooks.length));
-    if (anew || !own(launch.ads)) {
+    sameWords({ text: said, page: opens }, anew ? saysNow(plan, settings, words) : saysBeside(launch, video, plan, words), namedIn(video, settings.hooks.length));
+    if (anew || refused || !own(launch.ads)) {
       keep({ video: videoId(video) });
       const again = Boolean(was) && !anew;
       // No id of a version has a `_`: the second try of one is never taken for another version.
       const slug = begun.round ? `${hook}_${begun.round}` : hook;
       const called = namedIn(video, settings.hooks.length);
-      const { text, page } = saysNow(plan, settings);
+      const { text, page } = saysNow(plan, settings, words);
       // What can be refused is asked before anything is uploaded or made.
       emit('Checking who will see it.');
       const aim = begun.adgroup_id ? null : await aimOf(up, account.id, settings, { beside: true });
@@ -2359,7 +2502,7 @@ export async function addAd({ hook, days = 2, daily = null, approved, shown = nu
       if (!begun.adgroup_id) {
         signal?.throwIfAborted();
         emit('Creating its ad group, paused.');
-        const starts = new Date();
+        const starts = new Date(offer.starts_at ?? Date.now());
         const adgroup_id = await smartAdgroup(up, account.id, { campaign: begun.campaign_id, name: `${settings.countries.join(' ')} · 18+ · ${counts.many} · ${offer.daily} ${account.currency} a day · ${slug} · ${launch.id}`, key: `openads-${launch.id}-${slug}-adgroup`, again, settings, counts, daily: offer.daily, aim, starts, ends: new Date(offer.ends_at) });
         keep({ adgroup_id, daily_budget: offer.daily, days: offer.days, starts_at: starts.toISOString(), ends_at: offer.ends_at, ...(aim.shown ? { shown: aim.shown } : {}) });
       }
@@ -2367,8 +2510,12 @@ export async function addAd({ hook, days = 2, daily = null, approved, shown = nu
       emit('Creating the ad, paused.');
       const ad = await smartAd(up, account.id, { launch, adgroup: begun.adgroup_id, hook, slug, video, made, landing: page, text, buttons, called, again });
       into((now) => {
+        if (refused && now.ads[hook]?.id === refused.id) now.replaced = [...(now.replaced ?? []), { ...markOff(now.ads[hook]), hook }];
+        // From here on it is this one that goes on, if it stops before it runs.
+        begun.instead_of = undefined;
+        now.adding[hook] = { ...begun };
         // Off by itself until it is turned on: a run that stops here leaves nothing the others could wake.
-        now.ads[hook] = markOff({ ...begun, video: undefined, round: undefined, ...ad, text });
+        now.ads[hook] = markOff({ ...begun, video: undefined, ...ad, text });
         now.settings.hooks = [...new Set([...now.settings.hooks, hook])];
         now.videos = { ...now.videos, [hook]: videoId(video) };
       });
@@ -2404,13 +2551,14 @@ async function look({ ws, fetchImpl }) {
   const before = prepared(ws);
   const asked = new Date().toISOString();
   const read = await onAds('The ads could not be read', async (up) => {
-    const [zone, ads] = [await readZone(up, before), await listAds(up, before)];
+    const zone = await readZone(up, before);
+    const { ads, told } = await adsAndWhy(up, before);
     // How each ad stands is what was asked for: without the dates the ones on file stay.
     const groups = await listGroups(up, before).catch((error) => {
       if (error instanceof UploadPostError) return [];
       throw error;
     });
-    return { zone, ads, groups, awake: await awakeThere(up, before, ads, groups) };
+    return { zone, ads, told, groups, awake: await awakeThere(up, before, ads, groups) };
   }, fetchImpl);
   return { ads: read.ads, launch: changeLaunch(ws, (launch) => (launch.id === before.id ? writeRead(launch, before, { asked, ...read }) : false)) };
 }
@@ -2474,7 +2622,7 @@ export async function sureTheyAreOff({ ws = currentWorkspace(), looked = false, 
  * Writes on the launch what TikTok said of its ads and ad groups, asked at `asked` when the launch was `before`. What was
  * changed here while it answered stays. Answers false when nothing is to be written.
  */
-function writeRead(launch, before, { asked, zone, ads, groups, awake = [] }) {
+function writeRead(launch, before, { asked, zone, ads, groups, told = {}, awake = [] }) {
   // Two readings can cross: what was written meanwhile may have been asked for after this.
   if (launch.checked_at !== before.checked_at && launch.checked_at > asked) return false;
   delete launch.unread;
@@ -2485,8 +2633,10 @@ function writeRead(launch, before, { asked, zone, ads, groups, awake = [] }) {
   writeGroups(launch, before, groups);
   Object.assign(launch.account, zone);
   const woken = [];
+  const ran = [];
   for (const [hook, ad] of Object.entries(launch.ads)) {
     if (!ad.id || !same.has(hook)) continue;
+    if (isOn(standingOf(launch, ad))) ran.push(hook);
     // TikTok leaves out of its list what was deleted there.
     const missing = ads.length > 0 && launch.live_since && !recent(ad.on_at) && !recent(ad.off_at) ? { secondary_status: 'AD_STATUS_DELETE' } : null;
     const found = ads.find((item) => String(item?.smart_plus_ad_id ?? item?.ad_id) === ad.id) ?? missing;
@@ -2494,6 +2644,11 @@ function writeRead(launch, before, { asked, zone, ads, groups, awake = [] }) {
     const said = adState(found);
     // Of one that came from a computer, its file is not enough to go by: that TikTok has it is written apart (cloud/routes.mjs known).
     if (launch.brought && found !== missing) ad.said_at = asked;
+    if (isTurnedDown(found)) {
+      ad.refused = { at: asked, why: null, fix: null, ...ad.refused, ...(told[ad.id] ? { ...told[ad.id], asked_at: asked } : {}) };
+      said.note = ad.refused.why ?? said.note;
+      // Off, or with its days over, TikTok says that of it and not whether it would take it now.
+    } else if (['running', 'scheduled', 'in review', 'out of budget'].includes(said.state)) delete ad.refused;
     // One whose days are over does not run, whatever its own switch says.
     if (['running', 'scheduled'].includes(said.state) && groupOf(launch, ad).ends <= Date.now()) said.state = 'ended';
     if ((ad.off || launch.status !== 'live') && ['running', 'scheduled'].includes(said.state)) {
@@ -2528,6 +2683,11 @@ function writeRead(launch, before, { asked, zone, ads, groups, awake = [] }) {
   }
   if (woken.length) markLive(launch, woken);
   else markPaused(launch);
+  // One that was on and is not, with nobody here having turned it off: it was done there, some time before this.
+  for (const [hook, ad] of Object.entries(launch.ads)) {
+    if (isOn(standingOf(launch, ad))) delete ad.seen_off;
+    else if (ran.includes(hook) && !ad.off_at && !ad.seen_off) ad.seen_off = asked;
+  }
   return true;
 }
 
@@ -2563,5 +2723,5 @@ function afresh(was) {
   const maybe = maybePublic(launch);
   const posts = Object.fromEntries(Object.entries(launch.posts).filter(([hook, post]) => post.item_id || maybe.includes(hook)));
   const creatives = Object.fromEntries(Object.entries(launch.creatives ?? {}).filter(([, made]) => made.video_id && made.image_id));
-  return { ...launch, id: randomBytes(3).toString('hex'), created_at: new Date().toISOString(), posts, creatives, campaign: null, adgroup: null, ads: {}, adding: undefined, again: undefined, doubt: undefined, unread: undefined, status: 'draft', step: 'Ready to prepare', error: null, live_since: null, earlier: [...(launch.earlier ?? []), launch.id].slice(-10) };
+  return { ...launch, id: randomBytes(3).toString('hex'), created_at: new Date().toISOString(), posts, creatives, campaign: null, adgroup: null, ads: {}, adding: undefined, replaced: undefined, again: undefined, doubt: undefined, unread: undefined, status: 'draft', step: 'Ready to prepare', error: null, live_since: null, earlier: [...(launch.earlier ?? []), launch.id].slice(-10) };
 }

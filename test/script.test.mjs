@@ -21,6 +21,8 @@ const { filmAss, finishFilm } = await import('../server/finish.mjs');
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const boat = () => JSON.parse(readFileSync(here('./fixtures/films/boat.json'), 'utf8'));
+/** The example of the guide as it was until 28 Dec 2026, before the brain drew things of its own. */
+const barber = () => JSON.parse(readFileSync(here('./fixtures/films/barber.json'), 'utf8'));
 /** The plan the guide shows the brain, whose shape it copies. */
 const example = () => JSON.parse(/```json\n([\s\S]*?)\n```/.exec(readFileSync(here('../agent/guides/films.md'), 'utf8'))[1]);
 const read = (raw) => normalizeActed(raw);
@@ -268,7 +270,40 @@ test('the name of a film already paid for has not changed', () => {
   const { plan, hook, problems } = film(undefined, boat);
   assert.deepEqual(problems, []);
   assert.equal(takeKey(plan, hook), '41d32ce5ce7f43851595');
-  assert.equal(keyOf(undefined, example), 'd41cbbf621d85fcb6f98', 'the example of the guide, with two people, a room and cuts');
+  assert.equal(keyOf(undefined, barber), 'd41cbbf621d85fcb6f98', 'a scene with two people, a room and cuts');
+  assert.equal(keyOf(undefined, example), '10b855c4d579f8c81d1b', 'the example of the guide, with things the brain made, what they wear and how tall they are');
+});
+
+test('a scene with nothing made of its own is written down as it always was', () => {
+  for (const raw of [boat(), barber()]) {
+    const { stage } = read(raw).plan.hooks[0];
+    assert.deepEqual(Object.keys(stage), ['set', 'people', 'things', 'camera', 'handheld']);
+    for (const person of stage.people) assert.ok(!['wears', 'tall', 'wide'].some((key) => key in person));
+    assert.ok(!('light' in stage.set));
+  }
+});
+
+test('what the brain made is part of the scene that is filmed, and what of it cannot be drawn is told', () => {
+  const was = keyOf();
+  const changes = {
+    'the shape of a thing it made': (one) => (one.stage.made.scissors[0].thick = 0.02),
+    'its colour': (one) => (one.stage.made.cape[0].color = '#FF0000'),
+    'who wears it': (one) => delete one.stage.people[1].wears,
+    'how tall they are': (one) => (one.stage.people[1].tall = 1.9),
+    'the light': (one) => (one.stage.set.light = { color: '#FFD9A6' }),
+    'a pose of its own': (one) => Object.assign(one.stage, { poses: { bow: { chest: [0, 1.2, 0.2] } } }),
+  };
+  const keys = Object.entries(changes).map(([name, change]) => [name, keyOf(change)]);
+  for (const [name, key] of keys) assert.notEqual(key, was, name);
+  assert.equal(new Set(keys.map(([, key]) => key)).size, keys.length);
+  const { notes, problems } = film((one) => {
+    one.stage.things.push({ kind: 'pumpkin', at: [0.4, 0, 0.6] });
+    one.stage.people[0].wears.push({ made: 'cape', on: 'back' });
+  });
+  assert.deepEqual(problems, []);
+  assert.equal(notes.length, 2, notes.join('\n'));
+  assert.match(notes.join('\n'), /“pumpkin” is not on the set/);
+  assert.match(notes.join('\n'), /does not wear “cape”: "on" is one of/);
 });
 
 /**

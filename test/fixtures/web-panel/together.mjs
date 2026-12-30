@@ -28,13 +28,17 @@ export const together = ({ r2 = false } = {}) => describe(`an agent and its help
   let folder;
   let here;
   let plan;
+  let ffmpeg;
+  let cutByHand;
   /** Everything the tools of both ever said. */
   const heard = [];
 
   before(async () => {
     it = await drive({ r2, services: { filmSeconds: 1 } });
     const { answerOf, toolbox } = await import('../../../server/mcp.mjs');
-    const { planOf, scene } = await import('../web-helper/business.mjs');
+    const { cutByHand: byHand, planOf, scene } = await import('../web-helper/business.mjs');
+    ({ ffmpeg } = await import('../../../server/media.mjs'));
+    cutByHand = byHand;
     plan = planOf({ ...scene('quiet-phone'), follows: AD.id });
     // As the door asks (server/cloud/mcp-http.mjs), with a question that is not waited for long.
     const ask = async (method, path, body, { signal, headers } = {}) => answerOf(await it.gate.people.callPerson(it.id, method, path, body, { signal, headers: { ...headers, 'x-openads-by': 'agent', 'x-openads-agent': 'Claude Code' } }));
@@ -172,15 +176,22 @@ export const together = ({ r2 = false } = {}) => describe(`an agent and its help
     await it.page.connectFal('ana');
     const { shown } = await approved('film');
     assert.deepEqual([shown.what, shown.hooks, shown.currency], ['film', ['quiet-phone'], 'USD']);
-    // It has their page say who is at it, and what it says as it goes.
-    const { said } = await take('finish');
-    assert.match(said, /^1 video is finished and on their dashboard/);
+    // It has their page say who is at it, and what it says as it goes. The agent cuts the film itself.
+    const { ticket, said } = await take('finish');
+    assert.match(said, /^The film of quiet-phone is ready for you to cut\./);
+    const cut = join(here, 'creative', 'cut', 'quiet-phone');
+    assert.ok(said.includes(cut));
+    assert.match(readFileSync(join(here, 'brief.md'), 'utf8'), /# Task: cut the video[\s\S]*“They do, on Slotly\.”/);
+    await cutByHand(cut, { ffmpeg });
+    assert.match((await make('send', { ticket, reply: 'Cut.' })).text, /Nobody has looked at this video yet\. Call check/);
+    assert.match((await make('check', { ticket })).text, /^It lasts 8[\d.]* s, 1080x1920, 24 frames a second\./);
+    await hand(ticket, 'I cut it to eight seconds.');
     const now = await it.state();
     assert.deepEqual([now.creative.to_finish, now.creative.videos.map(({ hook, current }) => [hook, current]), now.active_run], [[], [['quiet-phone', true]], null]);
     const made = readFileSync(join(here, 'creative', 'out', 'quiet-phone.mp4'));
     assert.equal(now.creative.videos[0].sha256, sha(made));
     assert.equal(await played('/creative/quiet-phone.mp4'), sha(made));
-    assert.deepEqual([now.cloud.helper.version, typeof now.cloud.helper.ffmpeg], ['0.1.0', 'string']);
+    assert.deepEqual([now.cloud.helper.version, typeof now.cloud.helper.ffmpeg], ['0.3.0', 'string']);
   });
 
   test('the second opinion looks at that very video, and a change of theirs is cut again for nothing', async () => {
@@ -209,7 +220,15 @@ export const together = ({ r2 = false } = {}) => describe(`an agent and its help
     assert.deepEqual([creative.to_finish, creative.films['quiet-phone'].filmed, creative.estimate.adds['quiet-phone']?.usd ?? 0], [['quiet-phone'], true, 0]);
     assert.equal(chat.messages.at(-1).text, 'The closing card says Free to start.');
 
-    assert.match((await take('finish')).said, /^1 video is finished/);
+    // The agent has what it left there, the video there is and what is asked now. The same video again is no change.
+    const again = await take('finish');
+    assert.match(again.said, /There is one there already, from before/);
+    assert.match(readFileSync(join(here, 'brief.md'), 'utf8'), /There is a video of it already[\s\S]*> Words at y 1400[\s\S]*“Free to start\.”/);
+    await make('check', { ticket: again.ticket });
+    assert.match((await make('send', { ticket: again.ticket, reply: 'The same.' })).text, /This is the very video there was/);
+    await cutByHand(join(here, 'creative', 'cut', 'quiet-phone'), { ffmpeg, end: 2.4 });
+    assert.equal((await make('check', { ticket: again.ticket })).failed, false);
+    await hand(again.ticket, 'The end says Free to start.');
     assert.deepEqual((await it.state()).creative.videos.map((video) => video.current), [true]);
     assert.equal(it.world.state().people.ana.fal.jobs.length, 1, 'filmed once');
   });

@@ -232,6 +232,17 @@ export function removeTheirs(ad) {
 
 // ------------------------------------------------------------------ what is said
 
+/**
+ * A sound is listened to with a little silence first. With a voice from its very first instant, the listener loses that line
+ * and gives its place to the next one: of the four films there were on 28 Dec 2026 it heard 31, 38, 84 and 100 % of what is
+ * said without it, and 100, 100, 94 and 100 % with it. Over 0.4 s it put some words half a second off. `v` goes up when films
+ * already listened to have to be heard again (shoot.mjs wordsOfTake).
+ */
+export const EAR = { v: 2, lead: 0.2, filter: 'aresample=16000,adelay=200:all=1' };
+
+/** When something was heard, without that silence. */
+export const unled = (seconds) => Math.max(0, Math.round((seconds - EAR.lead) * 1000) / 1000);
+
 /** A whisper.cpp model on this computer: the one OPENADSTUDIO_WHISPER_MODEL names, else the largest in `whisper/` of OpenAdStudio's folder. */
 export function whisperModel() {
   const named = process.env.OPENADSTUDIO_WHISPER_MODEL;
@@ -300,8 +311,8 @@ async function writeDown(dir, sound, seconds, { signal = null } = {}) {
         copyFileSync(tool.model, join(dir, 'model.bin'));
       }
       try {
-        await ffmpeg(['-i', sound, '-vn', '-af', 'aresample=16000,whisper=model=model.bin:language=auto:queue=20:destination=words.srt:format=srt', '-f', 'null', '-'], { signal, cwd: dir, timeoutMs: 10 * 60_000 });
-        return parseSrt(readFileSync(join(dir, 'words.srt'), 'utf8'));
+        await ffmpeg(['-i', sound, '-vn', '-af', `${EAR.filter},whisper=model=model.bin:language=auto:queue=20:destination=words.srt:format=srt`, '-f', 'null', '-'], { signal, cwd: dir, timeoutMs: 10 * 60_000 });
+        return parseSrt(readFileSync(join(dir, 'words.srt'), 'utf8')).map((line) => ({ ...line, at: unled(line.at), to: unled(line.to) }));
       } finally {
         discard(join(dir, 'model.bin'));
         discard(join(dir, 'words.srt'));

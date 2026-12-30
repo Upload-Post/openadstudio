@@ -15,7 +15,7 @@ delete process.env.FAL_KEY;
 
 const { deleteSecret, readJson, setSecret, writeJson } = await import('../server/config.mjs');
 const { answerAsk, askSpec, asksState, createAsk, forgetAsks, refusedToday, whoIs } = await import('../server/asks.mjs');
-const { agentStatus, filmPlan, launchSettings, moneyOf, nextFor, runEnd, lastDayOf } = await import('../server/agent.mjs');
+const { agentStatus, filmPlan, launchSettings, maybeOut, moneyOf, nextFor, runEnd, lastDayOf } = await import('../server/agent.mjs');
 const { BUTTONS_REFUSED, launchOptions, readLaunch } = await import('../server/launch.mjs');
 const { busyRun, listRuns } = await import('../server/runs.mjs');
 const { takeKey } = await import('../server/script.mjs');
@@ -431,6 +431,9 @@ test('publishing says on which account and with which words, and asks which one 
   assert.match(runEnd({ title: 'Ads on TikTok', task: 'launch-ads', engine: 'openads', status: 'failed', error: 'Upload-Post did not answer.' }, { launch: readLaunch() }), /The video may be on the profile all the same/);
   seedAds(cut);
   assert.doesNotMatch((await createAsk({ what: 'publish', launch: {} })).ask.line, /may be out/);
+  // Cut off while it was being published: it may be out until it is known how that post ended, and then nobody is told to go and look.
+  const halfway = { ...readLaunch(), status: 'preparing', step: 'Publishing “The garage” on TikTok.' };
+  assert.deepEqual([{}, { garage: { state: 'sent' } }, { garage: { state: 'published' } }, { garage: { state: 'failed' } }].map((posts) => maybeOut({ ...halfway, posts })), [true, true, false, false]);
 });
 
 test('a launch asked for in other terms than the campaign on TikTok makes a new one, and the same one again changes nothing', async () => {

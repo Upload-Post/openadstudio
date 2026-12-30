@@ -1,14 +1,18 @@
-// The image of the server (Dockerfile, .dockerignore). Docker is asked for nothing here: the folder it would run in is made
-// by what those two files say, and the server, its health check and `openadstudio import` are run in it, with the settings and
-// the commands of the image and nothing else of this repository. Whether Docker builds it is not seen by this.
+// The images of the server and of the workshop (Dockerfile, Dockerfile.workshop, .dockerignore). Docker is asked for nothing
+// here: the folder each would run in is made by what those files say, and the server, its health check, `openadstudio import`
+// and the workshop are run in it, with the settings and the commands of the image and nothing else of this repository.
+// Whether Docker builds them is not seen by this.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { after, test } from 'node:test';
 
 import { startServices, visitor } from '../scripts/fake-services.mjs';
+import { findTools } from '../server/helper/doctor.mjs';
+import { LISTENER } from '../server/shoot.mjs';
 import { onTheirComputer } from './fixtures/web-bring/computer.mjs';
 import { ROOT, openServer, signInAgent } from './fixtures/web-whole/programs.mjs';
 
@@ -21,13 +25,15 @@ after(async () => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
-/** The instructions of the Dockerfile in their order, each `[name, words]`. */
-const instructions = readFileSync(join(ROOT, 'Dockerfile'), 'utf8').replace(/^#.*\n/gm, '').replace(/\\\n\s*/g, ' ').split('\n').filter((line) => line.trim()).map((line) => /^(\S+)\s+(.*)$/.exec(line).slice(1));
+/** The instructions of a Dockerfile in their order, each `[name, words]`. */
+const read = (file) => readFileSync(join(ROOT, file), 'utf8').replace(/^#.*\n/gm, '').replace(/\\\n\s*/g, ' ').split('\n').filter((line) => line.trim()).map((line) => /^(\S+)\s+(.*)$/.exec(line).slice(1));
+const instructions = read('Dockerfile');
 const said = (name) => instructions.filter(([one]) => one === name).map(([, words]) => words);
 const placeOf = (name) => instructions.findIndex(([one]) => one === name);
 const settings = Object.fromEntries(said('ENV').flatMap((words) => words.split(/\s+/)).map((one) => one.split('=')));
 /** What is copied into it: the files and the folders of this one, by their names. */
 const copied = said('COPY').flatMap((words) => words.split(/\s+/).slice(0, -1));
+const goes = (path) => !basename(path).startsWith('.') && !path.endsWith('.log');
 const ignored = readFileSync(join(ROOT, '.dockerignore'), 'utf8').split('\n').filter((line) => line && !line.startsWith('#'));
 
 test('only what the server runs goes into it, and whoever runs it is not root', () => {
@@ -50,7 +56,6 @@ test('only what the server runs goes into it, and whoever runs it is not root', 
 test('the server runs with that alone: it is well, somebody signs in and their agent gets its work, and a business is imported', async () => {
   const image = join(scratch, 'app');
   mkdirSync(image);
-  const goes = (path) => !basename(path).startsWith('.') && !path.endsWith('.log');
   for (const name of copied) cpSync(join(ROOT, name), join(image, name), { recursive: true, filter: goes });
   assert.deepEqual(readdirSync(image).sort(), [...copied].sort());
 
@@ -93,4 +98,68 @@ test('the server runs with that alone: it is well, somebody signs in and their a
   await server.start();
   const { businesses } = (await ana.api('GET', '/api/state')).body;
   assert.deepEqual(businesses.map((one) => one.name ?? one.site).sort(), ['Potluck', 'slotly.example']);
+});
+
+test('the workshop’s image has what it draws, cuts and hears with, nothing of anybody, and runs with what is copied into it', async (t) => {
+  const all = read('Dockerfile.workshop');
+  const last = all.slice(all.findLastIndex(([name]) => name === 'FROM'));
+  const of = (name, from = last) => from.filter(([one]) => one === name).map(([, words]) => words);
+  const here = of('COPY').filter((words) => !words.startsWith('--from=')).flatMap((words) => words.split(/\s+/).slice(0, -1));
+  // The pages are the server's: the rest is the same.
+  assert.deepEqual([...here].sort(), copied.filter((name) => name !== 'web').sort());
+  assert.ok(of('FROM', all).every((words) => /^node:22-/.test(words)));
+  const env = Object.fromEntries(of('ENV').flatMap((words) => words.split(/\s+/)).map((one) => one.split('=')));
+  assert.deepEqual(env, {
+    OPENADSTUDIO_HOST: '0.0.0.0',
+    OPENADSTUDIO_PORT: '4530',
+    OPENADSTUDIO_WORKSHOP_DIR: '/work',
+    OPENADSTUDIO_CHROME: '/usr/bin/chromium',
+    OPENADSTUDIO_CHROME_SANDBOX: 'off',
+    OPENADSTUDIO_WHISPER_MODEL: `/opt/whisper/${LISTENER.file}`,
+  });
+  assert.deepEqual([of('EXPOSE'), of('VOLUME'), of('CMD')], [['4530'], [], ['["tini", "--", "node", "--disable-sigusr1", "bin/openadstudio.mjs", "workshop"]']]);
+  assert.match(of('HEALTHCHECK')[0], /CMD \["node", "--disable-sigusr1", /);
+  // It is root that starts it, so that each piece of work is somebody else's, who has to get to its own folder.
+  assert.deepEqual([of('USER'), of('RUN').filter((words) => words.includes(' /work'))], [[], ['install -d -m 711 /work']]);
+  // What is brought from outside is checked byte for byte, and the listener is the one the program knows.
+  const brought = of('RUN', all).filter((words) => words.includes('curl -'));
+  assert.equal(brought.length, 3);
+  for (const words of brought) assert.match(words, /[0-9a-f]{64}  \S+" \| sha256sum -c -/);
+  assert.ok(brought.some((words) => words.includes(LISTENER.url) && words.includes(LISTENER.sha256)));
+
+  const tools = await findTools();
+  if (!tools || tools.lacks.length) return t.skip('there is no ffmpeg here to run it with');
+  const image = join(scratch, 'shop');
+  mkdirSync(image);
+  for (const name of here) cpSync(join(ROOT, name), join(image, name), { recursive: true, filter: goes });
+  const secret = 'only-for-the-tests-of-the-image';
+  const [, , ...command] = JSON.parse(of('CMD')[0]);
+  const port = await new Promise((done) => {
+    const place = createServer().listen(0, '127.0.0.1', () => {
+      const { port: free } = place.address();
+      place.close(() => done(free));
+    });
+  });
+  const settingsHere = { ...env, OPENADSTUDIO_HOST: '127.0.0.1', OPENADSTUDIO_PORT: String(port), OPENADSTUDIO_WORKSHOP_DIR: join(scratch, 'work'), OPENADSTUDIO_CHROME: '', OPENADSTUDIO_WHISPER_MODEL: '', OPENADSTUDIO_FFMPEG: tools.ffmpeg, OPENADSTUDIO_FFPROBE: tools.ffprobe, OPENADSTUDIO_URL: 'http://127.0.0.1:9', OPENADSTUDIO_WORKSHOP_SECRET: secret, PATH: join(scratch, 'nothing'), HOME: join(scratch, 'home') };
+  const run = (args) => {
+    const child = spawn(process.execPath, args, { cwd: image, env: settingsHere, stdio: ['ignore', 'pipe', 'pipe'] });
+    const one = { child, words: '' };
+    for (const stream of [child.stdout, child.stderr]) stream.setEncoding('utf8').on('data', (text) => (one.words += text));
+    one.over = new Promise((done) => child.once('close', done));
+    return one;
+  };
+  const shop = run(command.slice(1));
+  ending.push(() => (shop.child.kill('SIGTERM'), shop.over));
+  for (let tries = 0; tries < 200 && !shop.words.includes('listens on') && shop.child.exitCode === null; tries += 1) await new Promise((done) => setTimeout(done, 50));
+  assert.match(shop.words, /^The workshop of OpenAdStudio \S+ listens on 127\.0\.0\.1:\d+, for http:\/\/127\.0\.0\.1:9\nffmpeg /);
+  const [, ...health] = JSON.parse(/CMD (\[.*\])$/.exec(of('HEALTHCHECK')[0])[1]);
+  assert.equal(await run(health).over, 0);
+  // A piece of work begins in a program of its own, made of those files too: there is no server to bring its work from.
+  const answer = await fetch(`http://127.0.0.1:${port}/use`, { method: 'POST', headers: { authorization: `Bearer ${secret}` }, body: JSON.stringify({ ticket: `0123456789ab-${'a'.repeat(20)}`, name: 'begin', args: {} }) });
+  const { content, isError } = await answer.json();
+  assert.equal(isError, true);
+  assert.match(content[0].text, /127\.0\.0\.1:9/, content[0].text);
+  shop.child.kill('SIGTERM');
+  assert.equal(await shop.over, 0, 'told to stop, it closes by itself');
+  assert.equal(await run(health).over, 1);
 });

@@ -4,7 +4,7 @@ import { cpus, homedir } from 'node:os';
 import { dirname, join, posix, win32 } from 'node:path';
 
 import { findChrome } from '../chrome.mjs';
-import { VERSION, dataFolder, readJson, writeJson } from '../config.mjs';
+import { VERSION, dataFolder, onServer, readJson, writeJson } from '../config.mjs';
 import { videoTools } from '../media.mjs';
 import { LISTENER } from '../shoot.mjs';
 import { whisperModel } from '../theirs.mjs';
@@ -111,6 +111,7 @@ export async function findTools({ refresh = false, places = null } = {}) {
 export async function needTools() {
   const found = await findTools();
   if (found && !found.lacks.length) return found;
+  if (onServer()) throw new UserError('What draws and cuts the videos is not ready on the server of OpenAdStudio. Tell them, and try again later: nothing you wrote is lost.');
   const { ffmpeg } = commandsFor();
   throw new UserError(`${found ? `The ffmpeg of this computer (${found.ffmpeg}) cannot do it: it has no ${found.lacks.join(', no ')}.` : 'This computer has no ffmpeg, the free program the videos are drawn and cut with.'} Tell them, and once they say yes: ${ffmpeg.do} Then call the same tool again: nothing is lost.`);
 }

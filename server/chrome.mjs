@@ -59,7 +59,7 @@ function start(bin) {
   const profile = mkdtempSync(join(ensureDir(join(home(), 'tmp')), 'chrome-'));
   const child = spawn(
     bin,
-    ['--headless=new', '--remote-debugging-pipe', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-component-update', '--use-mock-keychain', '--password-store=basic', '--mute-audio', '--hide-scrollbars', '--force-color-profile=srgb', '--window-size=1280,1600', '--lang=en-US', 'about:blank'],
+    ['--headless=new', '--remote-debugging-pipe', ...(process.env.OPENADSTUDIO_CHROME_SANDBOX === 'off' ? ['--no-sandbox', '--disable-dev-shm-usage'] : []), `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-component-update', '--use-mock-keychain', '--password-store=basic', '--mute-audio', '--hide-scrollbars', '--force-color-profile=srgb', '--window-size=1280,1600', '--lang=en-US', 'about:blank'],
     { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], windowsHide: true }
   );
   const [, , , input, output] = child.stdio;

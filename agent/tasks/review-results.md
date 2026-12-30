@@ -1,6 +1,6 @@
 # Task: review the test
 
-The ads of one test have been running on TikTok. Say what the numbers support, what that teaches about the audience, and what to film next. You do not decide the winner, nor which ad is turned off: OpenAdStudio worked both out with arithmetic, and they are below. Your job is the part arithmetic cannot do: reading each ad against its numbers and turning the result into the next thing to film.
+The ads of one test have been running on TikTok. Say what the numbers support, what that teaches about the audience, and what to film next. {{who_decides}} Your job here is the part arithmetic cannot do: reading each ad against its numbers and turning the result into the next thing to film.
 
 Read, in this order: `results/latest.json`, `creative/plan.json`, `patterns.json`, `business.json`.
 
@@ -25,7 +25,7 @@ If there is a best ad and it was built like an ad on file (`follows`, or `modell
 
 ## Rules
 
-- Take the call as it is. The `verdict` of each ad is the one written beside it above: copy it. Never propose turning an ad on or off, more days or another budget: the page does that, with its amount. Your `why` says what in the ad explains its numbers.
+- The `verdict` of each ad is the one written beside it above: copy it. {{who_acts}} Your `why` says what in the ad explains its numbers.
 - When `verdict.state` is `leading`, `early` or `none`, never write that the best ad has won for certain: it is the best so far.
 - With no best ad, say what is missing and stop there: `next.kind` is `more_time`.
 - Every number you write is copied from the file, with its unit. No percentages of your own, no "about twice".

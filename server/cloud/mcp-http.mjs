@@ -7,9 +7,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 
 import { VERSION } from '../config.mjs';
+import { isSiteOfAgents } from './programs.mjs';
 import { guestHeader, sameGuest } from './team.mjs';
 import { Told, VERSIONS, addOpenAds, answerOf, toolbox } from '../mcp.mjs';
 import { UNUSED } from '../security.mjs';
+import { EVENT } from '../wake.mjs';
 
 /** The most a message may be. */
 const MOST = 1024 * 1024;
@@ -123,9 +125,9 @@ const trouble = (error) => console.error(`mcp: ${error?.name ?? 'Error'}\n${Stri
  * The handler of `/mcp`. `agentOf(token)` answers `{ person, agent, guest }` of a token that is good now, or null: whose ads, and as who when they are not its own person's;
  * `nowOf(caller)` the same of one that came in a while ago, as things are now, or null once it was disconnected;
  * `callPerson(person, method, path, body, { headers, signal })` asks that person's process; `log(req, person)` says whose
- * request it is.
+ * request it is; `named(caller, name)` is told what a program calls itself. `workshop(caller, { ticket, name, args }, signal)`: one call to what draws and cuts here, when there is one.
  */
-export function createMcp({ url, agentOf, nowOf, callPerson, log = () => {}, waitMs }) {
+export function createMcp({ url, agentOf, nowOf, named = () => {}, callPerson, log = () => {}, waitMs, workshop = null }) {
   /** By agent, so one that begins thousands of conversations only makes itself forget. */
   const memories = new Map();
   /** The calls at work, for the message that cancels one. */
@@ -153,7 +155,7 @@ export function createMcp({ url, agentOf, nowOf, callPerson, log = () => {}, wai
     const still = () => sameGuest(nowOf(caller), now);
     let answer;
     try {
-      answer = await callPerson(person, method, path, body, { signal, still, headers: { ...headers, 'x-openads-by': 'agent', 'x-openads-agent': agent.name, 'x-openads-agent-id': agent.id, ...guestHeader(guest) } });
+      answer = await callPerson(person, method, path, body, { signal, still, headers: { ...headers, 'x-openads-by': 'agent', 'x-openads-agent': encodeURIComponent(agent.name), 'x-openads-agent-id': agent.id, ...guestHeader(guest) } });
     } catch (error) {
       if (signal?.aborted) throw error;
       // Whatever changes something may be done by now: said to have failed, it would be done twice.
@@ -162,7 +164,7 @@ export function createMcp({ url, agentOf, nowOf, callPerson, log = () => {}, wai
     return answerOf(answer);
   };
 
-  const boxFor = (caller, session) => toolbox({ ask: asking(caller), web: { url }, client: { name: caller.agent.name, kind: caller.agent.client }, memory: memoryOf(caller, session), waitMs, trouble });
+  const boxFor = (caller, session) => toolbox({ ask: asking(caller), web: { url, workshop: workshop && ((said, signal) => workshop(caller, said, signal)) }, client: { name: caller.agent.name, kind: caller.agent.client }, memory: memoryOf(caller, session), waitMs, trouble });
 
   /** What a call at work is found by, for the message that cancels it. */
   const callOf = ({ agent }, session, id) => `${agent.id} ${session} ${typeof id} ${id}`;
@@ -171,13 +173,25 @@ export function createMcp({ url, agentOf, nowOf, callPerson, log = () => {}, wai
   async function answer({ id, method, params }, caller, session, res) {
     if (method === 'initialize') {
       const asked = params?.protocolVersion;
+      named(caller, params?.clientInfo?.name);
       const { instructions } = boxFor(caller, session);
       // A name for this conversation, and nothing else: any request is taken without one, or with one from before a restart.
       res.setHeader('Mcp-Session-Id', randomUUID());
-      return { jsonrpc: '2.0', id, result: { protocolVersion: VERSIONS.includes(asked) ? asked : VERSIONS[0], capabilities: { tools: {} }, serverInfo: { name: 'openadstudio-web', title: 'OpenAdStudio', version: VERSION }, instructions } };
+      return { jsonrpc: '2.0', id, result: { protocolVersion: VERSIONS.includes(asked) ? asked : VERSIONS[0], capabilities: { tools: {}, ...(caller.guest ? {} : { events: {} }) }, serverInfo: { name: 'openadstudio-web', title: 'OpenAdStudio', version: VERSION }, instructions } };
     }
     if (method === 'ping') return { jsonrpc: '2.0', id, result: {} };
     if (method === 'tools/list') return { jsonrpc: '2.0', id, result: { tools: boxFor(caller, session).tools } };
+    // MCP Events: an agent that asks to be told, and is called at an address of its own when there is something for it (wake.mjs EVENT).
+    if (method === 'events/list') return { jsonrpc: '2.0', id, result: { events: caller.guest ? [] : [EVENT] } };
+    if (method === 'events/subscribe' || method === 'events/unsubscribe') {
+      try {
+        const { result, error } = await asking(caller)('POST', '/api/agent/events', { what: method.slice(7), params: params ?? {} });
+        return error ? failure(id, error.code, error.message, error.data) : { jsonrpc: '2.0', id, result };
+      } catch (error) {
+        if (!(error instanceof Told)) trouble(error);
+        return failure(id, -32603, error instanceof Told ? error.message : 'Something broke here. Try again in a moment.');
+      }
+    }
     if (method !== 'tools/call') return failure(id, -32601, 'Not here.');
     const stop = new AbortController();
     const call = callOf(caller, session, id);
@@ -202,8 +216,8 @@ export function createMcp({ url, agentOf, nowOf, callPerson, log = () => {}, wai
   }
 
   async function post(req, res) {
-    // A page of somebody else in a browser. Neither program sends an origin.
-    if (req.headers.origin !== undefined && req.headers.origin !== url) return sendJson(res, 403, failure(null, -32600, 'Not from there.'));
+    // A page of somebody else in a browser. The programs send no origin, or the one of the site of their company.
+    if (req.headers.origin !== undefined && req.headers.origin !== url && !isSiteOfAgents(req.headers.origin)) return sendJson(res, 403, failure(null, -32600, 'Not from there.'));
     const token = /^Bearer +(\S+)$/i.exec(req.headers.authorization ?? '')?.[1] ?? null;
     const notIn = () => {
       const why = token ? `, error="invalid_token", error_description="${GONE}"` : '';
@@ -243,8 +257,15 @@ export function createMcp({ url, agentOf, nowOf, callPerson, log = () => {}, wai
     sendPage(res, 200, {
       title: 'for your agent',
       body: `      <h1>This address is for your agent.</h1>
-      <p class="door-line">With it, Claude Code or Codex makes your ads and watches them while you talk to it. Paste what is under yours in a terminal, and say yes in the page that opens.</p>
-      <h2>Claude Code</h2>
+      <p class="door-line">With it, your own AI makes your ads and watches them while you talk to it.${workshop ? '' : ' OpenAdStudio has the steps for each one that works on a computer: Claude Code, Codex, Cursor and others.'}</p>
+${
+  workshop
+    ? `      <h2>Claude, ChatGPT, Grok and any other that takes a connector of your own</h2>
+      <p>Add one there with this address, and say yes in the page that opens. OpenAdStudio has the steps of each.</p>
+      <code>${escaped(url)}/mcp</code>
+`
+    : ''
+}      <h2>Claude Code</h2>
       <code>${escaped(addOpenAds('claude-code', url))}</code>
       <h2>Codex</h2>
       <code>${escaped(addOpenAds('codex', url))}</code>

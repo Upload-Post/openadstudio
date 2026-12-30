@@ -20,6 +20,7 @@
 // filmed    the same, the first one "filmed" (its own sketch stands in for the film) and looked at
 // improve   the same, with ads on TikTok for days: one that sells, one to turn off, one to wait for, some over or off, one
 //           just added, each in a campaign of its own, and the filmed scene waiting to join them
+// agency    the same, run by an agent: a budget approved four days ago, and its notebook of these days
 //
 // The numbers go through the real results code; the service they come from is a stand-in.
 // It refuses to write into the real data folder.
@@ -30,7 +31,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const [folder, state = 'clear'] = process.argv.slice(2);
-const FILMS = ['start', 'films', 'filmed', 'improve'];
+const FILMS = ['start', 'films', 'filmed', 'improve', 'agency'];
 const STATES = ['ready', 'live', 'early', 'clear', 'reviewed', ...FILMS];
 if (!folder || !STATES.includes(state)) {
   console.error(`Usage: node scripts/seed.mjs <data folder> ${STATES.join('|')}`);
@@ -270,7 +271,60 @@ async function seedFilms() {
     for_the_planner: ['In quiet-phone, keep the word Slotly in the captions one second longer.'],
     to_record: [],
   });
-  if (state === 'improve') await seedAds(ws, join(dir, 'draft'), now.hooks.map((hook) => hook.id));
+  if (['improve', 'agency'].includes(state)) await seedAds(ws, join(dir, 'draft'), now.hooks.map((hook) => hook.id));
+  if (state === 'agency') {
+    await seedDays(ws);
+    await seedAgency(ws, film.id);
+  }
+}
+
+/** The same numbers day by day, the last one the largest: each ad's are shared out among the days it ran. */
+async function seedDays(ws) {
+  const { rows } = (await import('../server/results.mjs')).readResults();
+  const { addDays, dayIn } = await import('../server/clock.mjs');
+  const { readLaunch } = await import('../server/launch.mjs');
+  const { id, ads, account } = readLaunch();
+  const today = dayIn(null);
+  const parts = [0.2, 0.35, 0.45];
+  const share = (value, part, last) => (value === null ? null : Number.isInteger(value) ? (last ? value - parts.slice(0, -1).reduce((sum, one) => sum + Math.floor(value * one), 0) : Math.floor(value * part)) : Math.round(value * part * 100) / 100);
+  const daily = rows.filter((row) => row.spend > 0).flatMap((row) => {
+    const end = Date.parse(ads[row.hook].ends_at) < Date.now() ? -1 : 0;
+    return parts.map((part, index) => ({ launch: id, hook: row.hook, day: addDays(today, end - 2 + index), spend: share(row.spend, part), ...Object.fromEntries([['impressions', row.impressions], ['views_2s', row.video_watched_2s ?? row.views_2s], ['views_6s', 0], ['finished', 0], ['clicks', row.clicks], ['signups', row.signups]].map(([name, value]) => [name, share(value ?? 0, part, index === 2)])), sales: null, results: share(row.signups ?? 0, part, index === 2), value: null }));
+  });
+  writeJson(join(ws, 'results', 'days.json'), { version: 1, at: new Date().toISOString(), zone: null, currency: account.currency, kind: 'signup', told: true, read: { [id]: new Date().toISOString() }, rows: daily.sort((one, other) => one.day.localeCompare(other.day)) });
+}
+
+/** What an agent did with a budget in the last four days, written by the notebook's own code with the times of then. */
+async function seedAgency(ws, film) {
+  const book = await import('../server/notebook.mjs');
+  const at = (hours) => new Date(Date.now() + hours * 3_600_000).toISOString();
+  const day = (hours) => at(hours).slice(0, 10);
+  let now = book.normalizeNotebook(null);
+  const step = (fn, ...given) => { now = fn(now, ...given).book; };
+  const visit = (hours, line, next, work = () => {}) => {
+    step(book.beginVisit, { by: 'Claude' }, { at: at(hours) });
+    work();
+    step(book.endVisit, { line, next: at(next) }, { at: at(hours + 0.1) });
+  };
+  visit(-74, 'No signups yet and 31 € spent: too early to judge any of the four. I look again tomorrow.', -50, () => {
+    step(book.noteFact, { text: 'Barbers book their own clients on Sunday night and Monday, the days they are closed.', from: 'the hours of the signups of these days' }, { at: at(-74) });
+    step(book.openTest, { question: 'Does a barber who is oddly calm bring signups for less than showing how the page works?', change: 'The same offer, told as a scene and not as a demonstration.', expects: 'About 5 € a signup against 10 €.', enough: '40 € on each, or five signups in one of them.', look: day(-24), ads: ['saturday', 'by-hand', 'empty-chair'] }, { at: at(-74), today: day(-74) });
+  });
+  visit(-50, 'I turned off The mirror: 12 clicks and one signup for 14 €. The other three stay on.', -26, () => {
+    step(book.noteDone, { what: 'Turned off The mirror', kind: 'turn_off', ad: 'mirror', why: 'One signup for 14.20 €, when Saturday rush brings them for 4 €. The money does more there.', by: 'Claude', numbers: { spend: 14.2, impressions: 1480, clicks: 12, signups: 1, results: 1 } }, { at: at(-49.95) });
+    step(book.noteDone, { what: 'Turned off Santa’s haircut', kind: 'turn_off', ad: 'santa', why: null, by: 'owner', hand: true }, { at: at(-44) });
+  });
+  visit(-26, 'Saturday rush brings most of the signups, at 4 € each, so I gave it five more days. A new scene about Mondays is written.', -2, () => {
+    step(book.noteDone, { what: 'Give Saturday rush 5 more days', kind: 'turn_on', ad: 'saturday', why: '15 signups at 3.82 €, under the 6 € one may cost, and it did not get dearer with a second day of the same money.', by: 'Claude', amount: 100, currency: 'EUR' }, { at: at(-25.95) });
+    step(book.closeTest, { test: 't3', result: 'Saturday rush: 15 signups at 3.82 €. By hand and The empty chair: 2 between them for 60 €.', learned: 'The calm barber works, and showing the page does not. The next ones start from somebody who is calm and somebody who has to ask.', right: true }, { at: at(-25.9) });
+  });
+  visit(-2, 'No sale to count today, 24 signups in all for 209 €. I wrote and filmed one about Mondays: it waits for your yes. By hand goes off if it brings none today.', 22, () => {
+    step(book.openTest, { question: 'Is it the calm, or is it Saturday, what makes them sign up?', change: 'The same calm barber on a Monday, with the shop closed.', expects: 'Signups at about 4 €, as in Saturday rush.', enough: '40 €, or five signups.', look: day(70), ads: [film] }, { at: at(-1.95), today: day(-2) });
+    step(book.noteDone, { what: 'Film Quiet phone', kind: 'film', ad: film, why: 'The calm barber works on a Saturday. This one says whether it works on any other day.', by: 'Claude', amount: 1.52, currency: 'USD' }, { at: at(-1.9) });
+  });
+  const dir = ensureDir(join(ws, 'agency'));
+  writeJson(join(dir, 'notebook.json'), now);
+  writeJson(join(dir, 'budget.json'), { version: 1, id: 'seeded', state: 'on', total: 1500, day: 150, films: 10, currency: 'EUR', until: day(26 * 24), show_first: true, approved_at: at(-75), approved_by: 'owner', from: { day: day(-75), spent: {} } });
 }
 
 /** The ads of Slotly on TikTok, and what came of them. The sketches of its scenes stand in for their videos. */

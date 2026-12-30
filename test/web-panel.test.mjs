@@ -17,7 +17,7 @@ const good = { 'business.json': JSON.stringify(BUSINESS), 'business.md': '# Cano
 test('the page has what is only in the web version, and no path of the server', async () => {
   const { status, body, text } = await it.page.api('GET', '/api/state');
   assert.equal(status, 200);
-  assert.deepEqual({ ...body.cloud, agents: null }, { url: it.url, email: 'ana@example.com', storage: 'disk', agents: null, helper: null, least_helper: '0.1.0', said_yes: [] });
+  assert.deepEqual({ ...body.cloud, agents: null }, { url: it.url, email: 'ana@example.com', storage: 'disk', agents: null, helper: null, least_helper: '0.3.0', said_yes: [] });
   assert.deepEqual(body.requests, []);
   assert.equal(body.connections.upload_post.connected, true);
   assert.deepEqual([body.connections.engines, body.connections.engine], [[], null]);
@@ -48,7 +48,7 @@ test('asked for on the page it waits; the agent is told of it first, and begins 
 
   const job = await it.helper(ticket, 'GET', '/helper/job');
   assert.equal(job.status, 200);
-  assert.deepEqual(job.body.job, { run: run.id, task: 'research-business', title: now.active_run.title, business: 'default', options: {}, helper: '0.1.0' });
+  assert.deepEqual(job.body.job, { run: run.id, task: 'research-business', title: now.active_run.title, business: 'default', options: {}, helper: '0.3.0' });
   assert.equal(job.body.prompt.inputs.url, 'https://canoe.example/');
   for (const file of job.body.files) assert.deepEqual([sha(file.text), Buffer.byteLength(file.text)], [file.sha256, file.bytes], file.path);
   assert.equal(pathIn(job.text, it), null);
@@ -76,7 +76,7 @@ test('asked for on the page it waits; the agent is told of it first, and begins 
   assert.deepEqual(body.events.map((event) => event.text ?? event.status), ['Started by Claude Code.', 'Reading their site.', 'succeeded']);
   const after = await it.state();
   assert.equal(after.workspace.business.name, 'Canoe');
-  assert.deepEqual([after.cloud.helper.version, after.cloud.helper.system, after.cloud.helper.ffmpeg, after.cloud.helper.whisper, after.cloud.helper.chrome], ['0.1.0', 'macOS', '9.1', true, true]);
+  assert.deepEqual([after.cloud.helper.version, after.cloud.helper.system, after.cloud.helper.ffmpeg, after.cloud.helper.whisper, after.cloud.helper.chrome], ['0.3.0', 'macOS', '9.1', true, true]);
 });
 
 test('the agent goes on by itself: a competitor, their ads', async () => {
@@ -249,14 +249,14 @@ test('the logo comes with any work, and only a picture is one', async () => {
   const next = await it.begin({ task: 'research-business' });
   assert.deepEqual(await it.upload(next.ticket, [{ path: 'footage/brand-logo.png', data: png, type: 'image/png' }]), []);
   await it.agent('POST', `/api/runs/${next.run.id}/cancel`, {});
-  assert.match((await it.send(next.ticket, good)).body.error, /stopped from Claude Code or Codex/);
+  assert.match((await it.send(next.ticket, good)).body.error, /stopped by an agent of theirs/);
 });
 
 test('the helper that is too old or has no ffmpeg is told of', async () => {
   const { run, ticket } = await it.begin({ task: 'research-business' });
   await it.helper(ticket, 'POST', '/helper/say', {}, { says: '0.0.9; Linux; ffmpeg none; whisper no; chrome no' });
   const { helper, least_helper: least } = (await it.state()).cloud;
-  assert.deepEqual([helper.version, helper.system, helper.ffmpeg, helper.whisper, helper.chrome, least], ['0.0.9', 'Linux', null, false, false, '0.1.0']);
+  assert.deepEqual([helper.version, helper.system, helper.ffmpeg, helper.whisper, helper.chrome, least], ['0.0.9', 'Linux', null, false, false, '0.3.0']);
   await it.agent('POST', `/api/runs/${run.id}/cancel`, {});
   const said = await it.status();
   assert.match(said, /openadstudio-helper.*0\.0\.9/);

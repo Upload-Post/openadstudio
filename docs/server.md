@@ -1,8 +1,11 @@
 # Run it on a server
 
-The same OpenAdStudio can run on a server of yours, for you alone or for as many people as you like. Each one opens its address, signs in with their own Upload-Post account and has a place of their own that nobody else sees. Their own Claude Code or Codex does the thinking, on their computer, and what they film is paid with their own fal account.
+The same OpenAdStudio can run on a server of yours, for you alone or for as many people as you like. Each one opens its address, signs in with their own Upload-Post account and has a place of their own that nobody else sees. Their own AI does the thinking, and what they film is paid with their own fal account.
 
-The server runs no AI model and no ffmpeg. It keeps the data and the videos, shows the page, and talks to Upload-Post and fal. The sketches are drawn and the videos finished on each person's computer, by a small helper that their Claude Code or Codex starts.
+The server runs no AI and no ffmpeg. It keeps the data and the videos, shows the page, and talks to Upload-Post and fal. The sketches are drawn and the videos cut in one of two places:
+
+- **On each person's computer**, by their own agent: Claude Code, Codex, Cursor, Gemini CLI, OpenClaw, Hermes or Muse Code. A small helper that it starts draws the sketches and brings each film with all it needs, and the agent cuts it into the ad with its own tools. There is nothing else for you to run.
+- **In a second container of yours, [the workshop](#the-workshop).** There a program cuts the videos, all in one way, and any AI will do, also one that has no computer, such as ChatGPT, Claude or Grok on the web.
 
 **What you need:**
 
@@ -66,6 +69,37 @@ docker run -d --name openadstudio --restart unless-stopped --stop-timeout 30 \
   It runs as a plain user from its first moment, on a port that needs no permission, and starts nothing but Node. The limit counts threads: count a dozen for each person who is in at the same time, so 2048 is for some 150 of them. The network is one of its own (`docker network create openadstudio`), where no other container listens: it has to reach the internet, and nothing else of yours. If what gives you https is a container too, connect that one to it.
 - `/healthz` says `ok` while it is well, and the image looks at it by itself every 30 seconds.
 
+## The workshop
+
+It draws the sketches, cuts the drafts and finishes the videos for whoever has no computer to do it on. With it people connect the AI they have (ChatGPT, Claude, Codex, Gemini, Grok, Cursor, OpenClaw, Hermes…) by signing in once, with nothing to install, and a film is finished as soon as it is made, with nobody there.
+
+It is a container apart because it runs ffmpeg and a browser over what those agents write. It keeps no sign-in and no key of anybody, pays nothing and asks no AI.
+
+```bash
+docker build -f Dockerfile.workshop -t openadstudio-workshop .
+docker network create openadstudio
+docker run -d --name openadstudio-workshop --restart unless-stopped --stop-timeout 30 --memory 6g \
+  --network openadstudio \
+  -e OPENADSTUDIO_URL=https://ads.example.com -e OPENADSTUDIO_WORKSHOP_SECRET=... \
+  openadstudio-workshop
+```
+
+And the server, in that same network (`--network openadstudio`), is told where it is:
+
+```bash
+-e OPENADSTUDIO_WORKSHOP=http://openadstudio-workshop:4530 -e OPENADSTUDIO_WORKSHOP_SECRET=...
+```
+
+- **The secret** is another one than the server's: `openssl rand -base64 32`, the same in both.
+- **Nobody else has to reach it**: give it no port and no domain. Nor should it reach anything else of yours, because its browser and its ffmpeg open what somebody's agent wrote: put it in a network with the server alone, not in the one of your database. It does have to reach your public address, `OPENADSTUDIO_URL`, because it asks there for the files of each piece of work and sends them back.
+- **What it needs**: 2 GB of disk for the image, some more for the work in progress, and one processor core or more for each video made at once. It makes one at a time for each four cores (`OPENADSTUDIO_WORKSHOP_AT_ONCE` says another number) and the rest wait their turn. It begins nothing new with less than 1.5 GB of disk free.
+- **It starts as root on purpose.** Each piece of work is done by a user of its own that can see no other's, and only root can start programs as others. Without that it works, and says so in its log.
+- **Building it takes some minutes**: it makes its own ffmpeg, with what hears the words of a film. After that it downloads nothing.
+- **It keeps nothing**, so it needs no volume and can be stopped at any time. What was being made is begun again.
+- Its log says when it starts whether it hears words and draws the cards, and `/healthz` says `ok`.
+
+Without a container: `node bin/openadstudio.mjs workshop`, on a machine with ffmpeg and Chrome. `node bin/openadstudio.mjs --help` lists its settings.
+
 ## On Coolify
 
 1. **A new resource** from this repository, with the build pack **Dockerfile** and `/` as the base directory.
@@ -77,17 +111,21 @@ docker run -d --name openadstudio --restart unless-stopped --stop-timeout 30 \
 
 With the videos on the server's disk, whatever is in front may cut a long upload. Traefik, which Coolify puts there, ends a request after 60 seconds: give it more with `--entrypoints.https.transport.respondingTimeouts.readTimeout=5m` in the settings of the proxy. Cloudflare, if your domain goes through it, takes 100 MB at most on its free plan. With R2 the videos do not go through either of them.
 
+**With [the workshop](#the-workshop)**, a second resource from the same repository, with `/Dockerfile.workshop` as its Dockerfile, no domain, and both in the same network. The name to write in `OPENADSTUDIO_WORKSHOP` is the one of its container, so it needs **Consistent Container Names** too.
+
 [app.openadstudio.com](https://app.openadstudio.com) runs this way. Look at the log of the first start, and at `/healthz`.
 
 ## What each person does
 
-They open the address, sign in with Upload-Post, and the page gives them the lines to paste in their terminal, once. They add it as `openadstudio-web`, so whoever has the OpenAdStudio of their own computer in the same Claude Code or Codex keeps both. Then they tell their Claude Code or Codex what they want, as in [Run it from Claude Code or Codex](../README.md#run-it-from-claude-code-or-codex), and say yes on the page to whatever costs money.
+They open the address, sign in with Upload-Post, and the page asks which AI they use and gives them its steps, once. They add it as `openadstudio-web`, so whoever has the OpenAdStudio of their own computer in the same Claude Code or Codex keeps both. Then they tell their AI what they want, as in [Run it from Claude Code or Codex](../README.md#run-it-from-claude-code-or-codex), and say yes on the page to whatever costs money. [Which AI you can use](guide.md#which-ai-you-can-use) has all of them.
+
+Whoever lets their AI run the ads can have it come by itself: **Have me come by myself**, on Improve. The server then calls it when there is something to do. It calls only the address each person gives, over https and out to the internet, never into your network.
 
 Whoever used OpenAdStudio on their computer before can bring a business of it whole, with its scenes, its films, its videos and the ads that run: "Bring your business here" on the page, or the same words to their agent. On their computer its folder is put aside, not deleted.
 
 Whoever runs the server can also [put all of them there at once](#put-in-what-somebody-has-on-their-computer).
 
-On their computer they need Node.js 20 or newer and an ffmpeg that draws letters and hears words (on a Mac, `brew install ffmpeg-full`). The page says what is missing and how to put it right.
+Without the workshop they need, on their computer, one of those agents, Node.js 20 or newer and an ffmpeg that draws letters and hears words (on a Mac, `brew install ffmpeg-full`). The page says what is missing and how to put it right.
 
 The line of the helper takes it from npm, as `@upload-post/openadstudio`. Until it is there, the line is this one, with a copy of this repository on their computer:
 
@@ -137,7 +175,7 @@ docker exec -i <container> sh -c 'mkdir /tmp/theirs && tar -xzf - -C /tmp/theirs
 node scripts/try-web.mjs
 ```
 
-It starts the web version on this computer and says the address to open. You come in signed out, as anybody would, and one click signs you in. Upload-Post, TikTok and fal are made up there, so nothing is published and nothing is paid, and it says what else is. With `--with <folder>` it starts from the businesses of an OpenAdStudio data folder, such as a copy of `~/.openadstudio`, which is only read. Ctrl+C ends it, and what was done there goes with it.
+It starts the web version on this computer and says the address to open. With `--workshop` it starts the workshop too, which needs ffmpeg. You come in signed out, as anybody would, and one click signs you in. Upload-Post, TikTok and fal are made up there, so nothing is published and nothing is paid, and it says what else is. With `--with <folder>` it starts from the businesses of an OpenAdStudio data folder, such as a copy of `~/.openadstudio`, which is only read. Ctrl+C ends it, and what was done there goes with it.
 
 With your own accounts instead, so that what you approve is paid:
 

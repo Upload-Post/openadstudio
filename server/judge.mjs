@@ -227,7 +227,8 @@ async function layOutFilm(plan, hook, video, ws, { source, sound, run, label, si
   const shots = (video.shots ?? []).filter((shot) => shot.kind === 'scene');
   const closing = (video.shots ?? []).find((shot) => shot.kind === 'closing') ?? null;
   const said = shots.map((shot, index) => {
-    const line = hook.lines[index];
+    // By its own name: one that whoever cut the film left out does not move the ones after it.
+    const line = hook.lines[Number(shot.id?.slice(1)) - 1] ?? hook.lines[index];
     const one = film?.lines[index];
     // `on_camera` false: a friend who films, or a line heard over the face of whoever listens.
     const seen = Boolean(line) && !hook.people.find((person) => person.id === line.who)?.unseen && onCamera(hook.stage, line);

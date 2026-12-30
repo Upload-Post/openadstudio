@@ -66,7 +66,7 @@ async function onTheWeb({ r2 = false, env = {} } = {}) {
     },
     /** One request of the helper, as it makes it. */
     async asHelper(ticket, method, path, body = null) {
-      const answer = await fetch(`${server.url}${path}`, { method, headers: { 'x-openads-ticket': ticket, 'x-openads-helper': '0.1.0; macOS; ffmpeg 9.1; whisper yes; chrome yes', ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+      const answer = await fetch(`${server.url}${path}`, { method, headers: { 'x-openads-ticket': ticket, 'x-openads-helper': '0.3.0; macOS; ffmpeg 9.1; whisper yes; chrome yes', ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
       return { status: answer.status, body: await answer.json() };
     },
   };

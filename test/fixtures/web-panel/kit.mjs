@@ -109,15 +109,18 @@ async function steps(it, { scenes, who, ads }) {
       { path: `creative/out/${id}.jpg`, data: made.still, type: 'image/jpeg' },
       { path: `creative/out/${id}-cover.jpg`, data: made.cover, type: 'image/jpeg' },
     ],
-    /** What the helper does for the finish of these scenes. `videos`: other bytes for one of them. */
+    /** What the helper sends of the cut of these scenes: a piece of work each, as they are cut one at a time. `videos`: other bytes for one of them. */
     async finish(hooks = [plan.hooks[0].id], videos = {}) {
-      const { ticket } = await it.begin({ task: 'finish-creatives' });
-      const raw = kit.raw();
-      const uploads = await it.upload(ticket, hooks.flatMap((id) => kit.cutOf(id, videos[id] ?? made.cut)));
-      const texts = Object.fromEntries(hooks.map((id) => [`creative/out/${id}.json`, JSON.stringify(record(raw, id, videos[id] ?? made.cut, { take: read.take(raw, id) }))]));
-      const sent = await it.send(ticket, texts, { uploads, reply: 'Cut.' });
-      if (sent.body?.ok !== true) throw new Error(`Not finished: ${sent.text}`);
-      return sent.body;
+      let last;
+      for (const id of hooks) {
+        const { ticket } = await it.begin({ task: 'finish-creatives', hooks: [id] });
+        const raw = kit.raw();
+        const uploads = await it.upload(ticket, kit.cutOf(id, videos[id] ?? made.cut));
+        const sent = await it.send(ticket, { [`creative/out/${id}.json`]: JSON.stringify(record(raw, id, videos[id] ?? made.cut, { take: read.take(raw, id) })) }, { uploads, reply: 'Cut.' });
+        if (sent.body?.ok !== true) throw new Error(`Not finished: ${sent.text}`);
+        last = sent.body;
+      }
+      return last;
     },
     /** Everything up to the finished videos. */
     async toVideos(hooks = plan.hooks.map((hook) => hook.id)) {

@@ -1,5 +1,6 @@
 # OpenAdStudio for many people at one address: `openadstudio serve` (docs/server.md). It installs nothing, runs no AI
-# model and needs no ffmpeg, so all there is in here is Node and its own files.
+# model and needs no ffmpeg, so all there is in here is Node and its own files. What draws and cuts the videos, for whoever
+# has no computer to do it on, is another image: Dockerfile.workshop.
 #
 #   docker build -t openadstudio .
 #   docker run -d --name openadstudio --stop-timeout 30 -v openadstudio:/data -p 127.0.0.1:4520:4520 \

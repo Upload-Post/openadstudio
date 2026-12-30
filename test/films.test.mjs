@@ -501,6 +501,35 @@ test('a film cut off while fal makes it is brought by the next make, paid once, 
   assert.deepEqual([asked.length, ledger().length - start], [4, 3]);
 });
 
+test('a film that fal may have charged for and nobody has is counted, once, until it is known', needs, async () => {
+  await filmed();
+  save(scene('quiet-phone'), scene('in-the-fog', { place: 'A pier in the fog.' }));
+  const only = ['in-the-fog'];
+  const make = (options, more = {}) => studio.produce({ cap: 1.3, only, connect: through(options), ...more });
+  const gone = Promise.reject.bind(Promise, new Error('fetch failed'));
+  const paid = () => ledger().filter(({ versions }) => versions?.includes('in-the-fog')).length;
+  assert.deepEqual([studio.filmsAtFal(), 'maybe' in read('assets', 'attempts.json')], [{ held: 0, maybe: 0 }, false]);
+
+  // Sent, and what fal said to it never came: it may be making it.
+  await assert.rejects(make({ run: async (requests, { onSend }) => (onSend(0), gone()) }));
+  assert.deepEqual([studio.filmsAtFal(), paid()], [{ held: 0, maybe: 0.96 }, 0]);
+  assert.equal(studio.filmsAtFal(undefined, { since: new Date(Date.now() + 1000).toISOString() }).maybe, 0, 'what was before a budget is not of it');
+
+  // Asked again under the same name, fal has it: it is read and on the ledger, so nothing is in doubt.
+  const job = (id) => ({ index: 0, endpoint_id: script.FILMING.endpoint, request_id: id, status_url: 'https://q.test/s', response_url: 'https://q.test/r' });
+  const there = async (handles) => handles.map((one) => ({ ok: true, result: { video: { url: `https://files.test/${one.request_id}.mp4` } } }));
+  await make({ run: async (requests) => requests.map(() => ({ ok: false, seen: true, job: job('r-fog') })), resume: there });
+  assert.deepEqual([studio.filmsAtFal(), paid(), 'maybe' in read('assets', 'attempts.json')], [{ held: 0, maybe: 0 }, 1, false]);
+
+  // Stopped when fal had it, it is held. Later fal has it no more, and does not say whether it was made: the next one is paid, and this one is still in doubt.
+  change('in-the-fog', (hook) => (hook.place = 'A pier in the rain.'));
+  const stop = new AbortController();
+  await assert.rejects(make({ run: async (requests, { onAccept }) => (onAccept(0, job('r-rain')), stop.abort(new Error('Stopped.')), gone()) }, { signal: stop.signal }));
+  assert.deepEqual([studio.filmsAtFal(), paid()], [{ held: 0.96, maybe: 0 }, 1], 'counted once');
+  await make({ resume: async (handles) => handles.map(() => ({ ok: false, gone: true, error: 'gone' })) });
+  assert.deepEqual([studio.filmsAtFal(), paid()], [{ held: 0, maybe: 0.96 }, 2]);
+});
+
 test('a plan put away keeps a copy when its films are paid for, and the owner’s choices for a presenter wait for one', () => {
   const plans = () => (existsSync(file('plans')) ? readdirSync(file('plans')) : []);
   save(scene('nobody-paid-this', { place: 'A place nobody filmed.' }));

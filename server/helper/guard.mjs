@@ -43,9 +43,14 @@ export async function readingFetch(input, init = {}) {
   return openFetch(url, { ...init, method });
 }
 
-/** Called once, before anything else runs. `helping()` (config.mjs) answers yes from here on. */
-export function shutOff(env = process.env) {
-  env.OPENADSTUDIO_HELPER = '1';
+/** In the workshop, which is inside of our own network, not even a page is read that way: the one place that reads the site of a business goes only to the numbers it has checked (brand.mjs askThere). */
+const nothing = async () => {
+  throw new UserError('Nothing is asked for from here.');
+};
+
+/** Called once, before anything else runs. `helping()` (config.mjs) answers yes from here on. `workshop`: on our server, and not on somebody's computer. */
+export function shutOff(env = process.env, { workshop = false } = {}) {
+  env.OPENADSTUDIO_HELPER = workshop ? 'workshop' : '1';
   for (const name of NOT_OURS) delete env[name];
-  globalThis.fetch = readingFetch;
+  globalThis.fetch = workshop ? nothing : readingFetch;
 }

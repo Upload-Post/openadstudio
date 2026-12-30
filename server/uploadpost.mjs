@@ -109,6 +109,24 @@ export const refused = (error) => !unsure(error) && (error.status === 503 || (er
 /** Nothing was done, for sure: it was refused, or stopped at a limit of calls. After any other error it may have been. */
 export const undone = (error) => error.status === 429 || refused(error);
 
+/** How many objects TikTok gives in one page, and how many ids it takes in one asking. */
+const MOST = 100;
+const partsOf = (ids, most = MOST) => Array.from({ length: Math.ceil(ids.length / most) }, (_, at) => ids.slice(at * most, (at + 1) * most));
+/**
+ * Every object of a list, a page after another while they come full: an ad that is left out reads as deleted, and nobody
+ * turns it off. `ask` gets what to add to the asking: nothing for the first page.
+ */
+async function everyPage(ask) {
+  const all = new Map();
+  for (let page = 1; page <= 50; page += 1) {
+    const items = await ask(page > 1 ? { page } : {});
+    const before = all.size;
+    for (const item of items) all.set(JSON.stringify(item), item);
+    if (items.length < MOST || all.size === before) break;
+  }
+  return [...all.values()];
+}
+
 /** The calls to action TikTok takes, for the ones a plan may ask for. */
 const TIKTOK_CTA = { DOWNLOAD: 'DOWNLOAD_NOW', WATCH_MORE: 'WATCH_NOW' };
 export const tiktokCallToAction = (value) => TIKTOK_CTA[value] ?? value ?? 'LEARN_MORE';
@@ -124,7 +142,7 @@ function tiktokPage(value) {
   return null;
 }
 
-const READS = new Set(['accounts', 'account', 'identities', 'spark_posts', 'campaigns', 'adgroups', 'ads', 'insights', 'locations', 'pixels', 'audiences', 'interests', 'smart_plus_list_campaigns', 'smart_plus_list_adgroups', 'smart_plus_list_ads', 'creative_list_cta_recommendations', 'api_get', 'measurement_get_pixel_stats']);
+const READS = new Set(['accounts', 'account', 'identities', 'spark_posts', 'campaigns', 'adgroups', 'ads', 'insights', 'locations', 'pixels', 'audiences', 'interests', 'smart_plus_list_campaigns', 'smart_plus_list_adgroups', 'smart_plus_list_ads', 'reporting_get_reviews', 'creative_list_cta_recommendations', 'api_get', 'measurement_get_pixel_stats']);
 
 function client(call, fetchImpl) {
   const ask = async (tool, args = {}, options = {}) => {
@@ -405,10 +423,11 @@ function client(call, fetchImpl) {
     },
 
     /** The objects TikTok has under a campaign or an ad group, as TikTok returns them. */
-    async list(level, advertiser, filter = {}) {
-      const answer = await ads(level, { ...on(advertiser, { page_size: 100 }), ...filter });
-      return Array.isArray(answer?.[level]) ? answer[level] : [];
-    },
+    list: (level, advertiser, filter = {}) =>
+      everyPage(async (page) => {
+        const answer = await ads(level, { ...on(advertiser, { page_size: MOST, ...page }), ...filter });
+        return Array.isArray(answer?.[level]) ? answer[level] : [];
+      }),
 
     /** Lets an object run. This is the call that can spend: the user approved it before it is made. */
     resume: (level, objectId, advertiser) => ads(`resume_${level}`, { ...on(advertiser), [`${level}_id`]: objectId, confirmed: true }),
@@ -425,9 +444,16 @@ function client(call, fetchImpl) {
       createAd: (advertiser, params) => ads('smart_plus_create_ad', on(advertiser, { ...params, operation_status: 'DISABLE' })).then((answer) => id(answer?.ad_id ?? answer?.smart_plus_ad_id ?? answer?.ad?.smart_plus_ad_id)),
       /** The objects of one level, as TikTok lists them, narrowed by TikTok's `filtering`. */
       async list(level, advertiser, filtering = {}) {
-        const answer = await ads(`smart_plus_list_${level}`, on(advertiser, { filtering, page_size: 100 }));
-        const items = answer?.[level] ?? answer?.list;
-        return Array.isArray(items) ? items : [];
+        const [many] = Object.entries(filtering).filter(([, ids]) => Array.isArray(ids) && ids.length > MOST);
+        const all = [];
+        for (const part of many ? partsOf(many[1]).map((ids) => ({ ...filtering, [many[0]]: ids })) : [filtering]) {
+          all.push(...(await everyPage(async (page) => {
+            const answer = await ads(`smart_plus_list_${level}`, on(advertiser, { filtering: part, page_size: MOST, ...page }));
+            const items = answer?.[level] ?? answer?.list;
+            return Array.isArray(items) ? items : [];
+          })));
+        }
+        return all;
       },
       resume: (level, objectId, advertiser) => ads(`smart_plus_resume_${level}`, { ...on(advertiser), [`${level}_id`]: objectId, confirmed: true }),
       pause: (level, objectId, advertiser) => ads(`smart_plus_pause_${level}`, { ...on(advertiser), [`${level}_id`]: objectId }),
@@ -457,8 +483,23 @@ function client(call, fetchImpl) {
       },
     },
 
+    /**
+     * Why TikTok turned an ad down, in its own words, and what it suggests: `{ why, fix }`, each null when it does not say. It
+     * is asked of one ad at a time: its answer is shaped one way for a Smart+ ad and another for a plain one, and this way all of it is
+     * about that ad.
+     */
+    async whyRefused(advertiser, { id: ad, smart = false }) {
+      const answer = await ads('reporting_get_reviews', on(advertiser, { level: smart ? 'smart_plus_ad' : 'ad', [smart ? 'smart_plus_ad_ids' : 'ad_ids']: [String(ad)], lang: 'en' }));
+      return refusalSaid(answer?.review_info ?? answer);
+    },
+
     /** What a set of ads did between two dates, one row per ad. `webEvents`: with the signups and purchases their pixel reported. */
     async insights(advertiser, { ids, start, end, breakdown = null, webEvents = false }) {
+      if (ids.length > MOST) {
+        const parts = [];
+        for (const some of partsOf(ids)) parts.push(await this.insights(advertiser, { ids: some, start, end, breakdown, webEvents }));
+        return { currency: parts[0].currency, totals: {}, rows: parts.flatMap((part) => part.rows) };
+      }
       const answer = await ads('insights', on(advertiser, { level: 'ad', ids: ids.join(','), start_date: start, end_date: end, ...(breakdown ? { breakdown } : {}), ...(webEvents ? { web_events: true } : {}) }));
       return { currency: text(answer?.currency, 8) ?? '', totals: answer?.totals && typeof answer.totals === 'object' ? answer.totals : {}, rows: Array.isArray(answer?.rows) ? answer.rows : [] };
     },
@@ -467,15 +508,22 @@ function client(call, fetchImpl) {
      * What an ad's pixel counted of anything but a signup, by ad: TikTok's own report, through Upload-Post's way to
      * TikTok's own operations, because its `insights` only add signups and purchases and never what they were worth.
      * `report`: what TikTok calls the count and the value (conversions.mjs). Answers `{ [ad id]: { count, value } }`, with
-     * null for what TikTok does not say.
+     * null for what TikTok does not say; `daily`, a list with one for each ad and day: `[{ ad, day, count, value }]`.
      */
-    async counted(advertiser, { ids, start, end, report }) {
+    async counted(advertiser, { ids, start, end, report, daily = false }) {
+      // A thousand rows is all one asking gives, and an ad has one for each of thirty days.
+      const most = daily ? 30 : MOST;
+      if (ids.length > most) {
+        const parts = [];
+        for (const some of partsOf(ids, most)) parts.push(await this.counted(advertiser, { ids: some, start, end, report, daily }));
+        return daily ? parts.flat() : Object.assign({}, ...parts);
+      }
       const answer = await ads('api_get', {
         ...on(advertiser, {
           report_type: 'BASIC',
           service_type: 'AUCTION',
           data_level: 'AUCTION_AD',
-          dimensions: ['ad_id'],
+          dimensions: ['ad_id', ...(daily ? ['stat_time_day'] : [])],
           metrics: [report.count, report.value],
           start_date: start,
           end_date: end,
@@ -488,9 +536,32 @@ function client(call, fetchImpl) {
       const list = [answer?.data?.list, answer?.list, answer?.data?.data?.list].find(Array.isArray);
       if (!list) throw new UploadPostError('TikTok gave no report.');
       const number = (value) => (value !== null && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null);
-      return Object.fromEntries(list.filter((row) => id(row?.dimensions?.ad_id)).map((row) => [id(row.dimensions.ad_id), { count: number(row.metrics?.[report.count] ?? null), value: number(row.metrics?.[report.value] ?? null) }]));
+      const rows = list.filter((row) => id(row?.dimensions?.ad_id)).map((row) => ({ ad: id(row.dimensions.ad_id), day: String(row.dimensions.stat_time_day ?? '').slice(0, 10), count: number(row.metrics?.[report.count] ?? null), value: number(row.metrics?.[report.value] ?? null) }));
+      return daily ? rows : Object.fromEntries(rows.map(({ ad, count, value }) => [ad, { count, value }]));
     },
   };
+}
+
+/** The reasons (`why`) and the suggestions (`fix`) TikTok gives anywhere in what it says of the review of an ad, a line each. */
+export function refusalSaid(answer) {
+  const [reasons, advice] = [new Set(), new Set()];
+  const take = (into, value) => {
+    for (const one of [value].flat()) {
+      const said = typeof one === 'string' ? text(one.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').replace(/[.;,\s]+$/, ''), 240) : null;
+      if (said) into.add(said);
+    }
+  };
+  const walk = (value, depth = 0) => {
+    if (!value || typeof value !== 'object' || depth > 8) return;
+    for (const [key, item] of Object.entries(value)) {
+      if (/^(reject_?)?reasons?$/i.test(key)) take(reasons, item);
+      else if (/^suggestions?$/i.test(key)) take(advice, item);
+      if (item && typeof item === 'object') walk(item, depth + 1);
+    }
+  };
+  walk(answer);
+  const line = (all, most) => (all.size ? `${short([...all].slice(0, most).join('; '), 300)}.` : null);
+  return { why: line(reasons, 4), fix: line(advice, 2) };
 }
 
 const WORKING = new Set(['pending', 'queued', 'processing', 'in_progress']);

@@ -18,7 +18,7 @@ const { ffmpeg, mp4Facts, pictureFacts, probe } = await import('../server/media.
 const { openWorkspace } = await import('../server/config.mjs');
 const { canProxy } = await import('../server/helper/proxy.mjs');
 const studio = await import('../server/studio.mjs');
-const { businessIn, filmed, planOf, put, scene } = await import('./fixtures/web-helper/business.mjs');
+const { businessIn, cutByHand, filmed, planOf, put, scene } = await import('./fixtures/web-helper/business.mjs');
 const { speakTo, standIn } = await import('./fixtures/web-helper/stand-in.mjs');
 
 const tools = await findTools();
@@ -159,7 +159,7 @@ test('a plan, as Codex does it: begun, checked, drafted, put right and sent', ne
   await wellEnded(codex, server);
 });
 
-/** A film finished once, by Claude Code and from a bucket, for the tests that look at what came of it. */
+/** A film cut once, by Claude Code and from a bucket, for the tests that look at what came of it. */
 let once = null;
 const finished = () => (once ??= (async () => {
   const plan = planOf(scene('quiet-phone'), scene('late-call', { place: 'A garage at night.' }));
@@ -171,19 +171,43 @@ const finished = () => (once ??= (async () => {
   const folder = scratch('Mis anuncios (2) [é]');
   const claude = helper(server, folder, { cwd: scratch('elsewhere'), env: { CLAUDE_PROJECT_DIR: folder }, name: 'claude-code', title: 'Claude Code' });
   await claude.hello();
-  return { server, film, job, folder, claude, done: await claude.call('begin', { ticket }) };
+  const begun = await claude.call('begin', { ticket });
+  const cut = join(mirrorIn(folder), 'creative', 'cut', 'quiet-phone');
+  const early = [await claude.call('draft', { ticket }), await claude.call('check', { ticket }), await claude.call('send', { ticket, reply: 'Cut.' })];
+  await cutByHand(cut, { ffmpeg });
+  early.push(await claude.call('send', { ticket, reply: 'Cut.' }));
+  const checked = await claude.call('check', { ticket });
+  return { server, film, job, folder, claude, begun, cut, early, checked, brief: readFileSync(join(mirrorIn(folder), 'brief.md'), 'utf8'), done: await claude.call('send', { ticket, reply: 'I cut it to eight seconds.' }) };
 })());
 
-test('a finish, as Claude Code does it: the film comes in pieces, is cut, measured and sent, and the work ends by itself', needs, async () => {
-  const { server, film, job, folder, done } = await finished();
+test('a film is cut by the agent itself: it comes in pieces, is laid out with its brief, and the video is measured, sent and kept', needs, async () => {
+  const { server, film, job, folder, begun, cut, early, checked, brief, done } = await finished();
+  assert.equal(begun.failed, false, begun.text);
+  assert.ok(begun.text.startsWith('The film of quiet-phone is ready for you to cut.') && begun.text.includes(cut) && begun.text.includes(join(mirrorIn(folder), 'brief.md')), begun.text);
+  assert.deepEqual(['film.mp4', 'film-1.jpg', 'said.json', 'fonts'].filter((name) => !existsSync(join(cut, name))), []);
+  // What it is told is all in one place, says how this computer is spoken to, and leaves nothing to fill in.
+  assert.match(brief, /^# Finish\n[\s\S]*`check` measures the video you made[\s\S]*# Task: cut the video/);
+  assert.match(brief, /Nobody could listen to the film on this computer/);
+  assert.doesNotMatch(brief, /\{\{|undefined|There is a video of it already/);
+
+  // No draft of a film; nothing to measure or to send before there is a video; and none goes that nobody looked at.
+  assert.deepEqual(early.map(({ failed }) => failed), [true, false, true, true]);
+  assert.match(early[0].text, /you make the video itself\. Call check/);
+  assert.match(early[1].text, /^It cannot be sent as it is:\n- There is no video\.mp4/);
+  assert.match(early[2].text, /no video\.mp4/);
+  assert.match(early[3].text, /Nobody has looked at this video yet\. Call check/);
+  assert.equal(checked.failed, false, checked.text);
+  assert.match(checked.text, /^It lasts 8[\d.]* s, 1080x1920, 24 frames a second\. Loudness -\d/);
+  assert.match(checked.text, /- 0 s “My phone has been quiet all day\.”: nobody could listen to it/);
+  assert.ok(checked.text.includes(join(cut, 'check-1.jpg')) && existsSync(join(cut, 'check-1.jpg')));
+
   assert.equal(done.failed, false, done.text);
-  assert.match(done.text, /1 video is finished and on their dashboard .*1 scene is drawn\. Nothing was paid\./);
-  assert.match(done.text, /This computer could not listen to “The quiet phone”, so the captions follow the script/);
+  assert.match(done.text, /^Done: “Finish” is on their dashboard\./);
   assert.ok(existsSync(join(mirrorIn(folder), 'creative', 'out', 'quiet-phone.mp4')));
 
-  // Each video goes as soon as it is cut; the rest goes at the end, which closes the work.
+  // The scene that had no sketch goes first, and the video at the end, with what the agent says of it, which closes the work.
   assert.deepEqual(job.sent.map((body) => body.done), [false, true]);
-  assert.match(job.sent[1].reply, /^Finished “The quiet phone”\. Drew “The quiet phone”\./);
+  assert.equal(job.sent[1].reply, 'I cut it to eight seconds.');
   assert.deepEqual(server.log.filter((one) => one.what === 'get' && one.path === film).map((one) => one.from), [0, 40_000]);
   const out = join(server.root, 'creative', 'out', 'quiet-phone');
   const facts = mp4Facts(readFileSync(`${out}.mp4`).subarray(0, 256 * 1024));
@@ -192,6 +216,8 @@ test('a finish, as Claude Code does it: the film comes in pieces, is cut, measur
   assert.ok(Math.abs(facts.seconds - record.seconds) < 0.3 && Math.abs((await probe(`${out}.mp4`)).seconds - record.seconds) < 0.3);
   assert.equal(record.sha256, hashOf(`${out}.mp4`));
   assert.ok(json(`${out}.check.json`).measures, 'it was measured');
+  assert.match(record.how, /^Words at y 1400/);
+  assert.deepEqual([record.shots.map(({ id }) => id), record.pieces], [['l1', 'l2', 'l3', 'end'], [{ at: 0, from: 0, to: 6 }]]);
   const cover = pictureFacts(readFileSync(`${out}-cover.jpg`));
   assert.deepEqual([cover.type, cover.width, cover.height], ['image/jpeg', 1080, 1920]);
   assert.equal(readdirSync(join(server.root, 'creative', 'sketch')).length, 1);
@@ -205,7 +231,7 @@ test('a finish, as Claude Code does it: the film comes in pieces, is cut, measur
   assert.equal(studio.madeVideos('default').find((video) => video.hook === 'quiet-phone').current, true);
 });
 
-test('a finish with nothing to finish it from says why, and the work ends as one that could not be done', needs, async () => {
+test('a film that is not of the scene as it is now is not cut: it says why, and the work can be begun again', needs, async () => {
   const plan = planOf(scene('quiet-phone'));
   const server = await world({ plan });
   const film = await filmed(server.root, plan, 'quiet-phone', { ffmpeg });
@@ -217,9 +243,8 @@ test('a finish with nothing to finish it from says why, and the work ends as one
   await agent.hello();
   const said = await agent.call('begin', { ticket });
   assert.ok(said.failed);
-  assert.match(said.text, /^Nothing could be finished\. quiet-phone: The film that came is not of this scene as it is now\./);
-  assert.match(job.sent.at(-1).failed, /quiet-phone: The film that came/);
-  assert.equal(job.over, 'It failed.');
+  assert.match(said.text, /^The film of “The quiet phone” could not be brought: The film that came is not of this scene as it is now\. It is not lost: call begin again/);
+  assert.deepEqual([job.sent.length, job.over ?? null], [0, null], 'nothing was said to be over');
   await wellEnded(agent, server);
 });
 
@@ -461,7 +486,7 @@ test('two agents on one folder wait for each other, and the work of the one that
   // It draws while the other begins, with a ticket of its own, in the very same folder.
   const drafting = one.call('draft', { ticket: first.ticket });
   await new Promise((done) => setTimeout(done, 300));
-  first.job.over = 'This was stopped from Claude Code or Codex.';
+  first.job.over = 'This was stopped by an agent of theirs.';
   const second = server.begin('plan-creatives', { options: { from: 'formats' } });
   const begun = await two.call('begin', { ticket: second.ticket });
   assert.equal(begun.failed, false, begun.text);
@@ -472,7 +497,7 @@ test('two agents on one folder wait for each other, and the work of the one that
   assert.ok(!existsSync(join(mirrorIn(folder), 'creative', 'plan.json')), 'the second starts from what OpenAdStudio has');
   // The first is told, and nothing of the second goes with its ticket.
   put(mirrorIn(folder), 'creative/plan.json', planOf(scene('quiet-phone', { name: 'Of the second' })));
-  assert.match((await one.call('send', { ticket: first.ticket, reply: 'x' })).text, /This was stopped from Claude Code or Codex\. Its ticket is not good any more\./);
+  assert.match((await one.call('send', { ticket: first.ticket, reply: 'x' })).text, /This was stopped by an agent of theirs\. Its ticket is not good any more\./);
   assert.equal(first.job.sent.length, 0);
   assert.equal((await two.call('send', { ticket: second.ticket, reply: 'x' })).failed, false);
   assert.equal(json(server.root, 'creative', 'plan.json').hooks[0].name, 'Of the second');
@@ -542,9 +567,14 @@ test('the word that the work is over never comes before the answer of what ended
   const server = await world({ plan, trouble: saidTooLate() });
   const film = await filmed(server.root, plan, 'quiet-phone', { ffmpeg });
   const { ticket: other } = server.begin('finish-creatives', { options: { hooks: ['quiet-phone'], draw: [] }, films: [{ id: 'quiet-phone', path: film }] });
-  const finished = await quick(server, scratch('folder')).whole('begin', { ticket: other });
+  const folder = scratch('folder');
+  const editor = quick(server, folder);
+  assert.equal((await editor.whole('begin', { ticket: other })).failed, false);
+  await cutByHand(join(mirrorIn(folder), 'creative', 'cut', 'quiet-phone'), { ffmpeg });
+  assert.equal((await editor.whole('check', { ticket: other })).failed, false);
+  const finished = await editor.whole('send', { ticket: other, reply: 'Cut.' });
   assert.equal(finished.failed, false, finished.text);
-  assert.match(finished.text, /^1 video is finished and on their dashboard/);
+  assert.match(finished.text, /^Done: “.+” is on their dashboard\./);
   assert.deepEqual(agent.odd, []);
 });
 
@@ -653,7 +683,7 @@ test('behind the proxy of a network it goes out through it, and one that lets no
   await wellEnded(agent, server);
 });
 
-test('a listener that cannot be brought is said with its reason, by the finish and by the doctor', throughOne, async (t) => {
+test('a listener that cannot be brought is said with its reason, to whoever cuts the film and by the doctor', throughOne, async (t) => {
   if (!tools.whisper) return t.skip('this ffmpeg hears no words');
   const plan = planOf(scene('quiet-phone'));
   const server = await world({ plan });
@@ -666,7 +696,7 @@ test('a listener that cannot be brought is said with its reason, by the finish a
   const done = await agent.call('begin', { ticket });
   assert.equal(done.failed, false, done.text);
   assert.ok(proxy.asked.length > 0 && proxy.asked.every((one) => one === 'huggingface.co:443'), proxy.asked.join(', '));
-  assert.match(done.text, /This computer could not listen to “The quiet phone”, so the captions follow the script.+The listener \(148 MB, from huggingface\.co\) could not be brought: \S.+HTTPS_PROXY.+Once it can, call work of openadstudio-web with \{"what":"finish"\}: the captions go on the words, for nothing\./);
+  assert.match(done.text, /This computer could not listen to the film, so the brief gives the times of the script\. The listener \(148 MB, from huggingface\.co\) could not be brought: \S.+HTTPS_PROXY.+The film can be cut all the same/);
   const doctor = (await agent.call('doctor')).text;
   assert.match(doctor, /Missing:[\s\S]*- The file of the listener \(148 MB, from huggingface\.co\)\. It could not be brought the last time, on \d{4}-\d\d-\d\d: \S.+HTTPS_PROXY/);
   await wellEnded(agent, server);

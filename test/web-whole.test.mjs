@@ -104,6 +104,8 @@ for (const [at, { wants, who, other, site, words, business, scene: { id: SCENE, 
     let agent;
     let helper;
     let plan;
+    let ffmpeg;
+    let cutByHand;
     /** The folder their Claude Code is open in, and the one of the business inside it. */
     const folder = join(scratch, `their ads ${at}`);
     const here = join(folder, 'openadstudio', 'workspaces', 'default');
@@ -118,7 +120,9 @@ for (const [at, { wants, who, other, site, words, business, scene: { id: SCENE, 
       if (sells) world.person({ id: who, pixel: null });
       server = await openServer(world, { data: join(scratch, `${at}`), home: join(scratch, 'home'), env: bucket ? world.r2 : {} });
       running.add(server.kill);
-      const { planOf, scene } = await import('./fixtures/web-helper/business.mjs');
+      const { cutByHand: byHand, planOf, scene } = await import('./fixtures/web-helper/business.mjs');
+      ({ ffmpeg } = await import('../server/media.mjs'));
+      cutByHand = byHand;
       plan = { ...planOf({ ...scene(SCENE), name: CALLED, ...told, follows: AD.id }), landing_url: `https://${site}/` };
       [mine, theirs] = await Promise.all([who, other].map((name) => visitor(server.url).signIn(name)));
       id = server.idOf(who);
@@ -190,7 +194,7 @@ for (const [at, { wants, who, other, site, words, business, scene: { id: SCENE, 
     const leaves = async () => assert.deepEqual(await server.stop(), { code: 0, signal: null });
 
     test('two people sign in, and one of them connects a Claude Code', async () => {
-      assert.match(page.words('main'), /^First \| Connect your agent/);
+      assert.match(page.words('main'), /^First \| Which AI do you use\?/);
       agent = await signInAgent(server.url, mine);
       assert.match(agent.instructions, /Call status first/);
       await page.until(() => page.all('.is-done').length === 2, 'the ticks of the agent');
@@ -298,8 +302,12 @@ for (const [at, { wants, who, other, site, words, business, scene: { id: SCENE, 
     });
 
     test('it is finished on their computer for nothing, and looked at by somebody who had never seen it', async () => {
-      const { said } = await take('finish');
-      assert.match(said, /^1 video is finished and on their dashboard/);
+      const { ticket: cutting, said } = await take('finish');
+      assert.match(said, /^The film of .+ is ready for you to cut\./);
+      await page.until(() => page.words('.guide').includes(`I am editing “${CALLED}” on your computer.`), 'the page to say it is being edited');
+      await cutByHand(join(here, 'creative', 'cut', SCENE), { ffmpeg });
+      assert.match(await make('check', { ticket: cutting }), /1080x1920/);
+      await hand(cutting, 'I cut it.');
       await page.until(() => idle() && page.words('.guide').includes('Your video is made.'), 'the video');
       const made = drawn('out', `${SCENE}.mp4`);
       assert.equal(await shown(`/creative/${SCENE}.mp4`), made);

@@ -38,7 +38,7 @@ after(async () => {
 const state = async () => (await ana.api('GET', '/api/state')).body;
 const ticketIn = (words) => /\{"ticket":"([^"]+)"\}/.exec(words)?.[1] ?? null;
 /** How a ticket is answered, as the helper asks with it. */
-const ticketSays = async (ticket) => (await fetch(`${server.url}/helper/job`, { headers: { 'x-openads-ticket': ticket, 'x-openads-helper': '0.2.0; macOS; ffmpeg 9.1; whisper yes; chrome no' } })).status;
+const ticketSays = async (ticket) => (await fetch(`${server.url}/helper/job`, { headers: { 'x-openads-ticket': ticket, 'x-openads-helper': '0.3.0; macOS; ffmpeg 9.1; whisper yes; chrome no' } })).status;
 const stopWork = async () => {
   const { active_run: run } = await state();
   if (run) await ana.api('POST', `/api/runs/${run.id}/cancel`, {});

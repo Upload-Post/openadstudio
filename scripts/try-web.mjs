@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The web version of OpenAdStudio on this computer, to look at it as somebody who comes to its address does (docs/web.md):
 //
-//   node scripts/try-web.mjs [--with <folder>] [--port 47700] [--two]
+//   node scripts/try-web.mjs [--with <folder>] [--port 47700] [--two] [--workshop]
 //
 // It starts `openadstudio serve` over the stand-ins of fake-services.mjs, on a folder of its own, and leaves an address to open
 // in a browser: signed out, and one click signs in. Ctrl+C ends what it started, and what was done there goes with it.
@@ -10,6 +10,9 @@
 //           theirs as `openadstudio import` does, and the made-up TikTok has their ads with the numbers they had. The folder is
 //           only read. For one of a business that does not exist: node scripts/seed.mjs <an empty folder> improve
 // --two     signing in asks who you are, ana or ben, to try what one lets the other do (a private window is another browser)
+// --workshop  the videos are drawn and cut there, as for an AI that has no computer: any that takes an MCP server will do. It is
+//           `openadstudio workshop` on this computer; or, with an address after it, one that runs already, such as a container of
+//           Dockerfile.workshop, which takes the secret this prints
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -60,9 +63,9 @@ const isFree = (port) =>
     const place = createServer().once('error', () => done(false));
     place.listen(port, '127.0.0.1', () => place.close(() => done(true)));
   });
-async function placeFor(wanted) {
+async function placeFor(wanted, from = 47700) {
   if (wanted) return (await isFree(wanted)) ? wanted : Promise.reject(new Error(`Something listens at port ${wanted} already. Give another one with --port.`));
-  for (let port = 47700; port < 47900; port += 1) if (await isFree(port)) return port;
+  for (let port = from; port < 47900; port += 1) if (await isFree(port)) return port;
   throw new Error('No port was free between 47700 and 47900. Give one with --port.');
 }
 
@@ -105,10 +108,26 @@ try {
   const port = await placeFor(Number(flag('--port')) || null);
   const url = `http://127.0.0.1:${port}`;
   // Whoever is asked to sign in there says yes by themselves: that is the one click.
-  world = await startServices({ folder: services, auto: args.includes('--two') ? null : WHO });
+  world = await startServices({ folder: services, auto: args.includes('--two') ? null : WHO, film: 'sketch' });
   // They have an ad account on each of the other networks too, with money in it.
   world.person({ id: WHO, x: {}, pinterest: {} });
   const env = { PATH: process.env.PATH, HOME: home, ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}), OPENADSTUDIO_URL: url, OPENADSTUDIO_PORT: String(port), OPENADSTUDIO_DATA: data, ...(process.env.OPENADSTUDIO_SITE ? { OPENADSTUDIO_SITE: process.env.OPENADSTUDIO_SITE } : {}), ...world.env };
+  if (args.includes('--workshop')) {
+    const said = flag('--workshop');
+    const there = said && !said.startsWith('--') ? said : null;
+    const secret = process.env.OPENADSTUDIO_WORKSHOP_SECRET?.trim() || 'only-for-trying-it-on-this-computer';
+    const at = there ?? `http://127.0.0.1:${await placeFor(null, port + 1)}`;
+    Object.assign(env, { OPENADSTUDIO_WORKSHOP: at, OPENADSTUDIO_WORKSHOP_SECRET: secret });
+    if (there) console.log(`What draws the videos is at ${there}, and has to be started with OPENADSTUDIO_URL=${url} and OPENADSTUDIO_WORKSHOP_SECRET=${secret}\n`);
+    else {
+      const shop = start(['workshop'], { PATH: process.env.PATH, HOME: process.env.HOME, OPENADSTUDIO_URL: url, OPENADSTUDIO_PORT: new URL(at).port, OPENADSTUDIO_WORKSHOP_SECRET: secret, OPENADSTUDIO_WORKSHOP_DIR: join(base, 'workshop') }, ['ignore', 'pipe', 'pipe', 'ipc']);
+      while (!shop.said.includes('listens on')) {
+        if (shop.child.exitCode !== null) throw new Error(`openadstudio workshop did not start:\n${shop.said}`);
+        await new Promise((done) => setTimeout(done, 50));
+      }
+      console.log(`${shop.said.trim()}\n`);
+    }
+  }
   let server = await serve(env);
 
   if (theirs) {
@@ -139,12 +158,11 @@ try {
 
 Open it and press “Sign in with Upload-Post”: ${args.includes('--two') ? `choose who you are: ana@example.com has the ads, ben@example.com is somebody to invite. Neither exists.` : `you come in as ${EMAIL}, who does not exist.`}
 
-Made up: Upload-Post and who signs in there, TikTok with its ad account and${theirs ? ' what it answers of the ads (they have the numbers of that folder)' : ' its ads'}, and fal with its prices and its films. Nothing is published there and nothing is paid.
+Made up: Upload-Post and who signs in there, TikTok with its ad account and${theirs ? ' what it answers of the ads (they have the numbers of that folder)' : ' its ads'}, and fal with its prices and its films, each its own sketch with a hum. Nothing is published there and nothing is paid.
 Real: the server, the pages, ${theirs ? 'the businesses of that folder, ' : ''}and what they fetch of the site of a business and of other people's ads.
 
-With an agent, from an empty folder of this computer (they are only added there):
-  claude mcp add openadstudio-helper -e OPENADSTUDIO_URL=${url} -e OPENADSTUDIO_HOME=${home} -- node ${PROGRAM} helper
-  claude mcp add --transport http openadstudio-web ${url}/mcp
+With an agent, from an empty folder of this computer (${args.includes('--workshop') ? 'it is only added there' : 'they are only added there'}):
+${args.includes('--workshop') ? '' : `  claude mcp add openadstudio-helper -e OPENADSTUDIO_URL=${url} -e OPENADSTUDIO_HOME=${home} -- node ${PROGRAM} helper\n`}  claude mcp add --transport http openadstudio-web ${url}/mcp
 
 Ctrl+C ends it, and what was done there goes with it.`);
 

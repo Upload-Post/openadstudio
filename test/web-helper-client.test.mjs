@@ -50,7 +50,7 @@ async function world(options = {}) {
   const server = await standIn({ root, ...options });
   servers.push(server);
   const { ticket, job } = server.begin(options.task ?? 'finish-creatives', { options: { hooks: ['a'], draw: [] }, films: [{ id: 'a', path: 'creative/assets/take-abc.mp4' }], ...options.job });
-  return { root, server, job, ticket, to: scratch(), client: createClient({ base: server.url, ticket, about: '0.1.0; macOS; ffmpeg 9.1; whisper yes; chrome yes', wait: now }) };
+  return { root, server, job, ticket, to: scratch(), client: createClient({ base: server.url, ticket, about: '0.3.0; macOS; ffmpeg 9.1; whisper yes; chrome yes', wait: now }) };
 }
 const refuses = (work, words) => assert.rejects(work, (error) => error instanceof UserError && words.test(error.message) || assert.fail(`${error?.message} is not ${words}`));
 
@@ -77,7 +77,7 @@ test('every call says its ticket and what this computer has, and the address of 
     assert.deepEqual(readFileSync(join(to, 'a.mp4')), film);
     const [asked, brought] = server.log;
     assert.equal(asked.headers['x-openads-ticket'], ticket);
-    assert.equal(asked.headers['x-openads-helper'], '0.1.0; macOS; ffmpeg 9.1; whisper yes; chrome yes');
+    assert.equal(asked.headers['x-openads-helper'], '0.3.0; macOS; ffmpeg 9.1; whisper yes; chrome yes');
     assert.equal(brought.what, 'get');
     assert.equal(brought.headers['x-openads-ticket'], undefined);
     assert.equal(brought.headers['x-openads-helper'], undefined);

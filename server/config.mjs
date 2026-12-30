@@ -44,11 +44,18 @@ export function site(env = process.env) {
  */
 export function cloud() {
   if (process.env.OPENADSTUDIO_CLOUD !== '1') return null;
-  return { url: (process.env.OPENADSTUDIO_URL ?? '').replace(/\/+$/, ''), person: process.env.OPENADSTUDIO_PERSON ?? '' };
+  // `workshop`: whether the server has something that draws and cuts for whoever has no computer for it (server/workshop).
+  return { url: (process.env.OPENADSTUDIO_URL ?? '').replace(/\/+$/, ''), person: process.env.OPENADSTUDIO_PERSON ?? '', ...(process.env.OPENADSTUDIO_WORKSHOP ? { workshop: true } : {}) };
 }
 
-/** Whether this process is the helper of the web version, on the person's own computer: it draws and cuts, and never pays, publishes or signs in. */
-export const helping = () => process.env.OPENADSTUDIO_HELPER === '1';
+/** Whether this process is the helper of the web version, on the person's own computer or in the workshop of the server: it draws and cuts, and never pays, publishes or signs in. */
+export const helping = () => ['1', 'workshop'].includes(process.env.OPENADSTUDIO_HELPER);
+
+/**
+ * Whether this runs on a server, for people who are somewhere else (the web version and its workshop): what it reads for
+ * them is never of the inside of that server.
+ */
+export const onServer = () => Boolean(cloud()) || process.env.OPENADSTUDIO_HELPER === 'workshop';
 
 /**
  * The folder of OpenAdStudio in somebody's home: `.openadstudio`, or `.openads` where there is one from before the change of

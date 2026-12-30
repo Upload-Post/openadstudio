@@ -68,6 +68,7 @@ import {
   requested,
   roundFirst,
   SENTENCE,
+  calledFor,
   sendChat,
   signIn,
   startTask,
@@ -1566,6 +1567,14 @@ export const askedHere = () => (TASKS[requested()?.task]?.view === 'create' ? re
 export function askedBox(request) {
   const undo = quiet('Take it back', () => takeBack(request), { disabled: state.busy.has(`request:${request.id}`) });
   if (!hasBrain()) return guideBox({ head: 'This waits for your agent.', lines: [askedFor(request, 'I')], actions: [undo] });
+  // It is called by itself: nobody has to tell it anything, unless it does not come.
+  if (calledFor() === 'called') {
+    return guideBox({
+      head: 'I was called for it, and I am on my way.',
+      lines: [askedFor(request, 'I'), ...(lacksFor(request.task) ?? [])],
+      actions: [h('span', { class: 'fine checking' }, h('span', { class: 'spin' }), 'I take a minute or two. This page goes on by itself.'), undo],
+    });
+  }
   return guideBox({
     head: `Tell me in ${agentName()}:`,
     lines: [sayBox(SENTENCE), askedFor(request, 'I'), ...(lacksFor(request.task) ?? [])],

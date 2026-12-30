@@ -3,7 +3,7 @@
 // may cost at most, and the two answers. The bar on top of every other page asks the same in one line.
 
 import { adName, agentName, cloud, fmtDay, fmtTime, go, h, money, saysYes, state, whoPays } from '../core.js';
-import { answersTo, button, playVideo } from '../parts.js';
+import { answersTo, button, playVideo, saidWhy } from '../parts.js';
 import { shownOf } from './create.js';
 import { adVideo } from './launch.js';
 
@@ -68,7 +68,7 @@ function question(item, answers, first) {
       h(first ? 'h1' : 'h2', { class: 'yes-title' }, `${item.title}?`),
       // What it costs is said first, as Create says it; the most it may cost is what the yes is to.
       !costs ? null : item.about > 0 ? h('p', { class: 'yes-amount' }, h('span', null, 'About'), h('strong', null, money(item.about, item.currency)), h('span', null, `never more than ${money(item.amount, item.currency)}`)) : h('p', { class: 'yes-amount' }, h('strong', null, money(item.amount, item.currency, true)), h('span', null, 'at most')),
-      h('div', { class: 'yes-line' }, [...whoPays(String(item.line ?? '')).split('\n'), item.note].filter(Boolean).map((fact) => h('p', null, fact))),
+      h('div', { class: 'yes-line' }, [...whoPays(String(item.line ?? '')).split('\n'), item.note, item.past].filter(Boolean).map((fact) => h('p', null, fact)), saidWhy(item)),
       answers,
       item.expires_at ? h('p', { class: 'fine' }, `It waits until ${item.day ? `${fmtDay(item.expires_at)}, ` : ''}${fmtTime(item.expires_at)}. ${saysYes() ? 'Nothing happens without your yes.' : 'Nothing happens without it.'}`) : null
     )

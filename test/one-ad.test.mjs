@@ -148,6 +148,8 @@ function tiktok({ before = null, over = {} } = {}) {
     accounts: () => ({ accounts: [{ advertiser_id: ADVERTISER, name: 'Upload-post0621', currency: 'EUR', timezone: 'Etc/GMT-1', default: true }] }),
     audiences: () => ({ audiences: [{ audience_id: '196735706', name: 'Signed up', is_valid: true }] }),
     locations: () => ({ countries: [{ country: 'US', location_id: '6252001' }] }),
+    /** Why it turned an ad down, the way its documents write it. */
+    reporting_get_reviews: ({ params }) => ({ level: params.level, review_info: { ad_review_map: Object.fromEntries(params.smart_plus_ad_ids.map((id) => [id, { is_approved: false, review_status: 'UNAVAILABLE', reject_info: [{ reasons: ['The words promise something free.', 'The words promise something free'], suggestion: 'Say its limits', content_info: { content_type: 'AD_TEXT' } }] }])) } }),
     upload_video: () => ({ video_id: `v-${(made += 1)}` }),
     upload_image: () => ({ image_id: `cover-${made}` }),
     smart_plus_list_campaigns: () => ({ campaigns }),
@@ -360,6 +362,25 @@ test('an ad is turned off by its own campaign, or alone when it shares one, and 
   assert.equal(file().ads.wait.off, undefined);
 });
 
+test('when an ad stopped spending is known as well as it can be, also when it was turned off in TikTok Ads Manager', async () => {
+  // Off there: from when it was seen off, and not for ever before.
+  await launch.refresh({ fetchImpl: says('wait', 'AD_STATUS_DISABLE').fetchImpl });
+  const seen = Date.parse(file().ads.wait.seen_off);
+  assert.ok(Date.now() - seen < 60_000);
+  const of = (id) => launch.budgetsOf(launch.readLaunch()).find((group) => group.id === id);
+  assert.deepEqual([of('g-wait').on, of('g-wait').off_at], [false, seen]);
+  await launch.refresh({ fetchImpl: says('wait', 'AD_STATUS_DISABLE').fetchImpl });
+  assert.equal(Date.parse(file().ads.wait.seen_off), seen, 'seen off again later, it is still when it was seen first');
+  // On there again: it runs, and what it spent until it went off has its moment.
+  await launch.refresh({ fetchImpl: says('wait', 'AD_STATUS_DELIVERY_OK').fetchImpl });
+  assert.deepEqual([file().ads.wait.seen_off, of('g-wait').on], [undefined, true]);
+
+  // Two that shared a budget: one went off two days ago, and the other ran until the end of its days.
+  const pair = { campaign_id: 'c-pair', adgroup_id: 'g-pair', ends_at: iso(midnight(0)) };
+  seed({ ads: { wait: ad('wait', { ...pair, state: 'paused', off: true, off_at: iso(Date.now() - 2 * DAY) }), pickone: ad('pickone', { ...pair, state: 'ended' }) } });
+  assert.deepEqual([of('g-pair').on, of('g-pair').off_at], [false, midnight(0)]);
+});
+
 test('an ad turned off by itself, here or in TikTok, does not wake up with the rest', async () => {
   // His Pick one was turned off from outside: TikTok says so and nothing on file marks it.
   const saved = seed();
@@ -538,8 +559,12 @@ test('an offer says the most it adds, to the midnight of the ad account', () => 
   now.ads.pickone.ends_at = iso(midnight(-1));
   assert.throws(() => offer('pickone', 0), /days of Pickone are over/);
   assert.deepEqual([offer('pickone', 2).amount, offer('pickone', 2).ends_at], [40, iso(midnight(2))]);
-  // Two in one ad group have one budget and the same days.
-  assert.throws(() => offer('santa', 2), /Santa shares its budget and its days with/) ;
+  // Two in one ad group have one budget and the same days: with the other one on, both would get them.
+  assert.equal(offer('santa', 2).amount, 40, 'the other one is over as well');
+  for (const hook of ['santa', 'santa1']) Object.assign(now.ads[hook], { campaign_id: 'c-santa', adgroup_id: 'g-santa', state: 'running', ends_at: iso(midnight(2)) });
+  assert.throws(() => offer('santa', 2), /Santa shares its budget and its days with .+\. Turn that one off first, and it can have more days\.$/);
+  now.ads.santa1.off = true;
+  assert.deepEqual([offer('santa', 2).amount, offer('santa', 2).ends_at], [40, iso(midnight(4))]);
   // An end an hour into a day is another day of budget: his ads made to end at 00:00 UTC.
   now.ads.wait.ends_at = iso(midnight(2) + HOUR);
   assert.equal(offer('wait').amount, 60);
@@ -595,6 +620,34 @@ test('more days for one that runs only move its end; one that was off gets its e
   assert.deepEqual(world.wrote(), ['smart_plus_update_adgroup', 'smart_plus_resume_ad', 'smart_plus_resume_adgroup', 'smart_plus_resume_campaign']);
   assert.deepEqual([file().ads.wait.off, file().ads.wait.state, standings().wait], [undefined, 'in review', 'review']);
   assert.deepEqual(world.running(), ['a-dinner', 'a-pickone', 'a-wait']);
+});
+
+test('of two that share a budget, the one that sells goes on alone once the other is off, also when their days are over', async () => {
+  sharing();
+  const world = tiktok();
+  const { fetchImpl } = world;
+  await assert.rejects(launch.turnOn({ hook: 'santa', days: 2, approved: 40, fetchImpl }), /Turn that one off first/);
+  await launch.turnOff({ hook: 'santa1', fetchImpl });
+  world.seen.length = 0;
+  await launch.turnOn({ hook: 'santa', days: 2, approved: 40, fetchImpl });
+  assert.deepEqual(world.wrote(), ['smart_plus_update_adgroup']);
+  assert.deepEqual([standings().santa, standings().santa1], ['running', 'off']);
+  const budgetOf = (hook) => launch.budgetsOf(launch.readLaunch()).find((group) => group.hooks.includes(hook));
+  assert.deepEqual([budgetOf('santa').hooks.sort(), budgetOf('santa').ends, budgetOf('santa').on], [['santa', 'santa1'], midnight(4), true]);
+
+  // Both over: with more days for their budget the other one would wake up with it.
+  launch.changeLaunch(undefined, (one) => {
+    for (const hook of ['santa', 'santa1']) {
+      Object.assign(one.ads[hook], { state: 'ended', ends_at: iso(midnight(0)) });
+      delete one.ads[hook].off;
+    }
+  });
+  const later = tiktok();
+  assert.ok(later.running().includes('a-santa1'), 'its own switch is on');
+  await launch.turnOn({ hook: 'santa', days: 1, approved: 20, fetchImpl: later.fetchImpl });
+  assert.deepEqual([standings().santa, standings().santa1, file().ads.santa1.off], ['review', 'off', true]);
+  assert.ok(later.running().includes('a-santa') && !later.running().includes('a-santa1'));
+  assert.equal(budgetOf('santa').ends, midnight(1));
 });
 
 test('a budget or an end changed in TikTok Ads Manager is another amount: nothing is turned on for the one that was approved', async () => {
@@ -669,6 +722,7 @@ test('days nobody answered for are looked up, and never bought twice', async () 
   const cut = tiktok({ over: { smart_plus_update_adgroup: (args, answer) => { down = true; return unheard(args, answer); }, smart_plus_list_adgroups: (args, answer) => (down ? drop() : answer(args)) } });
   const yes = () => launch.turnOn({ hook: 'dinner', days: 3, approved: 60, ends_at: iso(midnight(11)), fetchImpl: cut.fetchImpl });
   await assert.rejects(yes(), /TikTok did not answer, so Dinner may have the new days\. Read the ads again before giving it more\.$/);
+  assert.equal(file().ads.dinner.ends_at, iso(midnight(11)), 'it may have them, so they are counted');
   down = false;
   await yes();
   assert.deepEqual([cut.did('smart_plus_update_adgroup').length, file().ads.dinner.ends_at], [1, iso(midnight(11))]);
@@ -783,6 +837,98 @@ test('a new ad goes in a campaign of its own, asked for as the ones that TikTok 
   assert.equal(world.running().length, 4);
   assert.deepEqual((await launch.launchState()).waiting, []);
   await assert.rejects(launch.addAd({ hook: 'garage', approved: 40, fetchImpl }), /The garage is one of these ads already/);
+});
+
+test('a yes to a new ad says until when, and past midnight it is asked for again', async () => {
+  const world = tiktok();
+  // Asked for two days yesterday: today the same two would end a day later than the owner was told.
+  await assert.rejects(launch.addAd({ hook: 'garage', days: 2, approved: 40, ends_at: iso(midnight(1)), fetchImpl: world.fetchImpl }), /“The garage” ends on another day now\. Read it again and confirm\./);
+  assert.deepEqual(world.wrote(), []);
+  await launch.addAd({ hook: 'garage', days: 2, approved: 40, ends_at: iso(midnight(2)), fetchImpl: world.fetchImpl });
+  assert.equal(file().ads.garage.ends_at, iso(midnight(2)));
+});
+
+test('a new ad may say other words and open another page of their site, and never a page of anybody else', async () => {
+  const { did, fetchImpl } = tiktok();
+  const own = { text: 'From $24 a month, TikTok included.', page: 'https://www.upload-post.com/lp/price/' };
+  await launch.addAd({ hook: 'garage', approved: 40, own, fetchImpl });
+  const [{ params }] = did('smart_plus_create_ad');
+  assert.deepEqual(params.ad_text_list, [{ ad_text: own.text }]);
+  const sent = new URL(params.landing_page_url_list[0].landing_page_url);
+  assert.deepEqual([sent.origin + sent.pathname, sent.searchParams.get('utm_content')], ['https://www.upload-post.com/lp/price/', 'garage']);
+  assert.equal(launch.readLaunch().ads.garage.text, own.text);
+
+  assert.throws(() => launch.ownWords({ text: 'x'.repeat(101) }), /100 characters at most, and this one is 101/);
+  for (const page of ['https://upload-post.com.evil.example/', 'https://notupload-post.com/', 'https://evil.example/?to=upload-post.com']) assert.throws(() => launch.ownWords({ page }), /only opens a page of their own site: .*upload-post\.com/, page);
+  assert.throws(() => launch.ownWords({ page: 'javascript:alert(1)' }), /begins with https/);
+  assert.deepEqual(launch.ownWords({ page: 'https://app.upload-post.com/pricing' }), { page: 'https://app.upload-post.com/pricing' });
+  assert.deepEqual(launch.ownWords({ text: '  ' }), {});
+});
+
+test('why TikTok turned an ad down is read once, and the ad goes in again only when something of it changed', async () => {
+  const denied = (world) => { world.denied = new Set(['a-garage']); return world; };
+  // The garage ran, spent something, and TikTok thought better of it.
+  const made = { text: 'Free forever.', url: 'https://slotly.example/garage/?utm_source=tiktok&utm_content=garage', on_at: iso(Date.now() - DAY) };
+  const video = readJson(out('garage.json')).version_hash;
+  seed({ ads: { dinner: ad('dinner', { ends_at: iso(midnight(8)) }), garage: ad('garage', { ...made, label: 'The garage', ends_at: iso(midnight(2)) }) }, videos: { garage: video }, creatives: { garage: { video, video_id: 'v-0', image_id: 'cover-0' } } });
+  launch.changeLaunch(undefined, (one) => void (one.settings.hooks = ['dinner', 'garage']));
+  const status = { garage: 'AD_STATUS_AUDIT_DENY' };
+  const world = denied(tiktok({ over: { smart_plus_list_ads: (args, answer) => ({ ads: answer(args).ads.map((one) => (one.smart_plus_ad_id === 'a-garage' ? { ...one, secondary_status: status.garage } : one)) }) } }));
+  const { fetchImpl, did } = world;
+
+  await launch.refresh({ fetchImpl });
+  await launch.refresh({ fetchImpl });
+  assert.deepEqual(did('reporting_get_reviews').map(({ params }) => params), [{ level: 'smart_plus_ad', smart_plus_ad_ids: ['a-garage'], lang: 'en' }], 'known once, it is not asked again');
+  const { refused, note, state } = file().ads.garage;
+  assert.deepEqual([refused.why, refused.fix, note, state], ['The words promise something free.', 'Say its limits.', 'The words promise something free.', 'rejected']);
+  assert.throws(() => launch.offerOn({ launch: launch.readLaunch(), hook: 'garage', days: 2 }), /TikTok rejected The garage: The words promise something free\. TikTok suggests: Say its limits\./);
+
+  // As it was, it is turned down again: nothing is made. Off, or in a paused campaign, it is still one TikTok did not take.
+  const add = (own) => launch.addAd({ hook: 'garage', approved: 40, ...(own ? { own } : {}), fetchImpl });
+  await launch.turnOff({ hook: 'garage', fetchImpl });
+  status.garage = 'AD_STATUS_CAMPAIGN_DISABLE';
+  await launch.refresh({ fetchImpl });
+  assert.equal(standings().garage, 'off');
+  assert.throws(() => launch.offerOn({ launch: launch.readLaunch(), hook: 'garage', days: 0 }), /TikTok rejected The garage/);
+  await assert.rejects(add({ text: 'Free forever.', page: 'https://slotly.example/garage/' }), /TikTok turned down this same ad: The words promise something free\. TikTok suggests: Say its limits\. Change what it objects to first/);
+  assert.equal(did('smart_plus_create_campaign').length, 0);
+
+  // With other words it goes in as another ad, in a campaign of its own, and the video goes up once.
+  await add({ text: 'Free for ten posts a month.' });
+  const now = file();
+  assert.deepEqual([now.ads.garage.id, now.ads.garage.text, now.ads.garage.round, now.ads.garage.refused, now.adding.garage], ['a-new', 'Free for ten posts a month.', 2, undefined, undefined]);
+  assert.deepEqual(did('smart_plus_create_ad')[0].params.ad_name, nameOfAd.replace('garage', 'garage_2'));
+  assert.equal(did('upload_video').length, 0);
+  assert.deepEqual([now.replaced.map((one) => [one.hook, one.id, one.off, one.text]), world.running()], [[['garage', 'a-garage', true, 'Free forever.']], ['a-dinner', 'a-new']]);
+
+  // What the first one spent is still counted: with the days, by its own name, and in the numbers of its version.
+  assert.deepEqual(launch.everyAd(now).map(([name, { id }]) => [name, id]), [['dinner', 'a-dinner'], ['garage', 'a-new'], ['garage_1', 'a-garage']]);
+  const groups = Object.fromEntries(launch.budgetsOf(now).map((group) => [group.id, group]));
+  assert.deepEqual([groups['g-garage'].hooks, groups['g-garage'].on, Boolean(groups['g-garage'].off_at), groups['g-new'].hooks, groups['g-new'].on], [['garage_1'], false, true, ['garage'], true]);
+  assert.ok(launch.adgroupIds(now).includes('g-garage'));
+
+  // Turned down again, the next one is a third. TikTok taking it is what forgets the reason.
+  status.garage = 'AD_STATUS_DELIVERY_OK';
+  await launch.refresh({ fetchImpl: tiktok({ over: { smart_plus_list_ads: () => ({ ads: [{ smart_plus_ad_id: 'a-new', secondary_status: 'AD_STATUS_AUDIT_DENY' }] }) } }).fetchImpl });
+  assert.equal(file().ads.garage.refused.why, 'The words promise something free.');
+  await launch.refresh({ fetchImpl: tiktok({ over: { smart_plus_list_ads: () => ({ ads: [{ smart_plus_ad_id: 'a-new', secondary_status: 'AD_STATUS_REAUDIT' }] }) } }).fetchImpl });
+  assert.equal(file().ads.garage.refused, undefined);
+});
+
+test('one that takes the place of a rejected ad and stops halfway goes on from there; the rejected one stays until it is made', async () => {
+  const video = readJson(out('garage.json')).version_hash;
+  for (const step of ['smart_plus_create_campaign', 'smart_plus_create_adgroup', 'smart_plus_create_ad', 'smart_plus_resume_ad']) {
+    seed({ ads: { dinner: ad('dinner', { ends_at: iso(midnight(8)) }), garage: ad('garage', { state: 'rejected', refused: { at: iso(Date.now()), why: 'No.', fix: null }, text: 'Free forever.', ends_at: iso(midnight(2)) }) }, videos: { garage: video } });
+    let failed = false;
+    const world = tiktok({ over: { [step]: (args, answer) => { if (failed) return answer(args); failed = true; throw refuse(500, { message: 'Down' }); } } });
+    const add = () => launch.addAd({ hook: 'garage', approved: 40, own: { text: 'Ten posts a month.' }, fetchImpl: world.fetchImpl });
+    await assert.rejects(add(), /Down/, step);
+    const half = file();
+    assert.deepEqual([half.ads.garage.id, (half.replaced ?? []).length], step === 'smart_plus_resume_ad' ? ['a-new', 1] : ['a-garage', 0], step);
+    await add();
+    for (const level of ['campaign', 'adgroup', 'ad']) assert.equal(world.did(`smart_plus_create_${level}`).length, step === `smart_plus_create_${level}` ? 2 : 1, `${level} after ${step}`);
+    assert.deepEqual([file().ads.garage.id, file().replaced.length, file().adding.garage, world.running()], ['a-new', 1, undefined, ['a-dinner', 'a-new']], step);
+  }
 });
 
 test('an ad that stopped at any step goes on from there, and nothing is made twice', async () => {
@@ -986,7 +1132,7 @@ test('the state says how each ad stands and what each change costs', async () =>
   const { dinner, santa, h2 } = state.ads;
   assert.deepEqual([dinner.ahead, dinner.daily, dinner.ends_at, dinner.on, dinner.more.amount, dinner.more.days], [160, 20, iso(midnight(8)), null, 60, 3]);
   assert.deepEqual([h2.ahead, h2.more, h2.on.days, h2.on.amount], [0, null, 3, 60], 'its days are over: three more');
-  assert.deepEqual([santa.standing, santa.on], ['over', null], 'it shares its days with the other cut');
+  assert.deepEqual([santa.standing, santa.on.amount], ['over', 60], 'the other cut of its budget is over too, and stays off');
   assert.equal(state.all, null, 'they are on');
   assert.deepEqual(state.waiting, ['garage']);
   assert.deepEqual(state.add.garage, { hook: 'garage', days: 2, daily: 20, currency: 'EUR', amount: 40, ends_at: iso(midnight(2)), text: 'The phone stopped ringing.', page: 'https://slotly.example/garage/' });

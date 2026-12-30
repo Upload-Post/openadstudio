@@ -59,7 +59,7 @@ const cookieOf = (req, name) => cookiesOf(req).find(([key]) => key === name)?.[1
  * `seen(account, at)`: on whose ads somebody is, and `alone(id)`: takes them out of everybody's and everybody out of theirs
  * (team.mjs). `say(line)`: the server's log. `look`: LOOK_MS, for tests.
  */
-export function createSignIn({ url, own, clientId = null, store, people, keys, allowed = () => true, open: mayCome = isOpen, seen = () => null, alone = () => {}, erase, say = () => {}, look = LOOK_MS, now = Date.now }) {
+export function createSignIn({ url, own, clientId = null, workshop = false, store, people, keys, allowed = () => true, open: mayCome = isOpen, seen = () => null, alone = () => {}, erase, say = () => {}, look = LOOK_MS, now = Date.now }) {
   const secure = url.startsWith('https:');
   // "__Host-": a browser takes it only over https, for this very host, and lets no other one of its domain write it.
   const name = secure ? '__Host-openadstudio' : 'openadstudio';
@@ -166,7 +166,7 @@ export function createSignIn({ url, own, clientId = null, store, people, keys, a
   // ---------------------------------------------------------------- going to Upload-Post and coming back
 
   function signInPage(res, { note = '', next = '/', again = false, status = 200, headers = {} } = {}) {
-    sendPage(res, status, 'signin', { note, href: startOf(next, again), site: site() ?? '' }, { headers });
+    sendPage(res, status, 'signin', { note, href: startOf(next, again), site: site() ?? '', ai: workshop ? 'Claude, ChatGPT or Codex' : 'Claude Code, Codex or Cursor' }, { headers });
   }
 
   /** The client this server is known by at Upload-Post: the one it is given, or one that is asked for once for this address. */

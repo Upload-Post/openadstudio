@@ -108,7 +108,7 @@ export async function standIn({ root, business = 'default', kind = 'gateway', ch
       const texts = allIn(root).filter((path) => TEXTS.some((name) => name.test(path)));
       const pictures = [...allIn(join(root, 'footage'), 'footage/').filter((path) => BRAND[1].test(path)), ...media(job)];
       return {
-        job: { run: job.run, task: job.task, title: job.title, business, options: job.options, helper: job.helper ?? '0.1.0' },
+        job: { run: job.run, task: job.task, title: job.title, business, options: job.options, helper: job.helper ?? '0.3.0' },
         files: [
           ...texts.map((path) => {
             const text = readFileSync(join(root, path), 'utf8');

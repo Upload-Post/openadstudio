@@ -17,6 +17,8 @@ import { createDoor } from './agent-auth.mjs';
 import { serverKeys, serverSecret } from './keys.mjs';
 import { addressOf, createLimits } from './limits.mjs';
 import { Away, agentsOf, createPeople } from './people.mjs';
+import { createWorkshopClient, plainTicket, whoseTicket } from './workshop.mjs';
+import { isSiteOfAgents } from './programs.mjs';
 import { createSignIn } from './signin.mjs';
 import { EDITION, dated } from './pages.mjs';
 import { Refused, createTeam, guestHeader, guestMay, refusal, sameGuest } from './team.mjs';
@@ -43,6 +45,19 @@ const GONE_MS = 24 * 3_600_000;
 /** How long a ticket that is good is known here, which is as long as one lasts (jobs.mjs), and how many are at once. */
 const TICKET_MS = 6 * 3600_000;
 const TICKETS = 5000;
+/** Tickets that are remembered for as long as one lives, by their hash: the last ones that were added. */
+function ticketsUntil() {
+  const until = new Map();
+  return {
+    has: (hash) => until.get(hash) > Date.now(),
+    add(hash) {
+      until.delete(hash);
+      until.set(hash, Date.now() + TICKET_MS);
+      if (until.size > TICKETS) until.delete(until.keys().next().value);
+    },
+    delete: (hash) => until.delete(hash),
+  };
+}
 
 // ---------------------------------------------------------------- the settings
 
@@ -84,6 +99,7 @@ export function readSettings(env = process.env) {
   if (!['', 'disk', 'r2'].includes(env.OPENADSTUDIO_STORAGE ?? '')) throw new Error('OPENADSTUDIO_STORAGE has to be disk or r2.');
   const bucket = storageSettings(env);
   if (bucket?.problem) throw new Error(bucket.problem);
+  const workshop = workshopSettings(env);
   if (!['', '0', '1'].includes(env.OPENADSTUDIO_BEHIND_PROXY ?? '')) throw new Error('OPENADSTUDIO_BEHIND_PROXY has to be 1 alone when a proxy of yours is in front, and 0 or nothing when there is none.');
   const seconds = Number(env.OPENADSTUDIO_SLEEP_AFTER);
   const most = Number(env.OPENADSTUDIO_AWAKE);
@@ -97,9 +113,26 @@ export function readSettings(env = process.env) {
     bucket: bucket?.settings ?? null,
     clientId: env.OPENADSTUDIO_UPLOAD_POST_CLIENT?.trim() || null,
     behindProxy: env.OPENADSTUDIO_BEHIND_PROXY === '1',
+    ...(workshop ? { workshop } : {}),
     ...(seconds > 0 ? { sleepAfter: seconds * 1000 } : {}),
     ...(Number.isInteger(most) && most > 0 ? { most } : {}),
   };
+}
+
+/** Where the workshop is and what it knows this server by, or null: without one, whoever has no helper on their computer cannot draw nor cut. */
+function workshopSettings(env) {
+  const said = String(env.OPENADSTUDIO_WORKSHOP ?? '').trim();
+  if (!said) return null;
+  let address = null;
+  try {
+    address = new URL(said);
+  } catch {
+    // Said below.
+  }
+  if (!address || !/^https?:$/.test(address.protocol) || address.pathname !== '/' || address.search || address.username) throw new Error('OPENADSTUDIO_WORKSHOP has to be the address of the workshop alone, such as http://workshop:4530');
+  const secret = String(env.OPENADSTUDIO_WORKSHOP_SECRET ?? '').trim();
+  if (!/^\S{16,}$/.test(secret)) throw new Error('OPENADSTUDIO_WORKSHOP_SECRET is missing, too short or has spaces: the same one the workshop has, of 16 characters or more. Make it with: openssl rand -base64 32');
+  return { address: address.origin, secret };
 }
 
 // ---------------------------------------------------------------- small pieces of an answer
@@ -246,7 +279,6 @@ const GOES = ['accept', 'content-type', 'range', 'if-range', 'if-none-match', 'i
 const HELPER_GOES = ['accept', 'content-type', 'user-agent', 'x-openads-ticket', 'x-openads-helper'];
 /** What of an answer does not go out: it is about that one connection, or nobody but this server says it. */
 const STAYS = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-connection', 'set-cookie', 'te', 'trailer', 'transfer-encoding', 'upgrade']);
-const TICKET = /^([0-9a-f]{12})-[0-9a-hjkmnp-tv-z]{20}$/i;
 const pick = (headers, names) => Object.fromEntries(names.filter((name) => headers[name] !== undefined).map((name) => [name, headers[name]]));
 
 /**
@@ -285,13 +317,31 @@ export function createGateway(settings, { print = console.log, times = {}, limit
     const places = [...account.agents, ...before.agents].map((agent) => agent.at).filter(Boolean);
     for (const id of new Set([account.id, ...places])) people.agentsChanged(id);
   }
-  const people = createPeople({ data, url, keys, store, limits, env, say, open, told, ...(program ? { program } : {}), ...(settings.most ? { most: settings.most } : {}), times: { ...(settings.sleepAfter ? { sleep: settings.sleepAfter, look: Math.min(30_000, Math.max(200, settings.sleepAfter / 4)) } : {}), ...times } });
-  const signIn = createSignIn({ url, own, clientId: settings.clientId, store, people, keys, allowed: (email) => allowed(email) || team.isGuest({ email }), open, seen: team.seen, alone: team.forget, erase, say, look: times.email });
+  /** What draws and cuts for whoever has no computer for it, or null. */
+  const workshop = createWorkshopClient({ ...settings.workshop, say, times: times.workshop });
+  const people = createPeople({ data, url, keys, store, limits, env, say, open, told, ...(workshop ? { workshop: true, finish: (ticket) => (inShop.add(keys.hash('ticket', ticket)), workshop.finish(ticket)) } : {}), ...(program ? { program } : {}), ...(settings.most ? { most: settings.most } : {}), times: { ...(settings.sleepAfter ? { sleep: settings.sleepAfter, look: Math.min(30_000, Math.max(200, settings.sleepAfter / 4)) } : {}), ...times } });
+  const signIn = createSignIn({ url, own, clientId: settings.clientId, workshop: Boolean(settings.workshop), store, people, keys, allowed: (email) => allowed(email) || team.isGuest({ email }), open, seen: team.seen, alone: team.forget, erase, say, look: times.email });
   const { sessionOf } = signIn;
   const log = (req, person) => (req.person = person);
 
+  const refusedThere = (text) => ({ content: [{ type: 'text', text }], isError: true });
+  /**
+   * One call of an agent to the workshop. Their own process is asked about the ticket first, so one that nobody gave opens
+   * nothing there: what comes to the server from the workshop has one address, whoever's it is, and there is room in it for
+   * some twenty pieces of work.
+   */
+  const inWorkshop = async (caller, said, signal) => {
+    const wait = limits.take('workshop', caller.person);
+    if (wait) return refusedThere(`That is too many calls at once. Try again in ${wait} seconds: nothing you wrote is lost.`);
+    const ticket = plainTicket(said.ticket);
+    const { status, body } = whoseTicket(ticket) === caller.person ? await people.callPerson(caller.person, 'POST', '/api/private/ticket', { ticket }, { secret: true, signal }) : { status: 200, body: {} };
+    if (status !== 200) return refusedThere(`${body?.error ?? 'OpenAdStudio could not look at that ticket.'} Nothing you wrote is lost.`);
+    if (body?.given !== true) return refusedThere('That is no ticket of theirs, or it was over long ago. Call work for one: it answers with the ticket, and it is good for that work alone.');
+    inShop.add(keys.hash('ticket', ticket));
+    return workshop.use({ ...said, ticket }, { signal });
+  };
   /** Where the agents come in: their sign-in and `/mcp`. */
-  const door = createDoor({ url, store, keys, sessionOf, on: team.on, signInFirst: signIn.signInFirst, callPerson: people.callPerson, tellNow: people.tellNow, log, renews: (agent) => limits.take('renewal', agent) });
+  const door = createDoor({ url, store, keys, sessionOf, on: team.on, signInFirst: signIn.signInFirst, callPerson: people.callPerson, tellNow: people.tellNow, log, renews: (agent) => limits.take('renewal', agent), changes: (person) => limits.take('change', person), workshop: workshop ? inWorkshop : null });
 
   const host = new URL(url).host;
   const forever = url.startsWith('https:') ? { 'strict-transport-security': 'max-age=31536000' } : {};
@@ -374,19 +424,16 @@ export function createGateway(settings, { print = console.log, times = {}, limit
     const hash = token ? keys.hash('agent', token) : null;
     if (!hash) return null;
     for (const { agents } of store.all()) {
-      const agent = agents.find(({ access, access_before }) => access === hash || access_before === hash);
+      const agent = agents.find(({ access, access_before, key }) => access === hash || access_before === hash || key === hash);
       if (agent) return agent.id;
     }
     return null;
   }
 
-  /** The tickets that are known to be good, by their hash, and until when: their person's process took one of them for what it is. */
-  const good = new Map();
-  const isGood = (hash) => good.get(hash) > Date.now();
-  function nowGood(hash) {
-    good.set(hash, Date.now() + TICKET_MS);
-    if (good.size > TICKETS) good.delete(good.keys().next().value);
-  }
+  /** The tickets that are known to be good: their person's process took one of them for what it is. */
+  const good = ticketsUntil();
+  /** The ones whose work is done in the workshop, also once they are over: it goes on asking a moment with a ticket that was stopped, and that is nobody trying. */
+  const inShop = ticketsUntil();
 
   // ---- deleting somebody
 
@@ -529,7 +576,8 @@ export function createGateway(settings, { print = console.log, times = {}, limit
     if (!reading && !['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) return words(res, 405, 'Not allowed.');
     // A page of somebody else's cannot change anything here, whatever its browser sends along with it.
     const { origin } = req.headers;
-    if (origin !== undefined && origin !== url && (!reading || pathname.startsWith('/api/'))) return json(res, 403, { error: 'Not from there.' });
+    // An agent of the web may say the site of its company, and has its own token: no page of anybody is let in by that (mcp-http.mjs).
+    if (origin !== undefined && origin !== url && (!reading || pathname.startsWith('/api/')) && !(pathname === '/mcp' && isSiteOfAgents(origin))) return json(res, 403, { error: 'Not from there.' });
 
     // ---- what needs nobody
     if (pageFile(req, res, pathname)) return void notForever(res);
@@ -610,11 +658,11 @@ export function createGateway(settings, { print = console.log, times = {}, limit
     // ---- the helper, by its ticket
     if (pathname.startsWith('/helper/')) {
       const ticket = String(req.headers['x-openads-ticket'] ?? '').toLowerCase();
-      const person = TICKET.exec(ticket)?.[1];
+      const person = whoseTicket(ticket);
       // With nothing that looks like a ticket it is no helper, and nothing was tried.
       if (!person) return ticketOver(res);
       const hash = keys.hash('ticket', ticket);
-      const known = isGood(hash);
+      const known = good.has(hash) || inShop.has(hash);
       // Only their process knows whether the rest of the ticket is right. Until it has said so it counts as a wrong one of
       // whoever sends it: somebody who knows whose it is and makes the rest up holds nobody back but themselves.
       if (!known) {
@@ -631,8 +679,8 @@ export function createGateway(settings, { print = console.log, times = {}, limit
       if (said === 410) good.delete(hash);
       if (known || said === null) return undefined;
       // It looks at the ticket before anything else, so whoever is told that there is no such thing has a good one.
-      if (said < 300 || said === 404) nowGood(hash);
-      if (isGood(hash) || said >= 500) limits.giveBack('refused', from);
+      if (said < 300 || said === 404) good.add(hash);
+      if (good.has(hash) || said >= 500) limits.giveBack('refused', from);
       return undefined;
     }
 

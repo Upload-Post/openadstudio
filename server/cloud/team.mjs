@@ -24,6 +24,8 @@ const SEE = [/^GET \/api\/(?!private(?:\/|$))/, /^POST \/api\/(?:results\/read|l
 const RUN = [
   /^POST \/api\/runs(?:\/[a-z0-9-]{6,40}\/cancel)?$/,
   /^POST \/api\/asks$/,
+  /^POST \/api\/agent\/agency$/,
+  /^POST \/api\/agency\/stop$/,
   /^(?:POST \/api\/requests|DELETE \/api\/requests\/[0-9a-f]{12})$/,
   /^PATCH \/api\/plan$/,
   /^PUT \/api\/brand\/color$/,
@@ -36,7 +38,7 @@ const RUN = [
   /^POST \/api\/businesses(?:\/open)?$/,
 ];
 /** Saying yes, on their own page and never through their agent (routes.mjs agentMay). */
-const APPROVE = [/^POST \/api\/asks\/[0-9a-f]{12}$/, /^POST \/api\/launch\/(?:start|reset|ad\/on|pixel|audience)$/];
+const APPROVE = [/^POST \/api\/asks\/[0-9a-f]{12}$/, /^POST \/api\/agency\/(?:budget|on)$/, /^POST \/api\/launch\/(?:start|reset|ad\/on|pixel|audience)$/];
 const MAY = { see: SEE, run: [...SEE, ...RUN], approve: [...SEE, ...RUN, ...APPROVE] };
 
 /** Whether a guest with that role may ask for that. Where the accounts are connected, and the owner's own account, are of nobody but them. */

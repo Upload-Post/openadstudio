@@ -47,7 +47,9 @@ function film(...scenes) {
     writeJson(out(`${hook.id}.json`), { kind: 'acted', hook: hook.id, say: hook.say, show: hook.show, seconds: 6, bytes: 4096, plan_hash: studio.planHash(plan), version_hash: studio.versionHash(plan, hook.id), made_at: new Date().toISOString() });
   }
 }
-const him = () => world.person({ id: 'ana', x: {}, pinterest: {} });
+/** Where it is about noon now: an ad put when little is left of the account's day begins on the next one (elsewhere.mjs LEAD_MS). */
+const NOON = ((hour) => `Etc/GMT${hour > 12 ? `+${hour - 12}` : `-${12 - hour}`}`)(new Date().getUTCHours());
+const him = () => world.person({ id: 'ana', x: { timezone: NOON }, pinterest: { timezone: NOON } });
 /** The made-up accounts, as they are inside: `x` and `pinterest` of ana. */
 let ana;
 before(() => {

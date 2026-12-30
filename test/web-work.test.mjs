@@ -68,7 +68,7 @@ describe('what a piece of work may leave', { skip }, () => {
   test('a text whose letters were lost on the way is sent back, and not kept with holes in it', async () => {
     await doing({ task: 'plan-creatives', from: 'formats' }, async ({ ticket }) => {
       const sent = await it.send(ticket, { 'creative/plan.json': JSON.stringify(kit.plan).replace('phone', 'tel\ufffdfono') }, { done: false });
-      assert.equal(sent.body.ok, false);
+      assert.equal(sent.body.ok, false, JSON.stringify(sent));
       assert.match(sent.body.problems[0], /Some letters of creative\/plan\.json were lost: they read as “\ufffd”\. Write them again, save it as UTF-8 and send it again/);
       assert.equal(kit.raw(), null);
     });
@@ -192,7 +192,9 @@ describe('what a piece of work may leave', { skip }, () => {
     assert.deepEqual([creative.to_finish, creative.unheard], [[], [one, two]]);
     // The helper says its ffmpeg hears words: whatever kept it from listening may be over.
     assert.match(await note(), /^The captions of “.+” and “.+” follow the script, because their computer could not listen to the film: the tool doctor of openadstudio-helper says why\. When it can, they go on the words, for nothing: work \{"what":"finish"\}/);
-    await cut([one, two], [{ text: 'Hello', from: 0.2, to: 0.6 }]);
+    // One film at a time.
+    await cut([one], [{ text: 'Hello', from: 0.2, to: 0.6 }]);
+    await cut([two], [{ text: 'Hello', from: 0.2, to: 0.6 }]);
     assert.deepEqual((await it.state()).creative.unheard, []);
     assert.equal(await note(), null);
     const again = await it.agent('POST', '/api/runs', { task: 'finish-creatives' });

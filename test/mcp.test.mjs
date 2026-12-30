@@ -128,7 +128,7 @@ test('it introduces itself, lists its tools and refuses what it does not know', 
   client.send({ method: 'notifications/initialized' });
   assert.deepEqual((await client.request('ping')).result, {});
   const { tools } = (await client.request('tools/list')).result;
-  assert.deepEqual(tools.map((tool) => tool.name), ['status', 'look', 'work', 'wait', 'stop', 'film', 'launch', 'add_ad', 'turn_on', 'turn_off', 'signups', 'conversion', 'competitor', 'business', 'add_file', 'dashboard']);
+  assert.deepEqual(tools.map((tool) => tool.name), ['status', 'look', 'work', 'wait', 'stop', 'film', 'launch', 'add_ad', 'turn_on', 'turn_off', 'agency', 'signups', 'conversion', 'competitor', 'business', 'add_file', 'dashboard']);
   for (const tool of tools) assert.equal(tool.inputSchema.type, 'object');
   // Whoever reads only the descriptions knows which ones cost money.
   for (const tool of tools) assert.equal(/MONEY/.test(tool.description), ['film', 'add_ad', 'turn_on'].includes(tool.name), tool.name);

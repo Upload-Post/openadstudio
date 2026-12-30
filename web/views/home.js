@@ -2,8 +2,9 @@
 // ours once the research has found one, the steps already done as rows, and the research as one file.
 // Nothing is charged, published or spent from here: where that is decided, the button opens the step.
 
-import { adById, adIdeas, anyOn, cloud, competitorName, copyText, filmedLike, followedAd, h, hostOf, isFilms, isLive, lastGood, launchNow, link, money, mostOf, nextAction, pauseAds, plural, spentOf, render, runNotes, saveText, startTask, state, steps, studied, toast, useChrome, versionName, videosInTest } from '../core.js';
+import { adById, adIdeas, agents, anyOn, cloud, competitorName, copyText, drawsItself, filmedLike, followedAd, h, hostOf, isFilms, isLive, lastGood, launchNow, link, money, mostOf, nextAction, pauseAds, plural, render, runNotes, saveText, spentOf, startTask, state, steps, studied, toast, useChrome, versionName, videosInTest } from '../core.js';
 import { doneRows, field, frame, nextCard, openFold, pair, runNow, tag, theirAd } from '../parts.js';
+import { PROGRAMS, programOf } from '../programs.js';
 import { lacksFor, linking, waysIn, welcome } from './agent.js';
 import { markdown } from './brief.js';
 import { how, isNew } from './how.js';
@@ -103,8 +104,8 @@ function otherInputs() {
   );
 }
 
-/** Whoever comes from the OpenAdStudio of their own computer has all of it done there. Their agent brings it. */
-const bringLine = () => h('p', { class: 'fine next-fine' }, 'Used OpenAdStudio on your computer before? ', quiet('Bring your business here', () => startTask('bring-business')));
+/** Whoever comes from the OpenAdStudio of their own computer has all of it done there. Their agent brings it, when it is one of that computer. */
+const bringLine = () => drawsItself() && !agents().some((agent) => PROGRAMS[programOf(agent)]?.terminal) ? null : h('p', { class: 'fine next-fine' }, 'Used OpenAdStudio on your computer before? ', quiet('Bring your business here', () => startTask('bring-business')));
 
 /** The ad search opens the ad libraries in the reader's own Chrome unless they untick it (core.js useChrome). */
 const chromeBox = () =>
@@ -294,7 +295,8 @@ export function home() {
   if (said.length > 12) card.querySelector('.next-line')?.setAttribute('title', next.line);
   if (form) card.querySelector('.next-actions')?.after(otherInputs());
   // Only for whoever the ads are of: a business that comes brings its ads and films with it.
-  if (form && cloud() && !cloud().guest) card.querySelector('.next-main')?.append(bringLine());
+  const bring = form && cloud() && !cloud().guest ? bringLine() : null;
+  if (bring) card.querySelector('.next-main')?.append(bring);
 
   const { business, inputs } = workspace;
   const rows = finished(action, researched);

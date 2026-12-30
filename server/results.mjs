@@ -6,7 +6,7 @@ import { KINDS, countedBy, hears, howMany, mostFor } from './conversions.mjs';
 import { readConversion } from './counting.mjs';
 import { mostIn } from './currency.mjs';
 import { decide } from './decide.mjs';
-import { accountDay, adgroupIds, adsProblem, aheadOf, isSmart, readLaunch, savedBy, standOf } from './launch.mjs';
+import { accountDay, adgroupIds, adsProblem, aheadOf, everyAd, isSmart, readLaunch, savedBy, standOf } from './launch.mjs';
 import { isActed, takeKey } from './script.mjs';
 import { readPlan } from './studio.mjs';
 import { UploadPostError, refused, withUploadPost } from './uploadpost.mjs';
@@ -333,7 +333,7 @@ async function countedOwn(up, launch, { asked, owner, start, end, rows, ws }) {
 /** Reads the numbers of the launched ads from TikTok and writes them down. */
 export async function fetchResults({ ws = currentWorkspace(), fetchImpl } = {}) {
   const launch = readLaunch(ws);
-  const ids = launch ? Object.values(launch.ads).map((ad) => ad.id).filter(Boolean) : [];
+  const ids = everyAd(launch).map(([, ad]) => ad.id);
   // No ads, or ads that were never on: there are no numbers anywhere, and the page says the same sentence.
   if (!launch || !ids.length || !launch.live_since) throw new UserError('Turn the ads on first.');
   // TikTok counts by the days of the ad account.
@@ -347,6 +347,8 @@ export async function fetchResults({ ws = currentWorkspace(), fetchImpl } = {}) 
     insights = await withUploadPost(
       async (up) => {
         const owner = isSmart(launch) ? smartReportIds(await up.smart.list('ads', launch.account.id, { adgroup_ids: adgroupIds(launch) }), ids) : null;
+        // What an ad did before TikTok turned it down goes with the one that took its place: they are one version.
+        for (const { id, hook } of launch.replaced ?? []) for (const [creative, ad] of Object.entries(owner ?? {})) if (ad === id) owner[creative] = launch.ads[hook]?.id ?? id;
         const asked = owner && Object.keys(owner).length ? Object.keys(owner) : ids;
         const read = async (withEvents) => {
           const answer = await up.insights(launch.account.id, { ids: asked, start, end, ...(withEvents ? { webEvents: true } : {}) });

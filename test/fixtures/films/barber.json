@@ -1,0 +1,409 @@
+{
+ "kind": "acted",
+ "version": 3,
+ "generated_at": "{{today}}T12:00:00Z",
+ "test": {
+  "pattern_id": null,
+  "statement": "A customer notices the phone never rings and asks why",
+  "metric": "{{Wanted}} and what each one costs"
+ },
+ "modelled_on": null,
+ "concept": "A man in a barber's chair notices that the phone never rings. The barber answers without looking up.",
+ "language": "en",
+ "hooks": [
+  {
+   "id": "quiet-phone",
+   "name": "The quiet phone",
+   "idea": "A customer is bothered by a phone that never rings. The barber has stopped answering it for good.",
+   "follows": null,
+   "seconds": 15,
+   "people": [
+    {
+     "id": "client",
+     "name": "The customer",
+     "who": "Black man aged 45, round face, short greying hair, clean shaven, curious eyes, a plain black barber's cape over his shoulders.",
+     "voice": "a warm, nosy baritone"
+    },
+    {
+     "id": "barber",
+     "name": "The barber",
+     "who": "Woman aged 32, light olive skin, dark hair tied up in a bun, rolled sleeves, plain rust-red shirt, calm and dry.",
+     "voice": "a low, unhurried alto"
+    }
+   ],
+   "place": "A small neighbourhood barber shop on a weekday morning, seen from where the mirror hangs. Behind them a wooden shelf with bottles, a tall window onto a quiet street, one framed picture.",
+   "light": "Soft daylight from the window on the left, one warm lamp.",
+   "ambience": "a faint street and the snip of scissors",
+   "filmed": "It looks like a phone left standing against the mirror, a real moment nobody staged.",
+   "lines": [
+    {
+     "who": "client",
+     "say": "Your phone hasn't rung once.",
+     "from": 0,
+     "to": 1.6,
+     "how": "suspicious, looking around for it",
+     "key": "hasn't rung once"
+    },
+    {
+     "who": "barber",
+     "say": "It doesn't need to anymore.",
+     "from": 1.7,
+     "to": 3.1,
+     "how": "flat, still cutting"
+    },
+    {
+     "who": "client",
+     "say": "So who books the haircuts?",
+     "from": 3.2,
+     "to": 4.7,
+     "how": "honestly confused"
+    },
+    {
+     "who": "barber",
+     "say": "They do. On Slotly.",
+     "from": 4.8,
+     "to": 6.3,
+     "how": "as if it were obvious",
+     "key": "Slotly"
+    },
+    {
+     "who": "barber",
+     "say": "They pick an hour, and I pick up the scissors.",
+     "from": 6.5,
+     "to": 8.9,
+     "how": "quick and light"
+    },
+    {
+     "who": "client",
+     "say": "And what do you do with all that quiet?",
+     "from": 9,
+     "to": 10.9,
+     "how": "leaning into it, delighted"
+    },
+    {
+     "who": "barber",
+     "say": "I had plans for it.",
+     "from": 11.6,
+     "to": 12.8,
+     "how": "deadpan, looking straight at him in the mirror",
+     "key": "plans"
+    }
+   ],
+   "action": [
+    {
+     "from": 0,
+     "to": 11,
+     "what": "The barber keeps trimming at the side of his head with small, sure movements."
+    },
+    {
+     "from": 10.9,
+     "to": 11.6,
+     "what": "Her hands stop in the air. She looks up at him in the mirror."
+    },
+    {
+     "from": 12.8,
+     "to": 15,
+     "what": "He understands, presses his lips together and looks straight ahead in silence. She goes back to cutting with a tiny smile."
+    }
+   ],
+   "stage": {
+    "set": {
+     "kind": "room",
+     "wall": "#DCD3C4",
+     "floor": "#6B5646",
+     "size": [
+      4.6,
+      2.8,
+      4.4
+     ]
+    },
+    "people": [
+     {
+      "id": "client",
+      "at": [
+       -0.12,
+       0,
+       0.35
+      ],
+      "turn": 0,
+      "pose": "sit",
+      "seat": 0.5,
+      "skin": "#7A4E36",
+      "hair": "short",
+      "hair_color": "#55504C",
+      "top": "#1D2027",
+      "sleeves": "long",
+      "bottom": "#1D2027",
+      "moves": [
+       {
+        "from": 0,
+        "to": 0,
+        "do": "look",
+        "target": "camera"
+       },
+       {
+        "from": 0.4,
+        "to": 0.9,
+        "do": "look",
+        "target": "away"
+       },
+       {
+        "from": 1.6,
+        "to": 2.1,
+        "do": "look",
+        "target": "camera"
+       },
+       {
+        "from": 3,
+        "to": 3.5,
+        "do": "brows",
+        "amount": 1
+       },
+       {
+        "from": 8.9,
+        "to": 9.5,
+        "do": "smile",
+        "amount": 1
+       },
+       {
+        "from": 12.8,
+        "to": 13.4,
+        "do": "smile",
+        "amount": 0
+       }
+      ]
+     },
+     {
+      "id": "barber",
+      "at": [
+       0.2,
+       0,
+       -0.18
+      ],
+      "turn": -8,
+      "pose": "stand",
+      "skin": "#DDAE86",
+      "hair": "bun",
+      "hair_color": "#2B1D18",
+      "top": "#A8492F",
+      "sleeves": "short",
+      "bottom": "#2A2D35",
+      "moves": [
+       {
+        "from": 0,
+        "to": 0,
+        "do": "look",
+        "target": "client"
+       },
+       {
+        "from": 0,
+        "to": 0,
+        "do": "reach",
+        "hand": "left",
+        "target": [
+         0.1,
+         1.38,
+         0.3
+        ]
+       },
+       {
+        "from": 0,
+        "to": 0,
+        "do": "reach",
+        "hand": "right",
+        "target": [
+         -0.22,
+         1.47,
+         0.24
+        ]
+       },
+       {
+        "from": 4.7,
+        "to": 5.1,
+        "do": "look",
+        "target": "camera"
+       },
+       {
+        "from": 6.3,
+        "to": 6.8,
+        "do": "look",
+        "target": "client"
+       },
+       {
+        "from": 10.9,
+        "to": 11.4,
+        "do": "look",
+        "target": "camera"
+       },
+       {
+        "from": 13.4,
+        "to": 13.9,
+        "do": "look",
+        "target": "client"
+       },
+       {
+        "from": 13.4,
+        "to": 14.2,
+        "do": "smile",
+        "amount": 0.7
+       }
+      ]
+     }
+    ],
+    "things": [
+     {
+      "id": "chair",
+      "kind": "chair",
+      "at": [
+       -0.12,
+       0,
+       0.32
+      ],
+      "size": [
+       0.6,
+       1,
+       0.56
+      ],
+      "color": "#5B1F22"
+     },
+     {
+      "kind": "shelf",
+      "at": [
+       1.25,
+       0,
+       -1.95
+      ],
+      "size": [
+       1.1,
+       1.9,
+       0.3
+      ]
+     },
+     {
+      "kind": "window",
+      "at": [
+       -1.1,
+       1.65,
+       -2.17
+      ],
+      "size": [
+       1.3,
+       1.5,
+       0.06
+      ],
+      "screen": "#DCEBF5",
+      "color": "#F6F1E6"
+     },
+     {
+      "kind": "lamp",
+      "at": [
+       2,
+       0,
+       -1.4
+      ],
+      "size": 1.1
+     },
+     {
+      "kind": "picture",
+      "at": [
+       0.2,
+       1.9,
+       -2.17
+      ],
+      "size": [
+       0.5,
+       0.6,
+       0.03
+      ],
+      "color": "#40645A"
+     }
+    ],
+    "camera": [
+     {
+      "at": 0,
+      "eye": [
+       0.05,
+       1.5,
+       2.25
+      ],
+      "look": [
+       0.05,
+       1.3,
+       0
+      ],
+      "lens": 40
+     },
+     {
+      "at": 4.8,
+      "on": "barber",
+      "shot": "close",
+      "angle": 4
+     },
+     {
+      "at": 9,
+      "on": "client",
+      "shot": "close",
+      "angle": 6
+     },
+     {
+      "at": 11,
+      "eye": [
+       0.05,
+       1.5,
+       2.25
+      ],
+      "look": [
+       0.05,
+       1.3,
+       0
+      ],
+      "lens": 40
+     },
+     {
+      "at": 13,
+      "over": 1.8,
+      "eye": [
+       0.02,
+       1.46,
+       1.75
+      ],
+      "look": [
+       0.02,
+       1.32,
+       0
+      ],
+      "lens": 40
+     }
+    ],
+    "handheld": 0.3
+   },
+   "cards": {
+    "title": "Slotly",
+    "items": [
+     {
+      "on": "pick an hour",
+      "title": "They pick an hour",
+      "line": "On your own page"
+     },
+     {
+      "on": "pick up",
+      "title": "You just cut",
+      "line": "No calls to take"
+     }
+    ]
+   },
+   "end": {
+    "title": "Fewer calls.",
+    "second": "More haircuts.",
+    "button": "Start free",
+    "url": "slotly.example"
+   }
+  }
+ ],
+ "caption": "The phone stopped ringing. The chair is still full. Slotly takes the bookings.",
+ "landing_url": "https://slotly.example/",
+ "call_to_action": "SIGN_UP",
+ "needs": [],
+ "notes": [],
+ "proposals": []
+}

@@ -29,7 +29,7 @@ import { UserError, keptByWindows, listBusinesses, normalizeBusiness, normalizeP
 import * as coming from './bring.mjs';
 
 /** The oldest helper that can do this server's work. */
-export const LEAST_HELPER = '0.1.0';
+export const LEAST_HELPER = '0.3.0';
 
 const HOUR = 3_600_000;
 /** How long a ticket is good for, and how long nobody may be heard of before the work is given up. After a restart there are ten minutes more, at least. */
@@ -40,8 +40,8 @@ const LINK_SECONDS = 2 * 3600;
 const LEFT_MS = 48 * HOUR;
 /** Times a plan with something wrong is sent back before it is kept as it is: the page says what is wrong and nothing can be paid for. */
 const SENT_BACK = 3;
-/** The most a text may have in KB, and one ad among them: several times the largest one there has been. One of a business that is brought: what fits in a request. How many texts such a business may come with: up to five are written of each film, so there is place for hundreds. How many ads one work may leave, and how many lines on the page. */
-const MOST = { text: 400, ad: 40, brought: 900, texts: 2000, ads: 60, lines: 500 };
+/** The most a text may have in KB, and one ad among them: well over the largest one there has been (a plan with the twelve scenes it may hold, each drawn in detail, has about 360). One of a business that is brought: what fits in a request. How many texts such a business may come with: up to five are written of each film, so there is place for hundreds. How many ads one work may leave, and how many lines on the page. */
+const MOST = { text: 700, ad: 40, brought: 900, texts: 2000, ads: 60, lines: 500 };
 /** The work that brings a business from the OpenAdStudio of their computer (bring.mjs): it goes to a folder of its own (`job.into`) and not to the one that is open. */
 const BRING = 'bring-business';
 /** A business that comes brings ads and films with it, so it is for whoever all of it is of, and never for who they let in. */
@@ -50,10 +50,10 @@ const NOT_THEIRS = 'Only whoever these ads are of can bring a business here.';
 /** This ticket is good for nothing any more; the message says why, to the agent. */
 export class Over extends Error {}
 
-const STILL_THERE = 'What was made for it is still in their folder, on their computer: begin it again and go on from it.';
+const STILL_THERE = 'What was made for it is still where it was made: begin it again and go on from it.';
 const OVER = {
   page: 'They stopped this on the dashboard, and nothing of it was kept.',
-  agent: 'This was stopped from Claude Code or Codex, and nothing of it was kept.',
+  agent: 'This was stopped by an agent of theirs, and nothing of it was kept.',
   silent: `Nobody was heard of for half an hour, so this was given up. ${STILL_THERE}`,
   late: `Its six hours are over, so this was given up. ${STILL_THERE}`,
   failed: 'This was given up: it could not be done.',
@@ -150,14 +150,18 @@ const engineOf = (name) => (/codex|chatgpt|openai/i.test(name ?? '') ? 'codex' :
 /**
  * Begins a piece of work for the agent that asked: `{ run, ticket }`. `asked`: what the person asked for on the page, with
  * their words and choices, which is not waiting any more from then on. The ticket is told this once and never kept. `by` is
- * the id of that agent, and `who` the guest it works for, if any.
+ * the id of that agent, and `who` the guest it works for, if any. `alone`: OpenAdStudio does it by itself, in its workshop
+ * (routes.mjs finishByItself).
  */
-export async function beginJob({ task: taskId = null, options = {}, agent = null, by = null, who = null, asked = false, onStart = null }) {
+export async function beginJob({ task: taskId = null, options = {}, agent = null, by = null, who = null, asked = false, alone = false, onStart = null }) {
   if (!isIn({ who, by })) throw new UserError(OUT);
   const ws = currentWorkspace();
   const request = asked ? readRequest(ws) : null;
   if (!request && begunBefore({ task: taskId, options, agent, who, asked })) return goOn(jobNow(), agent, by);
   const open = request ? null : jobNow();
+  // Nobody has to do it: whoever asked for it only waits.
+  if (open?.alone && taskId === open.task) return { run: getRun(open.run).run };
+  if (open?.alone) throw new UserError(`OpenAdStudio is cutting what is filmed by itself, which takes a few minutes. Call wait {"run":"${open.run}"}, and then this again.`);
   if (open) {
     const { title } = taskOf(open.task);
     const minutes = Math.round((Date.now() - Date.parse(open.begun_at)) / 60_000);
@@ -178,18 +182,19 @@ export async function beginJob({ task: taskId = null, options = {}, agent = null
   online(id, given, ws);
   const task = taskOf(id);
   const ticket = newTicket();
-  const engine = engineOf(agent);
+  const engine = alone ? 'openads' : engineOf(agent);
   let job = null;
   const run = await startOutside({
     task: id,
     options: given,
     engine,
     agent,
+    alone,
     onStart,
     undo,
     prepare: async (runId) => {
       const held = (await task.cloud.before?.(given)) ?? {};
-      job = { run: runId, ...(who ? { who } : {}), task: id, business: ws, options: id === 'finish-creatives' ? held : given, given, ticket: sha(ticket), ...(by ? { by: { [sha(ticket)]: by } } : {}), begun_at: now(), heard_at: now(), ends_at: new Date(Date.now() + LIMITS.ticket).toISOString(), engine, held, wrote: [], refused: 0, request, ended: null };
+      job = { run: runId, ...(who ? { who } : {}), ...(alone ? { alone: true } : {}), task: id, business: ws, options: id === 'finish-creatives' ? held : given, given, ticket: sha(ticket), ...(by ? { by: { [sha(ticket)]: by } } : {}), begun_at: now(), heard_at: now(), ends_at: new Date(Date.now() + LIMITS.ticket).toISOString(), engine, held, wrote: [], refused: 0, request, ended: null };
       try {
         saveJob(job);
       } catch (error) {
@@ -269,9 +274,16 @@ function watchOver(job) {
     // Something of theirs is being read right now: they are heard of when that is over.
     if (job.sending || Date.now() < Math.min(Math.max(Date.parse(job.heard_at) + LIMITS.silent, job.least ?? 0), endsAt)) return watchOver(job);
     const how = Date.now() >= endsAt ? 'late' : 'silent';
-    endJob(job, { status: 'failed', error: how === 'late' ? 'This took longer than six hours and was stopped.' : 'Your agent stopped answering.' }, { how, back: true });
+    endJob(job, { status: 'failed', error: how === 'late' ? 'This took longer than six hours and was stopped.' : job.alone ? UNDONE : 'Your agent stopped answering.' }, { how, back: true });
   }, Math.max(1000, Math.min(silentAt, endsAt) - Date.now()));
   job.timer.unref();
+}
+
+const UNDONE = 'What cuts the videos stopped halfway.';
+/** What OpenAdStudio was doing by itself could not be done: nothing waits for it any more, and it is tried again later (routes.mjs). */
+export function giveUp() {
+  const job = jobNow();
+  if (job?.alone && !job.sending) endJob(job, { status: 'failed', error: UNDONE }, { how: 'failed' });
 }
 
 /** Every call with its ticket is a sign of life. It is written down now and then, for whoever comes after a restart. */
@@ -294,6 +306,16 @@ export function jobOf(ticket, { again = false } = {}) {
   if (job.who && job.task === BRING) throw new Over(NOT_THEIRS);
   heard(job);
   return job;
+}
+
+/** Whether a ticket was given here, for work that goes on or that ended not long ago: what came of that can still be looked at. */
+export function wasGiven(ticket) {
+  try {
+    return Boolean(jobOf(ticket, { again: true }));
+  } catch (error) {
+    if (error instanceof Over) return false;
+    throw error;
+  }
 }
 
 /** What is told of the job the person's agent is on now, for the page and the agent's status: null with none. */
@@ -405,13 +427,21 @@ async function byAddress(dir, file) {
   return { path: relative(dir, file).split(sep).join('/'), sha256: there.sha256 ?? (await hashOf(file)), bytes: there.bytes, url: await linkTo(file, { seconds: LINK_SECONDS }) };
 }
 
-/** The pictures and videos a task looks at, by their place: the logo always, the ad of theirs that works best for a new plan and an opinion, the videos for an opinion. */
+/**
+ * The pictures and videos a task looks at, by their place: the logo always, the ad of theirs that works best for a new plan
+ * and an opinion, the videos for an opinion, and for a film that is cut again, the video there is of that very film.
+ */
 function looksAt(job, dir) {
   const files = listFootage(job.business).filter((file) => file.kind === 'image').map((file) => join(footageDir(job.business), file.name));
   if (['plan-creatives', 'judge-creatives'].includes(job.task)) files.push(bestOfOurs(job.business)?.file);
   if (job.task === 'judge-creatives') {
     const out = leftOut(studio.readPlan(job.business)?.plan);
     for (const video of studio.madeVideos(job.business)) if (video.current && !out.has(video.hook)) files.push(join(dir, 'creative', 'out', `${video.hook}.mp4`));
+  }
+  if (job.task === 'finish-creatives' && !job.alone) {
+    const plan = studio.readPlan(job.business)?.plan;
+    const base = (hook) => join(dir, 'creative', 'out', hook.id);
+    for (const hook of plan?.hooks ?? []) if (job.options.hooks.includes(hook.id) && readJson(`${base(hook)}.json`)?.take === takeKey(plan, hook)) files.push(`${base(hook)}.mp4`);
   }
   return [...new Set(files.filter(Boolean))];
 }
@@ -879,7 +909,7 @@ async function takeDrawn(job, dir, given, sent) {
   for (const [id, one] of byScene('creative/draft', ids, given, sent)) if (one.record) await tryTo(() => studio.acceptDraft(ws, id, one), notes, `The free draft of ${id} was left out`);
   if (job.task !== 'finish-creatives') return { notes, wrong };
   // What was heard in a film is part of what its finished video is told by, so it goes first.
-  for (const [path, { value }] of given) if (path.startsWith('creative/assets/')) keepHeard(join(dir, path), value.heard);
+  for (const [path, { value }] of given) if (path.startsWith('creative/assets/')) keepHeard(join(dir, path), value);
   for (const [id, one] of byScene('creative/out', ids, given, sent)) {
     if (!one.record) continue;
     // The video of another scene may be the one they said yes to.
@@ -895,15 +925,15 @@ async function takeDrawn(job, dir, given, sent) {
   return { notes, wrong };
 }
 
-/** The words the listener on their computer wrote down in a film, kept with the record of that film: nothing else of the record is theirs to write. */
-function keepHeard(file, words) {
-  const record = readJson(file);
-  if (!record || !Array.isArray(words)) return;
-  const heardWords = words
+/** The words the listener on their computer wrote down in a film, and how it was listened to (theirs.mjs EAR), kept with the record of that film: nothing else of the record is theirs to write. */
+function keepHeard(file, { heard, ear }) {
+  const { ear: _, ...record } = readJson(file) ?? {};
+  if (!Object.keys(record).length || !Array.isArray(heard)) return;
+  const heardWords = heard
     .slice(0, 600)
     .map((word) => ({ text: String(word?.text ?? '').slice(0, 60), from: Number(word?.from), to: Number(word?.to) }))
     .filter((word) => word.text && Number.isFinite(word.from) && Number.isFinite(word.to));
-  writeJson(file, { ...record, heard: heardWords });
+  writeJson(file, { ...record, heard: heardWords, ...(Number.isInteger(ear) && ear > 0 && ear < 100 ? { ear } : {}) });
 }
 
 /** What a finish was for and did not come. */
@@ -923,7 +953,7 @@ function unmade(job) {
  * helper. Of a change, that is what did not stay whatever the agent answered, and what it costs to make now.
  */
 function endOf(job, left) {
-  if (left) return [left.hooks.length || left.draw.length ? `Not done: ${listed([...left.hooks, ...left.draw])}.` : null, 'Call status of openadstudio-web for what comes next.'].filter(Boolean).join(' ');
+  if (left) return left.hooks.length || left.draw.length ? `Not done: ${listed([...left.hooks, ...left.draw])}.` : '';
   if (job.task !== 'revise-creatives') return '';
   const answer = readChat(job.business).messages.findLast((message) => message.from === 'claude' && message.run === job.run);
   return heldBack(answer, { plan: studio.readPlan(job.business)?.plan }, 'your reply').filter(Boolean).join(' ');

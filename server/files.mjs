@@ -20,7 +20,7 @@ import { BlockList, isIP } from 'node:net';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
-import { cloud, ensureDir, home, readJson, writeJson } from './config.mjs';
+import { cloud, ensureDir, home, onServer, readJson, writeJson } from './config.mjs';
 import { copyOver, discard, moveFile, removeAll } from './held.mjs';
 import { SECURITY_HEADERS } from './security.mjs';
 import { StorageError, storage } from './storage.mjs';
@@ -360,7 +360,7 @@ function standsFor(groups) {
 
 /** Whether an IP address is of this computer, of a private network or of no place on the internet. What is no address is, too. */
 export function privateIp(ip) {
-  if (isIP(ip) === 4) return PRIVATE.check(ip) || (Boolean(cloud()) && SET_ASIDE.check(ip));
+  if (isIP(ip) === 4) return PRIVATE.check(ip) || (onServer() && SET_ASIDE.check(ip));
   // One that belongs to a single network card ("fe80::1%en0") has no numbers to read, and is not of the internet either.
   const groups = isIP(ip) === 6 ? quietly(() => groupsOf(ip)) : null;
   if (!groups) return true;

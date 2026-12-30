@@ -3,7 +3,7 @@
 // that it is in the rail. It says nothing that is not so for everybody: prices as the guide has them (docs/guide.md),
 // and two ads of our own with the numbers they had on 23 December 2026.
 
-import { agentName, agents, cloud, go, h, hasBrain, nextAction, render, state } from '../core.js';
+import { agentName, agents, cloud, drawsItself, go, h, hasBrain, nextAction, render, state } from '../core.js';
 import { button, tag } from '../parts.js';
 
 // ------------------------------------------------------------- the first visit
@@ -44,7 +44,7 @@ function goOn() {
 /** The button says what comes next, not only that something does. */
 function onLabel() {
   const next = nextAction();
-  if (next.needs === 'agent') return 'Connect your agent';
+  if (next.needs === 'agent') return drawsItself() ? 'Connect your AI' : 'Connect your agent';
   if (next.form === 'website') return 'Add your website';
   return next.needs === 'engine' ? 'Set it up' : 'Go on';
 }
@@ -104,7 +104,7 @@ function theSteps() {
   return [
     { picture: research(), title: 'Give it your website', text: 'It reads what you sell, finds your competitors and studies the ads that work for them.', price: 'On the plan you already have' },
     { picture: sketch, title: 'Watch your ad as a sketch', text: 'It writes three scenes and plays each one in 3D, with voices and captions. Ask for changes as often as you like.', price: 'Free' },
-    { picture: [film, tag('AI-generated')], title: 'Say yes, and it is filmed', text: 'The same scene, with people who look and sound real. You see what it costs before it starts.', price: 'About $1.50 to $3 each, paid to fal' },
+    { picture: [film, tag('AI-generated')], title: 'Say yes, and it is filmed', text: `The same scene, with people who look and sound real. ${cloud() && !drawsItself() ? 'Then your AI edits it into the ad. ' : ''}You see what it costs before it starts.`, price: 'About $1.50 to $3 each, paid to fal' },
     { picture: verdict(), title: 'Launch it, keep the best', text: 'On TikTok, X or Pinterest. It tells you which ad to keep and which one to turn off.', price: 'The budget you say yes to' },
   ].map(({ picture, title, text, price }, index) =>
     h('li', { class: 'how-step' }, h('div', { class: 'how-picture', 'aria-hidden': 'true' }, picture), h('h2', null, h('span', { class: 'how-n' }, String(index + 1)), title), h('p', null, text), h('p', { class: 'how-price' }, price))
@@ -120,14 +120,15 @@ function needs() {
   const { upload_post: up, fal, engine } = state.data.connections;
   const who = cloud() ? agents()[0]?.name : { claude: 'Claude Code', codex: 'Codex' }[engine];
   return [
-    { name: who ?? 'Claude Code or Codex', what: 'Does the work, on the plan you already have.', there: hasBrain(), when: 'Now' },
+    { name: who ?? (cloud() ? 'Your AI' : 'Claude Code or Codex'), what: 'Does the work, on the plan you already have.', there: hasBrain(), when: 'Now' },
     { name: 'fal', what: 'Films your ads. You pay it for what you film.', there: fal.connected, when: 'When you film' },
     { name: 'Upload-Post', what: 'Puts your ads on TikTok, X and Pinterest.', there: up.connected, when: 'When you launch' },
   ].map(({ name, what, there, when }) => h('li', null, h('strong', null, name), h('span', { class: 'how-what' }, what), h('span', { class: there ? 'how-there' : 'how-when' }, there ? '✓ Connected' : when)));
 }
 
 export function how() {
-  const who = agents().length ? agentName() : 'Claude Code or Codex';
+  const any = drawsItself();
+  const who = agents().length ? agentName() : cloud() ? 'your AI' : 'Claude Code or Codex';
   return h(
     'div',
     { class: 'page how' },
@@ -135,7 +136,7 @@ export function how() {
       'header',
       { class: 'how-head' },
       h('h1', null, 'From your website to your first ad, in four steps'),
-      h('p', { class: 'body-lg' }, 'Your own Claude Code or Codex does the work. You watch, ask for changes and say yes.'),
+      h('p', { class: 'body-lg' }, `${any ? 'Your own AI does the work: Claude, ChatGPT, Codex, Grok or another one.' : cloud() ? 'Your own AI does the work, on your computer: Claude Code, Codex, Cursor or another one.' : 'Your own Claude Code or Codex does the work.'} You watch, ask for changes and say yes.`),
       h('div', { class: 'actions' }, button(onLabel(), goOn, { tone: 'primary', 'data-key': 'how-on' }), h('p', { class: 'how-promise' }, 'Nothing is filmed, published or spent until you say yes to the amount.'))
     ),
     h('ol', { class: 'how-steps' }, theSteps()),

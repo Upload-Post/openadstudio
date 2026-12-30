@@ -8,8 +8,9 @@ import { home } from '../config.mjs';
 import { noteOpen } from '../files.mjs';
 import { createApp, leave } from '../index.mjs';
 import { announcePanel, claimPanel, leavePanel } from '../instance.mjs';
+import { whenRunEnds } from '../runs.mjs';
 import { putOlderPlansAway, sweepHalfway } from './bring.mjs';
-import { anyAdsOn, emailNow, wakeAt } from './routes.mjs';
+import { anyAdsOn, emailNow, tellsTheServer, wakeAt } from './routes.mjs';
 
 /** The longest it takes to leave: the server that started it waits a little more, and whoever runs that one, 30 seconds. */
 const LEAVE_MS = 20_000;
@@ -57,6 +58,13 @@ await new Promise((resolve, reject) => server.once('error', reject).listen(socke
 chmodSync(socket, 0o600);
 announcePanel({ socket, token });
 process.send?.({ ready: true });
+// What is due at once is done at once, and not at the next look of the clock: a film that has just come, or something they asked for on the page.
+function tellDue() {
+  const at = leaving ? null : wakeAt();
+  if (at && Date.parse(at) <= Date.now() && process.connected) process.send({ wake_at: at });
+}
+tellsTheServer(tellDue);
+whenRunEnds(tellDue);
 sweepHalfway().catch((error) => console.error(error));
 // Nobody waits for this one: when Upload-Post does not say it now, it is asked again at another start.
 emailNow().then((said) => said && process.connected && process.send(said)).catch((error) => console.error(error));

@@ -1106,10 +1106,16 @@ input.big {
 }
 
 /* One fact a line, as in the terminal. The text of a public post is there whole, and its answer stays in sight. */
-.askbar-text > span:last-child {
+.askbar-text > span:not(.askbar-by) {
   max-height: 40vh;
   overflow-y: auto;
   white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+/* Why the agent that runs the ads asks for it: its words, apart from ours. */
+.ask-why {
+  margin-top: 4px;
   overflow-wrap: anywhere;
 }
 
@@ -7833,6 +7839,121 @@ input.cell-input.counted::placeholder {
   gap: 10px;
 }
 
+/* The agent runs the ads by itself: the amounts it was given, what is gone of them, and its notebook below the ads. */
+.agency-money {
+  display: grid;
+  gap: 6px;
+  max-width: 560px;
+}
+
+.agency-spent {
+  color: var(--ink-2);
+}
+
+.agency-spent strong {
+  font: 700 26px/1.1 var(--display);
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.agency-said {
+  display: grid;
+  gap: 4px;
+  max-width: 76ch;
+  margin-top: 6px;
+}
+
+.agency-line {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+
+.agency-form {
+  display: grid;
+  gap: 18px;
+  margin-top: 10px;
+}
+
+.agency-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 18px 28px;
+}
+
+.agency-field {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.agency-field .fine {
+  font-weight: 400;
+}
+
+.agency-field .wants-money input {
+  width: 120px;
+}
+
+.agency-show {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.agency-notes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 30px 40px;
+  margin-top: 36px;
+}
+
+.agency-did {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  grid-column: 1 / -1;
+}
+
+.agency-did ol {
+  display: grid;
+}
+
+.agency-did li {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  gap: 2px 20px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.agency-when {
+  font-size: 13.5px;
+  color: var(--dim);
+}
+
+.agency-why {
+  grid-column: 2;
+  max-width: 76ch;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.agency-did li.is-hand strong {
+  font-weight: 500;
+}
+
+@media (max-width: 720px) {
+  .agency-did li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .agency-why {
+    grid-column: 1;
+  }
+}
+
 /* A smaller window: the same columns, closer together. */
 @media (max-width: 1200px) {
   .imp-ads {
@@ -10871,6 +10992,41 @@ ul.lab-list {
 
 .link-agent .tabs {
   margin-top: 8px;
+}
+
+/* Which AI they use: one of many, all of them in sight. */
+.ais {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ais button {
+  padding: 7px 14px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.ais button:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.ais button[aria-pressed='true'] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--surface);
+}
+
+.alarm-where {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px 16px;
+  max-width: 640px;
 }
 
 .link-lines {

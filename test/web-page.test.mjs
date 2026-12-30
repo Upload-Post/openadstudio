@@ -44,10 +44,10 @@ const menu = () => page.words('.rail');
 
 // ---------------------------------------------------------------- 1. the way in
 
-test('who has just arrived is asked one thing: to connect their agent, with its exact lines', async () => {
+test('who has just arrived is asked one thing: which AI they use, and has its exact lines', async () => {
   await open('arrived');
-  assert.match(page.words('.page'), /^First \| Connect your agent \| Claude Code or Codex does the work, on the plan you already have\. Paste these lines in your terminal\./);
-  assert.equal(document.title, 'Next: Connect your agent · OpenAdStudio');
+  assert.match(page.words('.page'), /^First \| Which AI do you use\? \| It does the work on your computer, on the plan you already have\. Paste these lines in your terminal\./);
+  assert.equal(document.title, 'Next: Which AI do you use? · OpenAdStudio');
   assert.deepEqual(page.all('.link-text code').map((one) => one.textContent), [
     'claude mcp add --transport http --scope user openadstudio-web https://openadstudio.example.com/mcp',
     'claude mcp add --scope user openadstudio-helper -e OPENADSTUDIO_URL=https://openadstudio.example.com -- npx -y @upload-post/openadstudio helper',
@@ -88,7 +88,7 @@ test('an agent that does not come after its lines were copied: the page says wha
   // The page draws itself again by then, as nothing else on it changes.
   state.forms.copied_at -= 3 * 60_000;
   core.render();
-  assert.match(page.words('.lack'), /^Nothing yet\? Does your terminal say that openadstudio-web already exists\?.*paste the three again\. \| claude mcp remove --scope user openadstudio-web/);
+  assert.match(page.words('.lack'), /^Nothing yet\? Does your terminal say that openadstudio-web already exists\?.*paste them again\. \| claude mcp remove --scope user openadstudio-web/);
   await page.press('Copy', page.one('.lack'));
   assert.equal(page.copied, 'claude mcp remove --scope user openadstudio-web');
   // Codex takes the new one in place of the old, and signs in as it adds it: what fails there is the browser.
@@ -117,6 +117,35 @@ test('the lines carry the address, the same as the agent is told them', async ()
     }
   }
   assert.ok(page.words().includes(`openadstudio-helper -e OPENADSTUDIO_URL=${url} -- npx -y @upload-post/openadstudio helper`));
+});
+
+test('the others that are on a computer have their steps too: where they work, and the helper that draws and brings the films', async () => {
+  await open('arrived');
+  const lines = () => page.all('.link-text code').map((one) => one.textContent);
+  // The ones that live in a browser have no computer to draw and to cut on.
+  assert.deepEqual(page.all('.ais button').map((one) => one.textContent), ['Claude Code', 'Codex', 'Gemini CLI', 'Muse Code', 'Cursor', 'OpenClaw', 'Hermes']);
+  const door = `${URL_ONLINE}/mcp`;
+  const helper = `{"command":"npx","args":["-y","@upload-post/openadstudio","helper"],"env":{"OPENADSTUDIO_URL":"${URL_ONLINE}"}}`;
+  const all = {
+    'Gemini CLI': [`gemini mcp add --transport http --scope user openadstudio-web ${door}`, `gemini mcp add --scope user -e OPENADSTUDIO_URL=${URL_ONLINE} openadstudio-helper npx -- -y @upload-post/openadstudio helper`, '/mcp auth openadstudio-web'],
+    'Muse Code': [`{"schema_version":1,"mcp_servers":{"openadstudio-web":{"transport":"streamable_http","url":"${door}"},"openadstudio-helper":{"transport":"stdio",${helper.slice(1)}}}`, 'muse mcp login openadstudio-web'],
+    Cursor: [`{"mcpServers":{"openadstudio-web":{"url":"${door}"},"openadstudio-helper":${helper}}}`],
+    OpenClaw: [`openclaw mcp set openadstudio-web '{"url":"${door}","transport":"streamable-http","auth":"oauth"}'`, `openclaw mcp set openadstudio-helper '${helper}'`, 'openclaw mcp login openadstudio-web'],
+    Hermes: [`hermes mcp add openadstudio-web --url ${door} --auth oauth`, `hermes mcp add openadstudio-helper --env OPENADSTUDIO_URL=${URL_ONLINE} --command npx --args -y @upload-post/openadstudio helper`, 'hermes mcp login openadstudio-web'],
+  };
+  for (const [name, own] of Object.entries(all)) {
+    await page.press(name);
+    assert.deepEqual(lines(), own, name);
+    for (const line of own) if (line.startsWith('{')) JSON.parse(line);
+    assert.match(page.words('.link-phone'), new RegExp(`computer where you use ${name}`));
+    // Not all of them are for a terminal: each step has its own Copy, and there is none for all at once.
+    assert.equal(page.find('Copy the three lines'), null);
+    assert.doesNotMatch(page.words('.page'), /in your terminal/);
+  }
+  server.state.cloud.agents = [{ ...AGENT, name: 'Hermes', last: ago(0) }];
+  await page.look();
+  assert.match(page.words('.page'), /^Done \| Hermes is connected/);
+  assert.equal(page.all('.link-line').length, page.all('.is-done').length);
 });
 
 test('the ticks fill in by themselves when the agent and its helper are heard of, and the page goes on when it is told to', async () => {
@@ -271,7 +300,7 @@ test('while the agent works its lines and Stop are there, and one that went quie
     working(agentRun('make-creatives', { engine: 'openads', agent: undefined, started_at: ago(9) }))(data);
     data.creative.production = { status: 'running', hooks: ['quiet-phone'], approved_usd: 3.1, estimate_usd: 2.4, spent_usd: 0 };
   });
-  assert.match(page.words('.guide'), /“The quiet phone” is being filmed\..*Then I finish it on your computer\./);
+  assert.match(page.words('.guide'), /“The quiet phone” is being filmed\..*Then I edit it on your computer\./);
   assert.doesNotMatch(page.words(), /Nothing heard/);
 });
 
@@ -280,10 +309,10 @@ test('with no agent connected a request has nobody to go to: the way to connect 
     data.cloud.agents = [];
     data.requests = [waits('plan-creatives')];
   });
-  assert.match(page.words('.page'), /Connect your agent/);
+  assert.match(page.words('.page'), /Which AI do you use\?/);
   // On Create too, once: there is nobody to say the sentence to, and what was asked can still be taken back.
   await page.go('create');
-  assert.match(page.words('main'), /Connect Claude Code or Codex\. \| Connect it \| .*This waits for your agent\. \| I will write your scenes and sketch them\. \| Take it back/);
+  assert.match(page.words('main'), /Connect your AI\. \| Connect it \| .*This waits for your agent\. \| I will write your scenes and sketch them\. \| Take it back/);
   assert.equal(page.all('.tell').length, 0);
   assert.equal(page.one('.chat-input'), null);
 });
@@ -314,13 +343,13 @@ test('filming is paid from this page with its amount, one scene at a time, and o
 
 test('a scene that is filmed waits for the agent: the sentence, and nothing that would pay for it again', async () => {
   await open('filmed', 'create');
-  assert.match(page.words('.guide'), /“The quiet phone” is filmed\. \| I finish it on your computer, for free\. Tell me in Claude Code:/);
+  assert.match(page.words('.guide'), /“The quiet phone” is filmed\. \| I edit it on your computer, for free\. Tell me in Claude Code:/);
   assert.ok(tells());
-  assert.match(page.words('.vcard'), /To finish/);
+  assert.match(page.words('.vcard'), /To edit/);
   assert.equal(page.find('Film', page.one('.guide')), null, 'another one is filmed only when it is ticked');
   assert.match(page.words('.film-what'), /^The others are free sketches/);
   await page.go('home');
-  assert.match(page.words('.next-card'), /“The quiet phone” is filmed \| Claude Code finishes it on your computer, for free\. Tell it:/);
+  assert.match(page.words('.next-card'), /“The quiet phone” is filmed \| Claude Code edits it on your computer, for free\. Tell it:/);
   // The others are ticked by hand, with their price beside it.
   await page.go('create');
   const tick = page.all('.vcard-tick input')[0];
@@ -536,7 +565,7 @@ test('the account: who is signed in and out of it, the agents and their way out,
   await open('fal', 'connections');
   await page.press('Disconnect');
   assert.deepEqual(asked(), ['DELETE /oauth/agents/a1']);
-  assert.match(page.words('main'), /Your agent \| Needed first/);
+  assert.match(page.words('main'), /Your AI \| Needed first/);
   await page.press('Sign out');
   assert.deepEqual([asked().at(-1), page.gone], ['POST /auth/sign-out', ['/']]);
 });

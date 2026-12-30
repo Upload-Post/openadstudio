@@ -1,9 +1,14 @@
-// Connecting an agent (docs/web.md): in the web version whoever does the work is the Claude Code or the Codex of the
-// person, on their own computer. Here are the lines to paste, each with what it is for and a tick that fills in by
-// itself, and what the helper found missing on that computer, with the command that puts it right.
+// Connecting an agent (docs/web.md): in the web version whoever does the work is the AI of the person.
+//
+// Where OpenAdStudio draws and cuts the videos itself, any of them will do and signing it in is all there is: which one
+// they use, and its steps (programs.js). Where it does not, it has to be one on their own computer, which draws the scenes
+// with the helper and cuts the films itself: Claude Code, Codex or another of the ones that take a program there. The lines
+// of the first two are here, each with what it is for and a tick that fills in by itself. And so is what the helper found
+// missing on that computer, with the command that puts it right.
 
-import { agentName, agents, cloud, copyText, fmtDay, h, plural, render, requested, state } from '../core.js';
-import { button, doneRows, tabBar } from '../parts.js';
+import { act, agentName, agents, api, cloud, copyText, drawsItself, fmtDay, h, link, plural, render, requested, state } from '../core.js';
+import { button, doneRows } from '../parts.js';
+import { PROGRAMS, programOf } from '../programs.js';
 
 // The address the helper talks to when nobody tells it another one: none yet (server/config.mjs HOSTED).
 const HOME = null;
@@ -12,14 +17,16 @@ const HELPER = 'npx -y @upload-post/openadstudio helper';
 // on a slow line, what npm leaves half done keeps it from ever starting (server/mcp.mjs addHelper says it to the agent).
 const BRING = 'npx -y @upload-post/openadstudio --version';
 
-export const KINDS = [
-  ['claude', 'Claude Code'],
-  ['codex', 'Codex'],
-];
-const nameOf = (kind) => KINDS.find(([id]) => id === kind)[1];
-const isKind = (kind) => (agent) => new RegExp(kind, 'i').test(agent.name);
-/** The one whose lines are on screen: the one chosen, else the one already connected. */
-const kindNow = () => state.forms.agent_kind ?? KINDS.map(([id]) => id).find((kind) => agents().some(isKind(kind))) ?? 'claude';
+/** The two whose lines each have a tick of their own, by the name they go by in the lines. */
+const TICKED = { 'claude-code': 'claude', codex: 'codex' };
+/** The ones to choose from: any of them where OpenAdStudio draws and cuts by itself, else the ones on a computer. */
+const choices = () => Object.entries(PROGRAMS).filter(([id, { here }]) => drawsItself() || here || TICKED[id]);
+/** The one whose steps are on screen: the one chosen, else the one already connected, else the one most people have. */
+function aiNow() {
+  const ids = choices().map(([id]) => id);
+  return [state.forms.agent_ai, ...agents().map(programOf), drawsItself() ? 'claude' : 'claude-code'].find((id) => ids.includes(id));
+}
+const isThere = (kind) => agents().some((agent) => programOf(agent) === kind);
 
 /**
  * What connects one agent, in the order it is pasted: `{ id, lines, what }`. The one that opens the browser to sign in is
@@ -28,7 +35,7 @@ const kindNow = () => state.forms.agent_kind ?? KINDS.map(([id]) => id).find((ki
  */
 export function linesFor(kind, url = cloud().url) {
   const other = url === HOME ? '' : `OPENADSTUDIO_URL=${url} `;
-  const draws = 'So it can draw and finish your videos on your computer, for free.';
+  const draws = 'So it can draw and edit your videos on your computer, for free.';
   if (kind === 'codex') {
     return [
       { id: 'helper', lines: [BRING, `codex mcp add openadstudio-helper ${other && `--env ${other}`}-- ${HELPER}`], what: draws },
@@ -49,65 +56,132 @@ const command = (line) => h('code', null, line.split(/( )/).map((part) => (part 
 const LATE_MS = 120_000;
 /** What was in the way most likely, and the line that puts it right. Claude Code keeps a server it has by that name, whatever address it goes to; Codex signs in again. */
 const LATE = {
-  claude: ['Does your terminal say that openadstudio-web already exists? It may be of another address. Take it away with this line, and paste the three again.', 'claude mcp remove --scope user openadstudio-web'],
+  'claude-code': ['Does your terminal say that openadstudio-web already exists? It may be of another address. Take it away with this line, and paste them again.', 'claude mcp remove --scope user openadstudio-web'],
   codex: ['Did your browser not open, or did you close it? This line opens it again.', 'codex mcp login openadstudio-web'],
 };
 
-function copyThem(lines) {
+function copyThem(lines, { name, terminal } = { terminal: true }) {
   state.forms.copied_at = Date.now();
   // The page is drawn when something changes, and this comes when nothing does.
   setTimeout(render, LATE_MS + 500)?.unref?.();
-  return copyText(lines.join('\n'), `Copied. Paste ${lines.length > 1 ? 'them' : 'it'} in your terminal.`);
+  return copyText(lines.join('\n'), terminal ? `Copied. Paste ${lines.length > 1 ? 'them' : 'it'} in your terminal.` : name === PROGRAMS.other.name ? 'Copied.' : `Copied. Paste it in ${name}.`);
 }
+const isLate = () => Boolean(state.forms.copied_at) && Date.now() - state.forms.copied_at >= LATE_MS;
 
 /** What to look at when the lines were pasted a while ago and nobody came. */
 function late(kind) {
-  if (!state.forms.copied_at || Date.now() - state.forms.copied_at < LATE_MS || agents().some(isKind(kind))) return null;
+  if (!isLate()) return null;
   const [what, line] = LATE[kind];
   return h('div', { class: 'lack' }, h('p', null, h('strong', null, 'Nothing yet? '), what), h('span', { class: 'cmd' }, command(line), h('button', { class: 'link-btn', type: 'button', onclick: () => copyText(line) }, 'Copy')));
 }
 
 /** Whether what a line is for has been seen to work. The helper is heard of only when it first does something. */
-const seen = (id, kind) => (id === 'helper' ? Boolean(cloud().helper) : agents().some(isKind(kind)));
+const seen = (id, kind) => (id === 'helper' ? Boolean(cloud().helper) : isThere(kind));
 
-/** The lines of the agent on screen, one under another, with the choice of agent above them. */
-export function agentLines() {
-  const kind = kindNow();
-  const pick = (id) => {
-    state.forms.agent_kind = id;
+// ------------------------------------------------------------- any of them
+
+/** A key, for one that cannot open a browser to sign in. It is shown this once: what is kept of it opens nothing. */
+const makeKey = (name) =>
+  act('agent:key', async () => {
+    const { key, id, agents: all } = await api('POST', '/oauth/agents', { name });
+    state.data.cloud.agents = all;
+    state.forms.agent_key = { key, id };
+  });
+
+function keyOf({ name }) {
+  const made = state.forms.agent_key;
+  // Once it has come in with it there is nothing left to copy.
+  if (made && !agents().some((agent) => agent.id === made.id)) {
+    return h(
+      'div',
+      { class: 'lack' },
+      h('p', null, h('strong', null, 'Its key. '), 'Copy it now: it is not shown again. Whoever has it works on your ads as your agent does, so keep it as a password.'),
+      h('span', { class: 'cmd' }, command(made.key), h('button', { class: 'link-btn', type: 'button', onclick: () => copyText(made.key) }, 'Copy')),
+      h('p', { class: 'fine' }, 'It goes in a header of its own: “Authorization: Bearer”, a space, and the key.')
+    );
+  }
+  return h('p', { class: 'fine' }, 'Does it ask for a key instead of signing in? ', h('button', { class: 'link-btn', type: 'button', disabled: state.busy.has('agent:key'), 'data-key': 'agent-key', onclick: () => makeKey(name) }, 'Make one'));
+}
+
+/** Things to do in order, some on a page of `ai`, some with a line to paste in it. */
+export const stepList = (steps, ai, { done = false } = {}) =>
+  h(
+    'ol',
+    { class: 'link-lines' },
+    steps.map(({ text, at, copy }, index) => {
+      const lines = (copy ?? []).map(command);
+      const take = copy ? { label: 'Copy', run: () => copyThem(copy, ai), said: `Copy: ${copy.join(', then ')}` } : null;
+      return h(
+        'li',
+        { class: `link-line ${done ? 'is-done' : ''}` },
+        h('span', { class: 'link-tick', 'aria-hidden': 'true' }, done ? '✓' : String(index + 1)),
+        // One with a page to open and a line to paste has its Copy beside the line: the button is the page's.
+        h('div', { class: 'link-text' }, h('p', null, text), lines, at && take ? h('button', { class: 'link-btn', type: 'button', onclick: take.run, 'aria-label': take.said }, take.label) : null),
+        at ? link(at[1], at[0], 'btn sm') : take ? button(take.label, take.run, { tone: 'sm', 'aria-label': take.said }) : null
+      );
+    })
+  );
+
+/** Which AI they use, and what connects that one, step by step. */
+function aiSteps() {
+  const kind = aiNow();
+  const ai = PROGRAMS[kind];
+  const connected = isThere(kind);
+  const ticked = !drawsItself() && TICKED[kind];
+  const pick = (id) => () => {
+    state.forms.agent_ai = id;
     render();
   };
-  const connected = agents().some(isKind(kind));
   return h(
     'div',
     { class: 'link-agent' },
-    tabBar(KINDS, kind, pick),
-    h(
-      'ol',
-      { class: 'link-lines' },
-      linesFor(kind).map(({ id, lines, what }) => {
-        const done = seen(id, kind);
-        return h(
-          'li',
-          { class: `link-line ${done ? 'is-done' : ''}` },
-          h('span', { class: 'link-tick', role: 'img', 'aria-label': done ? 'Done' : 'Not yet' }, done ? '✓' : ''),
-          h(
-            'div',
-            { class: 'link-text' },
-            // The helper says nothing until it works, so an empty tick beside the others would look like something went wrong.
-            h('p', null, what, id === 'helper' && connected && !done ? h('span', { class: 'dim' }, ' Its tick comes with its first piece of work.') : null),
-            lines.map(command)
-          ),
-          button('Copy', () => copyThem(lines), { tone: 'sm', 'aria-label': `Copy: ${lines.join(', then ')}` })
-        );
-      })
-    ),
-    late(kind)
+    h('div', { class: 'ais', role: 'group', 'aria-label': 'Which AI do you use?' }, choices().map(([id, { name }]) => h('button', { type: 'button', 'aria-pressed': String(id === kind), 'data-key': `ai-${id}`, onclick: pick(id) }, name))),
+    ticked ? lineList(ticked, kind, connected) : stepList((drawsItself() ? ai.steps : ai.here)(cloud().url), ai, { done: connected }),
+    connected ? null : lateFor(kind),
+    connected || ticked ? null : keyOf(ai)
   );
 }
 
-/** Copies every line of the agent on screen at once: three of them, whichever it is. */
-export const copyLines = (tone = 'primary') => button('Copy the three lines', () => copyThem(linesFor(kindNow()).flatMap(({ lines }) => lines)), { tone, 'data-key': 'copy-lines' });
+/** What may be in the way when they copied its lines a while ago and it has not come. */
+function lateFor(kind) {
+  if (LATE[kind]) return late(kind);
+  if (!isLate()) return null;
+  return h('div', { class: 'lack' }, h('p', null, h('strong', null, 'Nothing yet? '), `Look at ${PROGRAMS[kind].name}: it may be waiting for you to sign in. If it cannot open that page, give it a key.`));
+}
+
+/** How the agent is connected, whichever way this server works. */
+export const agentLines = aiSteps;
+
+// --------------------------------------------- one on their computer
+
+/** The lines of Claude Code or of Codex, one under another, each with a tick for what has been seen to work. */
+const lineList = (lines, kind, connected) =>
+  h(
+    'ol',
+    { class: 'link-lines' },
+    linesFor(lines).map(({ id, lines: own, what }) => {
+      const done = seen(id, kind);
+      return h(
+        'li',
+        { class: `link-line ${done ? 'is-done' : ''}` },
+        h('span', { class: 'link-tick', role: 'img', 'aria-label': done ? 'Done' : 'Not yet' }, done ? '✓' : ''),
+        h(
+          'div',
+          { class: 'link-text' },
+          // The helper says nothing until it works, so an empty tick beside the others would look like something went wrong.
+          h('p', null, what, id === 'helper' && connected && !done ? h('span', { class: 'dim' }, ' Its tick comes with its first piece of work.') : null),
+          own.map(command)
+        ),
+        button('Copy', () => copyThem(own), { tone: 'sm', 'aria-label': `Copy: ${own.join(', then ')}` })
+      );
+    })
+  );
+
+/** Copies every line of the agent on screen at once: three of them, for Claude Code and for Codex. Nothing where each step is done by itself. */
+export function copyLines(tone = 'primary') {
+  const lines = !drawsItself() && TICKED[aiNow()];
+  return lines ? button('Copy the three lines', () => copyThem(linesFor(lines).flatMap((one) => one.lines)), { tone, 'data-key': 'copy-lines' }) : null;
+}
 
 // ------------------------------------------------------- what the computer lacks
 
@@ -159,6 +233,7 @@ export const lackRow = ({ what, why, ask, line, must }) =>
 
 /** What keeps the agent from drawing or finishing a video there, said where that comes next. Null when nothing does. */
 export function lacksNow() {
+  if (drawsItself()) return null;
   const must = lacks().filter((item) => item.must);
   return must.length ? must.map(lackRow) : null;
 }
@@ -184,10 +259,14 @@ export const waysIn = () => [{ name: 'Upload-Post', fact: cloud().email, view: '
 /** Whether Home is about connecting the agent: there is none, or there is one and the reader has not gone on from its lines. */
 export const linking = (action) => Boolean(cloud()) && !state.data.active_run && (action.needs === 'agent' || Boolean(state.forms.linking && agents().length && !requested()));
 
-/** Home until the agent is there: its lines, and nothing else to do. Once it is, they stay with their ticks until the reader goes on. */
+/** Home until the agent is there: how it is connected, and nothing else to do. Once it is, its steps stay with their ticks until the reader goes on. */
 export function welcome(action) {
   const there = agents().length > 0;
-  const kind = nameOf(kindNow());
+  const itself = drawsItself();
+  const ai = PROGRAMS[aiNow()];
+  const kind = ai === PROGRAMS.other ? 'your agent' : ai.name;
+  // One that lives in a browser or a phone sees it in a new chat, and there is no computer to be at.
+  const onComputer = !itself || ai.terminal;
   const goOn = () => {
     state.forms.linking = false;
     render();
@@ -204,8 +283,8 @@ export function welcome(action) {
         { class: 'next-main' },
         h('p', { class: 'kicker' }, there ? 'Done' : h('span', { class: 'hl' }, action.kicker)),
         h('h1', { class: 'next-title' }, there ? `${agentName()} is connected` : action.title),
-        h('p', { class: 'body-lg next-line' }, there ? 'Start it again now, so that it sees OpenAdStudio.' : `${action.line} Paste these lines in your terminal.`),
-        h('p', { class: 'fine link-phone' }, `Open this page on the computer where you use ${kind}.`),
+        h('p', { class: 'body-lg next-line' }, there ? (onComputer ? 'Start it again now, so that it sees OpenAdStudio.' : 'From now on, open a new chat in it for your ads.') : !itself && TICKED[aiNow()] ? `${action.line} Paste these lines in your terminal.` : action.line),
+        onComputer ? h('p', { class: 'fine link-phone' }, `Open this page on the computer where you use ${kind}.`) : null,
         agentLines(),
         lacksNow(),
         h(

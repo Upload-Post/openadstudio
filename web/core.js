@@ -381,19 +381,32 @@ export function whoPays(line) {
 export async function loadPeople() {
   if (cloud()) state.people = await api('GET', '/auth/people').catch(() => state.people ?? null);
 }
-/** The agents connected to the web version, the one heard of last first. */
-export const agents = () => [...(cloud()?.agents ?? [])].sort((one, other) => seenAt(other) - seenAt(one));
+/** The agents connected to the web version, the one heard of last first. A key that nobody has used yet is no agent. */
+export const agents = () => (cloud()?.agents ?? []).filter((agent) => agent.last).sort((one, other) => seenAt(other) - seenAt(one));
+/** Whether OpenAdStudio draws and finishes the videos itself (server/workshop): nothing is then done on the person's computer, and any agent will do. */
+export const drawsItself = () => Boolean(cloud()?.workshop);
 /** The agent this person works with, by its name: 'Claude Code', 'Codex'. */
 export const agentName = () => agents()[0]?.name ?? 'your agent';
 /** The same, to open a sentence with. */
 export const theAgent = () => `${agentName()[0].toUpperCase()}${agentName().slice(1)}`;
 /** Whether there is somebody to think: an engine on this computer, or in the web version an agent on the person's. */
 export const hasBrain = () => (cloud() ? agents().length > 0 : Boolean(state.data?.connections.engine));
+/**
+ * Whether their agent is called by itself for what waits here, and how that goes: 'called' while it is on its way, 'late'
+ * when it could not be called or did not come. Null when nothing calls it: they tell it themselves.
+ */
+export function calledFor() {
+  const { to, last } = state.data?.alarm ?? {};
+  if (!to || to.door === 'own') return null;
+  return last?.ok === false || last?.late ? 'late' : 'called';
+}
 /** What was asked for on the web and no agent has begun: `{ id, task, title, words, at }`, one a business. Null when there is none. */
 export const requested = () => state.data?.requests?.[0] ?? null;
 /** What the person says to their agent, whatever it is that waits. */
 export const SENTENCE = 'Do what OpenAdStudio is waiting for';
-export const copySentence = () => copyText(SENTENCE, `Copied. Paste it in ${agentName()}.`);
+/** Copies what is to be said to the agent, and says where it goes. */
+export const copyWords = (text) => copyText(text, `Copied. Paste it in ${cloud() ? agentName() : brain()}.`);
+export const copySentence = () => copyWords(SENTENCE);
 
 /** What a business counts while nobody has said another thing: signups, as it always was (docs/conversions.md). */
 const SIGNUPS = { kind: 'signup', one: 'signup', many: 'signups', did: 'signed up', money: false };
@@ -528,7 +541,7 @@ export async function act(key, fn) {
  * What this page needs of its server (server/index.mjs SERVES). The page is read from disk at every load, so after an
  * update it can be newer than an OpenAdStudio that was left running (`tooNew`): it then says to start it again, and no more.
  */
-const NEEDS = 5;
+const NEEDS = 6;
 export const tooNew = () => Boolean(state.data) && !(state.data.serves >= NEEDS);
 
 export async function refresh({ engines = false, quietly = false } = {}) {
@@ -689,7 +702,7 @@ export const TASKS = {
   'judge-creatives': { view: 'create', label: 'Create · second opinion', doing: 'Looking at the videos as a stranger', ready: 'The second opinion is ready.', failed: 'The second opinion did not finish', minutes: 3 },
   'make-creatives': { view: 'create', label: 'Create · videos', doing: 'Making the videos', ready: 'Your videos are ready.', failed: 'Videos not finished', minutes: 4 },
   // Only in the web version: what is filmed there is finished by the agent, on the person's own computer.
-  'finish-creatives': { view: 'create', label: 'Create · finish', doing: 'Finishing your video', ready: 'Your video is ready.', failed: 'The video was not finished', minutes: 2 },
+  'finish-creatives': { view: 'create', label: 'Create · finish', doing: 'Editing your video', ready: 'Your video is ready.', failed: 'The video was not finished', minutes: 10 },
   // The same: a business of the OpenAdStudio on their own computer, sent by the agent there.
   'bring-business': { view: 'business', label: 'Your business · from your computer', doing: 'Bringing your business', ready: 'Your business is here.', failed: 'Your business was not brought', minutes: 5 },
   'launch-ads': { view: 'launch', label: 'Launch', doing: 'Publishing to TikTok', ready: 'Ads ready, paused.', failed: 'Launch stopped halfway', minutes: 5 },
@@ -1140,7 +1153,7 @@ export function keptText(task) {
   if (task === 'finish-creatives') return toFinish().length ? 'What was filmed is kept.' : 'Your scenes are kept.';
   if (task === 'judge-creatives') return 'Your videos are as they were.';
   const earlier = { 'research-business': workspace.business, 'research-competitors': workspace.competitors.length, 'research-ads': workspace.patterns, 'plan-creatives': creative.plan, 'review-results': results.review }[task];
-  if (!earlier) return cloud() ? 'What your agent had written is still on your computer.' : 'Nothing was saved.';
+  if (!earlier) return cloud() && !drawsItself() ? 'What your agent had written is still on your computer.' : 'Nothing was saved.';
   return task === 'research-competitors' ? 'Your choices are kept.' : task === 'plan-creatives' ? 'Your earlier plan is kept.' : 'Your earlier result is kept.';
 }
 
@@ -1442,7 +1455,8 @@ function failedAction(run) {
   };
   // Money and posts are decided on their own page: from anywhere else these two only open it.
   if (run.task === 'make-creatives') return { ...common, button: { label: cloud() ? 'Try again…' : 'Finish the videos…', run: toMake } };
-  // The agent finishes what is filmed whenever it is told: there is nothing to start from here.
+  // The agent finishes what is filmed whenever it is told: there is nothing to start from here, unless OpenAdStudio does it itself.
+  if (run.task === 'finish-creatives' && drawsItself()) return { ...common, button: { label: 'Try again', run: finishIt, busy: 'run:finish-creatives' } };
   if (run.task === 'finish-creatives') return { ...common, say: SENTENCE, button: { label: 'Copy', run: copySentence }, strip: { line: tellIt() } };
   if (run.task === 'launch-ads') return { ...common, button: { label: 'Continue the launch…', run: () => go('launch') } };
   // Its amount is asked again where the video is offered.
@@ -1455,19 +1469,22 @@ function failedAction(run) {
 
 // ---- in the web version whoever does the work is an agent on the person's own computer
 
-/** (3) there: connecting it. The lines to paste are on Home (views/agent.js). */
+/** Has the videos that are filmed finished now, where OpenAdStudio does it itself. */
+export const finishIt = () => startTask('finish-creatives');
+
+/** (3) there: connecting it. How is on Home (views/agent.js). */
 const agentAction = () => ({
   view: 'home',
   n: 0,
   short: 'Your agent',
   tone: 'setup',
   kicker: 'First',
-  title: 'Connect your agent',
-  line: 'Claude Code or Codex does the work, on the plan you already have.',
+  title: 'Which AI do you use?',
+  line: drawsItself() ? 'It does the work, on the plan you already have. There is nothing to install.' : 'It does the work on your computer, on the plan you already have.',
   button: null,
   links: [],
   needs: 'agent',
-  strip: { line: 'Connect Claude Code or Codex.', button: { label: 'Connect it', run: () => go('home') } },
+  strip: { line: 'Connect your AI.', button: { label: 'Connect it', run: () => go('home') } },
 });
 
 // What each thing asked for means, to go after "It will".
@@ -1479,7 +1496,7 @@ const ASKED = {
   'revise-creatives': 'make your change',
   'judge-creatives': 'watch your video as a stranger would',
   'review-results': 'read what your ads did',
-  'finish-creatives': 'finish your video',
+  'finish-creatives': 'edit your video',
   'bring-business': 'bring here the business you have in OpenAdStudio on your computer',
 };
 const shorten = (text, most = 160) => (text.length > most ? `${text.slice(0, most - 1).trimEnd()}…` : text);
@@ -1520,12 +1537,23 @@ export function goesOn({ task }, who = 'it') {
 /** The words that start the agent, in the one line of a strip: they go with every 'Copy' that has no box beside it. */
 const tellIt = () => `Tell ${agentName()}: “${SENTENCE}”.`;
 
+/** The same when the agent is called by itself: there is nothing to do but wait a little. */
+const calledAction = (request) => ({
+  ...nextOn(TASKS[request.task]?.view ?? 'business'),
+  title: `${theAgent()} was called`,
+  line: askedFor(request),
+  button: null,
+  links: [{ label: 'Take it back', run: () => takeBack(request), busy: `request:${request.id}` }, { label: 'Copy what to tell it', run: copySentence }],
+  waiting: 'It takes a minute or two to come. This page goes on by itself.',
+  strip: { line: `${theAgent()} was called for it. It takes a minute or two to come.` },
+});
+
 /** Something was asked for on the web: what to tell the agent, so that it begins. */
-const requestAction = (request) => ({
+const requestAction = (request) => calledFor() === 'called' ? calledAction(request) : ({
   ...nextOn(TASKS[request.task]?.view ?? 'business'),
   kicker: 'Your turn',
   title: `Now tell ${agentName()}`,
-  line: askedFor(request),
+  line: `${calledFor() === 'late' ? 'It was called and has not come. ' : ''}${askedFor(request)}`,
   say: SENTENCE,
   button: { label: 'Copy', run: copySentence },
   links: [{ label: 'Take it back', run: () => takeBack(request), busy: `request:${request.id}` }],
@@ -1534,15 +1562,29 @@ const requestAction = (request) => ({
   strip: { line: tellIt() },
 });
 
-/** A scene is filmed, and its captions, its cards and its cut are the agent's, on the person's computer and for nothing. */
+/** Whether what is filmed was left as it is: they stopped its finish, or it failed. OpenAdStudio tries by itself a few times and no more. */
+export function finishStopped() {
+  const last = state.data.runs[0];
+  return last?.task === 'finish-creatives' && ['failed', 'cancelled'].includes(last.status);
+}
+
+/** What is done to a film to make the ad of it: their agent edits it, on their computer and with its own tools; the workshop finishes it with a program. */
+export const editing = () => (drawsItself() ? { does: 'finish', doing: 'Finishing…', todo: 'To finish' } : { does: 'edit', doing: 'Editing…', todo: 'To edit' });
+
+/** A scene is filmed, and the agent edits it into the ad, on the person's computer and for nothing; or OpenAdStudio finishes it, where it does that itself. */
 function finishWaits(hooks) {
   const it = hooks.length === 1 ? 'it' : 'them';
   const title = `${listNames(hooks.map((hook) => `“${adName(hook.id)}”`))} ${hooks.length === 1 ? 'is' : 'are'} filmed`;
+  if (drawsItself()) {
+    const next = { ...nextOn('create'), title, line: `The captions, the cards and the ending go on ${it} now, for free.` };
+    if (finishStopped()) return { ...next, line: 'The captions, the cards and the ending are free.', button: { label: 'Finish it', run: finishIt, busy: 'run:finish-creatives' } };
+    return { ...next, button: null, waiting: 'This page goes on by itself when it is done.', strip: { line: `${title}. OpenAdStudio finishes ${it} now.` } };
+  }
   return {
     ...nextOn('create'),
     kicker: 'Your turn',
     title,
-    line: `${theAgent()} finishes ${it} on your computer, for free. Tell it:`,
+    line: `${theAgent()} edits ${it} on your computer, for free. Tell it:`,
     say: SENTENCE,
     button: { label: 'Copy', run: copySentence },
     strip: { line: `${title}. ${tellIt()}` },
@@ -1773,6 +1815,22 @@ function filmsAction(due, { halted = false } = {}) {
 /** A step of Improve told on another page: the line there has no title, so it says what to do as well. */
 const improveNext = (title, line, label, more = {}) => ({ ...nextOn('improve'), title, line, strip: { line: `${title}${title.endsWith('?') ? '' : '.'} ${line}` }, button: { label, run: () => go('improve') }, ...more });
 
+/** Whether an agent runs the ads by itself now, inside a budget they approved (server/agency.mjs). */
+export const isRun = () => Boolean(state.data?.agency?.budget?.open);
+/** What to say to an agent for it to come and run the ads. */
+export const RUN_SENTENCE = 'Run my ads';
+/** How that goes, in one line: null when nobody runs them. What waits for a yes is on top of every page. */
+function agencyNext() {
+  if (!isRun()) return null;
+  const { budget, last } = state.data.agency;
+  const cash = (value) => money(value, budget.currency, true);
+  const spent = `${cash(budget.spent)} of ${cash(budget.total)} spent.`;
+  const title = last ? `${brain()} runs your ads` : `${brain()} can run your ads now`;
+  const start = calledFor() === 'called' ? 'It was called, and takes a minute or two to come.' : `Tell it “${RUN_SENTENCE}”.`;
+  const line = last ? `${spent} It last looked on ${fmtDay(last.ended_at ?? last.at)}, ${fmtTime(last.ended_at ?? last.at)}.` : start;
+  return { ...at('improve'), tone: last ? 'live' : 'next', kicker: last ? 'Live' : 'Next', needs: null, title, line, strip: { line: `${title}. ${line}` }, button: { label: last ? 'See what it did' : 'See how', run: () => go('improve'), outline: Boolean(last) }, links: [] };
+}
+
 /**
  * What cannot wait for the next ad to be planned or filmed: ads that run and cost too much for what they bring, the best
  * one off, over or about to end, or an account with no money. Null when the ads can be left alone.
@@ -1863,6 +1921,9 @@ function stepAction() {
   // unless a production they paid for stopped halfway.
   const unfinished = Boolean(plan && count && !made && (!current.length || halted));
 
+  // With a budget of theirs their agent looks after the ads and makes the next ones: the page only says how it goes.
+  const own = agencyNext();
+  if (own) return own;
   // Ads that spend are looked after before the next one is made.
   const first = adsFirst();
   if (first) return first;
@@ -2057,11 +2118,16 @@ export function startTask(task, extra = {}) {
       await api('PUT', '/api/workspace/inputs', { url, market, language, notes });
       state.open.delete('inputs');
     }
-    const { run, request } = await api('POST', '/api/runs', { task, ...extra }).catch(async (error) => {
+    const { run, request, begun } = await api('POST', '/api/runs', { task, ...extra }).catch(async (error) => {
       // Refused, what it was about may be another thing by now: the page shows that before the reason is said.
       await refresh().catch(() => {});
       throw error;
     });
+    // OpenAdStudio does this one itself, and begins in a moment.
+    if (begun) {
+      await refresh();
+      return refreshSoon(1500);
+    }
     // On the web nothing starts by itself: it is left for the agent, and the page says what to tell it.
     if (request) {
       state.data.requests = [request];
@@ -2511,7 +2577,7 @@ export async function runAgain(hook) {
 
 export const readResults = () =>
   act('results:read', async () => {
-    state.data.results = (await api('POST', '/api/results/read')).results;
+    Object.assign(state.data, await api('POST', '/api/results/read'));
   });
 
 export const saveSignups = (signups, worth = {}, network = null) =>

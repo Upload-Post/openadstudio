@@ -7,7 +7,7 @@
 // opinion, the colour, another start and the earlier videos. The pieces it shares with the plans made before these
 // ones are in create.js, which draws this page.
 
-import { BUSY, SENTENCE, aboutMinutes, adById, agentName, areRunning, asksOf, bestJudged, brain, changePlan, changedScenes, cloud, comingFilms, competitorName, copyText, counted, currentVideos, cutDrafts, doubtOf, failureText, go, h, hostOf, isDrawn, isFilmed, keptText, link, listNames, makeVideos, openFolder, openRun, paidText, plural, polished, price, render, rich, roundFirst, sendChat, signIn, silence, startTask, state, tickedScenes, toAdd, toFilm, toFinish, usd, versionName, guest, saysYes, whoPays } from '../core.js';
+import { BUSY, SENTENCE, aboutMinutes, adById, agentName, areRunning, asksOf, bestJudged, brain, changedScenes, changePlan, cloud, comingFilms, competitorName, copyText, counted, currentVideos, cutDrafts, doubtOf, drawsItself, editing, failureText, finishIt, finishStopped, go, guest, h, hostOf, isDrawn, isFilmed, keptText, link, listNames, makeVideos, openFolder, openRun, paidText, plural, polished, price, render, rich, roundFirst, saysYes, sendChat, signIn, silence, startTask, state, tickedScenes, toAdd, toFilm, toFinish, usd, versionName, whoPays } from '../core.js';
 import { button, sayBox } from '../parts.js';
 import { lacksFor } from './agent.js';
 import { addFailed, offerAsk, offerButton } from './one-ad.js';
@@ -101,18 +101,23 @@ function working(plan, creative, { made, ticked, planning }) {
   const free = running ? !(production.estimate_usd > 0) : making.length > 0 && making.every(isFilmed);
   const one = making.length < 2;
   const what = one && making[0] ? called(plan, making[0]) : one ? 'Your video' : `${making.length} videos`;
-  // On the web only the filming is done here: the captions, the cards and the ending are the agent's.
-  if (cloud()) return guideBox({ working: true, head: `${what} ${one ? 'is' : 'are'} being filmed.`, lines: [`Three to six minutes, and you can leave this page. Then I finish ${one ? 'it' : 'them'} on your computer.`] });
+  // On the web a make only films: the captions, the cards and the ending come after it.
+  if (cloud()) return guideBox({ working: true, head: `${what} ${one ? 'is' : 'are'} being filmed.`, lines: [`Three to six minutes, and you can leave this page. Then I ${editing().does} ${one ? 'it' : 'them'}${there()}.`] });
   if (free) return guideBox({ working: true, head: `${what} ${one ? 'is' : 'are'} being finished.`, lines: ['Captions, cards and the ending. Under a minute, and nothing is paid.'] });
   return guideBox({ working: true, head: `${what} ${one ? 'is' : 'are'} being filmed.`, lines: [`Three to six minutes. ${one ? 'The video takes' : 'The videos take'} the place of the sketch below. You can leave this page.`] });
 }
 
-/** The same while the agent finishes on the person's computer what is filmed, or draws there what has no sketch. */
+/** Where the drawing and the cutting are done, to go after what is done: on the web, their own computer unless OpenAdStudio does it itself. */
+const there = () => (drawsItself() ? '' : ' on your computer');
+
+/** The same while what is filmed is finished, or what has no sketch is drawn. */
 function finishing(plan, silent) {
   const due = toFinish();
   const one = due.length < 2;
-  if (due.length) return guideBox({ working: true, head: `I am finishing ${one ? called(plan, due[0].id) : `${due.length} videos`} on your computer.`, lines: ['Captions, cards and the ending. A few minutes, and nothing is paid.', silent] });
-  return guideBox({ working: true, head: 'I am drawing it on your computer.', lines: ['A few minutes, and nothing is paid.', silent] });
+  if (due.length && drawsItself()) return guideBox({ working: true, head: `I am finishing ${one ? called(plan, due[0].id) : `${due.length} videos`}.`, lines: ['Captions, cards and the ending. A few minutes, and nothing is paid.', silent] });
+  // One film at a time, in the order the server gives them.
+  if (due.length) return guideBox({ working: true, head: `I am editing ${called(plan, due[0].id)}${there()}.`, lines: [`I cut the film, put the words and your product on it, and look at it frame by frame. Five to fifteen minutes, and nothing is paid.${one ? '' : ` Then ${due.length === 2 ? 'the other one' : `the other ${due.length - 1}`}.`}`, silent] });
+  return guideBox({ working: true, head: `I am drawing it${there()}.`, lines: ['A few minutes, and nothing is paid.', silent] });
 }
 
 /** What is new in these scenes: the first sentence of each answer that changed one of them after its video was made. */
@@ -206,22 +211,28 @@ function lastTry(waits) {
   return h('span', { class: 'bad-text' }, `${last.status === 'cancelled' ? 'You stopped it.' : failureText(last)} ${keptText('finish-creatives')} `, quiet('See the log', () => openRun(last.id)));
 }
 
+/** What a free piece of work that begins by itself says while it does. */
+const waitsHere = () => h('span', { class: 'fine checking' }, h('span', { class: 'spin' }), 'This page goes on by itself when it is done.');
+
 /**
- * On the web, what is filmed waits for the agent to finish it: the words that make it, above anything else of the page.
- * `pay`: the price of another scene, when the reader ticked one.
+ * On the web, what is filmed waits for its finish: the words that make the agent do it, above anything else of the page.
+ * Where OpenAdStudio does it itself there is nothing to say, and a button only once it stopped. `pay`: the price of
+ * another scene, when the reader ticked one.
  */
 function toBeFinished(plan, creative, hooks, { drawing, pay }) {
   const one = hooks.length === 1;
+  const it = one ? 'it' : 'them';
   const news = newsOf(changedScenes(hooks), creative);
+  const itself = drawsItself();
+  const stopped = finishStopped();
   return guideBox({
     head: `${listNames(hooks.map((hook) => called(plan, hook.id)))} ${one ? 'is' : 'are'} ${news.length ? 'filmed, and changed since' : 'filmed'}.`,
     lines: [
       news.length ? points(plan, news) : null,
       drawing,
-      `I finish ${one ? 'it' : 'them'} on your computer, for free. Tell me in ${agentName()}:`,
-      sayBox(SENTENCE),
-      ...(lacksFor('finish-creatives') ?? []),
+      ...(itself ? [`The captions, the cards and the ending ${stopped ? 'are free' : `go on ${it} now, for free`}.`] : [`I edit ${it} on your computer, for free. Tell me in ${agentName()}:`, sayBox(SENTENCE), ...(lacksFor('finish-creatives') ?? [])]),
     ],
+    ...(itself ? { actions: [stopped ? button(`Finish ${it} · free`, finishIt, { tone: 'primary', busy: state.busy.has('run:finish-creatives') }) : waitsHere()] } : {}),
     foot: pay,
   });
 }
@@ -234,20 +245,22 @@ function toCome(plan, hooks, { drawing, pay }) {
   const stopped = hooks.every((hook) => doubtOf(hook.id) === 'stopped');
   return guideBox({
     head: `fal ${stopped ? 'was told to stop' : 'still has'} ${listNames(hooks.map((hook) => called(plan, hook.id)))}.`,
-    lines: [fal.connected ? (stopped ? `If it was too late, ${one ? 'the film comes here by itself, and you pay for it once' : 'the films come here by themselves, and you pay for them once'}.` : `${one ? 'The film comes' : 'The films come'} here by ${one ? 'itself' : 'themselves'}, and you do not pay again. Then I finish ${one ? 'it' : 'them'} on your computer.`) : `Connect fal to bring ${one ? 'the film' : 'the films'}. You do not pay again.`, drawing],
+    lines: [fal.connected ? (stopped ? `If it was too late, ${one ? 'the film comes here by itself, and you pay for it once' : 'the films come here by themselves, and you pay for them once'}.` : `${one ? 'The film comes' : 'The films come'} here by ${one ? 'itself' : 'themselves'}, and you do not pay again. Then I ${editing().does} ${one ? 'it' : 'them'}${there()}.`) : `Connect fal to bring ${one ? 'the film' : 'the films'}. You do not pay again.`, drawing],
     actions: [fal.connected ? h('span', { class: 'fine checking' }, h('span', { class: 'spin' }), 'This page goes on by itself when it is here.') : button('Connect fal', () => signIn('fal'), { tone: 'primary', busy: state.busy.has('oauth:fal') })],
     foot: pay,
   });
 }
 
-/** On the web, scenes that have no sketch: fal films from it, so the agent has to draw it before there is a price to approve. */
+/** On the web, scenes that have no sketch: fal films from it, so it has to be drawn before there is a price to approve. */
 function toBeDrawn(plan, hooks, { drawing, busy }) {
   const one = hooks.length === 1;
   const all = !one && hooks.length === plan.hooks.filter((hook) => !hook.off).length;
+  // Where OpenAdStudio draws it itself it is at it already, unless it stopped.
+  const waits = drawsItself() && !finishStopped();
   return guideBox({
     head: `${all ? 'Your scenes' : listNames(hooks.map((hook) => called(plan, hook.id)))} ${one ? 'has' : 'have'} no sketch yet.`,
-    lines: [drawing, `I draw ${one ? 'it' : 'them'} on your computer, for free, and then ${one ? 'it' : 'they'} can be filmed.`, ...(lacksFor('finish-creatives') ?? [])],
-    actions: [button(`Draw ${one ? 'it' : 'them'} · free`, () => startTask('finish-creatives', { hooks: hooks.map((hook) => hook.id) }), { tone: 'primary', disabled: busy, busy: state.busy.has('run:finish-creatives') })],
+    lines: [drawing, `I draw ${one ? 'it' : 'them'}${there()}, for free, and then ${one ? 'it' : 'they'} can be filmed.`, ...(lacksFor('finish-creatives') ?? [])],
+    actions: [waits ? waitsHere() : button(`Draw ${one ? 'it' : 'them'} · free`, () => startTask('finish-creatives', { hooks: hooks.map((hook) => hook.id) }), { tone: 'primary', disabled: busy, busy: state.busy.has('run:finish-creatives') })],
   });
 }
 
@@ -343,11 +356,12 @@ const workOn = (creative, hook) => (cloud() ? workOnline(creative, hook) : {
   filming: state.data.active_run?.task === 'make-creatives' && creative.production?.status === 'running' && (creative.production.hooks ?? []).includes(hook.id) ? (isFilmed(hook.id) ? 'Finishing…' : 'Filming…') : null,
 });
 
-/** The same on the web, where filming is done here and what comes before and after it on the person's computer. */
+/** The same on the web, where a make only films: what comes before and after it is work of its own. */
 function workOnline(creative, hook) {
   const task = state.data.active_run?.task;
   const waits = toFinish().includes(hook);
-  if (waits) return { drawing: false, filming: task === 'finish-creatives' ? 'Finishing…' : 'To finish' };
+  // An agent edits one at a time, the first that waits.
+  if (waits) return { drawing: false, filming: task === 'finish-creatives' && (drawsItself() || toFinish()[0] === hook) ? editing().doing : editing().todo };
   if (task !== 'make-creatives' && comingFilms().includes(hook)) return { drawing: false, filming: 'Still at fal' };
   return { drawing: task === 'finish-creatives' && !toFinish().length && !isDrawn(hook.id), filming: task === 'make-creatives' && creative.production?.status === 'running' && (creative.production.hooks ?? []).includes(hook.id) ? 'Filming…' : null };
 }

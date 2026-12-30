@@ -559,3 +559,70 @@ test('the page looks again by itself, and is drawn again only when something cha
   await core.lookAgain({ now: true });
   assert.equal(askBar(), null);
 });
+
+// ------------------------------------------------- the agent runs the ads by itself (web/views/agency.js)
+
+const BUDGET = (more = {}) => ({ state: 'on', open: true, total: 300, day: 60, films: 10, currency: 'EUR', until: '2030-01-20', show_first: true, spent: 80, coming: 120, left: 100, today: { spent: 12, may: 40, left: 20 }, camera: { paid: 1.52, left: 8.48 }, ...more });
+const LAST = { id: 'v1', by: 'Claude Code', at: at(-3), ended_at: at(-2.9), line: 'Nobody bought yet, so I turned off “Pick one”.', next: at(21) };
+const run = (more = {}) => (page) => {
+  page.agency = { budget: BUDGET(), ahead: { all: 120, day: 40 }, limits: { currency: 'EUR', daily: 20, least: 20, most: 2000, days: 30, max_days: 90 }, zone: null, visiting: null, last: LAST, visits: 1, did: [], tests: [], facts: [], ...more };
+};
+const type = (page, key, value) => page.all((one) => one['data-key'] === key)[0].listeners.input({ target: { value } });
+
+test('the owner lets the agent run the ads with one yes to the amounts, and sees them before', async () => {
+  open({ change: run({ budget: null, last: null, visits: 0 }) });
+  assert.ok(named(improve(), 'Let me run them by myself'));
+  await press(named(improve(), 'Let me run them by myself'));
+  // The amounts take the place of what the box said: it is one thing to decide.
+  assert.equal(headOf(improve()), 'Say yes once, and I run your ads.');
+  assert.deepEqual(black(improve()), ['Yes, up to €400 in all']);
+  assert.match(words(boxOf(improve())), /The ads that are on now may spend €120 of it\./);
+  type(improve(), 'ag_total', '30');
+  assert.equal(named(improve(), 'Yes').disabled, true);
+  assert.match(words(boxOf(improve())), /cannot be less than the most on one day/);
+  type(improve(), 'ag_day', '12');
+  assert.match(words(boxOf(improve())), /TikTok takes no ad with less than €20 a day/);
+  for (const [key, value] of [['ag_total', '300'], ['ag_day', '60,5'], ['ag_most', '40'], ['ag_films', '0']]) type(improve(), key, value);
+  improve().all((one) => one['data-key'] === 'ag_show')[0].listeners.change({ target: { checked: false } });
+  answers = { '/api/agency/budget': { agency: { ...core.state.data.agency, budget: BUDGET() } } };
+  await press(named(improve(), 'Yes, up to €300 in all'));
+  assert.deepEqual(sent.at(-1), { path: '/api/agency/budget', body: { total: 300, day: 60.5, films: 0, show_first: false, most: 40 } });
+  assert.equal(headOf(improve()), 'I can run your ads now.');
+});
+
+test('while it runs them the page says how it goes in its own words, and decides nothing by itself', async () => {
+  const did = [{ id: 'd2', at: at(-3), what: 'Turned off “Pick one”', by: 'Claude Code', why: 'One signup for €27.40.', amount: null }, { id: 'd1', at: at(-20), what: 'Turned off “By hand”', by: 'owner', hand: true, why: null }];
+  const tests = [{ id: 't2', state: 'open', question: 'Does the price bring buyers?', expects: 'One sale.', look: '2030-01-04' }, { id: 't1', state: 'closed', question: 'Old?', learned: 'A free start brings people who never pay.' }];
+  open({ change: run({ did, tests, facts: [{ id: 'f1', text: 'They buy within a week.' }] }) });
+  const page = improve();
+  assert.equal(headOf(page), 'I run your ads.');
+  const box = words(boxOf(page));
+  assert.match(box, /€80 of €300 spent ?€120 on its way · €100 free · today €40 of €60 at most · filming \$1\.52 of \$10\.00/);
+  assert.match(box, /“Nobody bought yet, so I turned off “Pick one”\.”/);
+  // The arithmetic of the page has no say in it: no ad is told to go, and none is offered more money.
+  assert.deepEqual(black(page), []);
+  assert.doesNotMatch(words(page), /Turn off Pick one|More days|Keep|Wait until/);
+  assert.match(words(rowOf(page, 'Dinner')), /Running.*Turn off$/);
+  assert.match(words(page), /What I am finding out ?Does the price bring buyers\? I expect: One sale\. I look on 4 Jan\./);
+  assert.match(words(page), /What I have learnt ?A free start brings people who never pay\. ?They buy within a week\./);
+  assert.match(words(page), /Claude Code ?Turned off “Pick one” ?“One signup for €27\.40\.”/);
+  assert.match(words(page), /You ?Turned off “By hand”/);
+  assert.match(words(home()), /Claude runs your ads/);
+
+  answers = { '/api/agency/stop': { agency: { ...core.state.data.agency, budget: BUDGET({ state: 'stopped', open: false, stopped_at: at(0), stopped_by: 'owner' }) } } };
+  await press(named(improve(), 'Stop everything'));
+  assert.deepEqual(sent.at(-1).path, '/api/agency/stop');
+  assert.equal(headOf(improve()), 'You stopped everything.');
+  answers = { '/api/agency/on': { agency: { ...core.state.data.agency, budget: BUDGET() } } };
+  await press(named(improve(), 'Let it go on'));
+  assert.deepEqual([sent.at(-1).path, headOf(improve())], ['/api/agency/on', 'I run your ads.']);
+});
+
+test('before it ever came the page says what to tell it, and a budget that ended days ago leaves the page as it was', () => {
+  open({ change: run({ last: null, visits: 0 }) });
+  assert.equal(headOf(improve()), 'I can run your ads now.');
+  assert.match(words(boxOf(improve())), /Run my ads/);
+  assert.match(words(home()), /can run your ads now/);
+  open({ change: run({ budget: BUDGET({ open: false, until: '2026-01-02' }) }) });
+  assert.match(headOf(improve()), /Dinner is your ad/);
+});

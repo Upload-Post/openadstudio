@@ -17,6 +17,8 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { dataFolder } from '../server/config.mjs';
+
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const flag = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) + 1] : fallback);
@@ -842,7 +844,7 @@ scenarios.launch = async (browser) => {
  * Captures the whole page on a desktop and on a phone and counts its words. `--click "Text"` (repeatable)
  * presses things first; `--bare` starts from an empty data folder; `--no-brain` hides Claude Code;
  * `--stand-in` puts the stand-in Upload-Post behind Launch; `--seed ready|live|early|clear|reviewed` adds a
- * launch in that state (scripts/seed.mjs), and with `--bare`, `--seed start|films|filmed|improve` is a business of filmed scenes; `--dark` uses the dark theme; `--name x` names the files; `--js "code"` (repeatable)
+ * launch in that state (scripts/seed.mjs), and with `--bare`, `--seed start|films|filmed|improve|agency` is a business of filmed scenes; `--dark` uses the dark theme; `--name x` names the files; `--js "code"` (repeatable)
  * runs in the page after the clicks, to put it in a state the data folder does not hold; `--pretend "(data) => {…}"`
  * changes what the server answers before the page reads it (an agent's question, a run at work); `--with <folder>` lays that
  * folder's files over the workspace first (a `brand.json`, say). Each run has its own browser and data folder, so

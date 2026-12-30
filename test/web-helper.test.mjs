@@ -115,7 +115,7 @@ test('each system is told its own command, and what works without each thing', (
   assert.match(does('linux', 'x64', ['/usr/bin/pacman']).ffmpeg.do, /pacman/);
   assert.match(does('linux', 'arm64').ffmpeg.do, /package manager/);
 
-  const here = { version: '0.1.0', platform: 'darwin', system: 'macOS', arch: 'arm64', node: { version: '22.1.0', ok: true }, ffmpeg: { file: '/opt/homebrew/bin/ffmpeg', version: '9.1', ok: false, lacks: ['captions', 'letters on pictures'] }, hears: false, model: false, chrome: null, voices: true };
+  const here = { version: '0.3.0', platform: 'darwin', system: 'macOS', arch: 'arm64', node: { version: '22.1.0', ok: true }, ffmpeg: { file: '/opt/homebrew/bin/ffmpeg', version: '9.1', ok: false, lacks: ['captions', 'letters on pictures'] }, hears: false, model: false, chrome: null, voices: true };
   const bare = doctor.doctorText(here);
   assert.match(bare, /the one at \/opt\/homebrew\/bin\/ffmpeg has no captions, no letters on pictures/);
   assert.match(bare, /Needed: `brew install ffmpeg-full`/);
@@ -139,10 +139,10 @@ test('each system is told its own command, and what works without each thing', (
   assert.match(pc, /winget install --id Gyan\.FFmpeg/);
   assert.match(pc, /have no voices on this system/);
   // What every request says of the computer: nothing of whose it is, nor where things are.
-  assert.equal(doctor.aboutHere({ version: '0.1.0', platform: 'darwin', system: 'macOS', arch: 'arm64', ffmpeg: { ok: true, version: '9.1', file: '/Users/ana/ffmpeg' }, hears: true, chrome: '/Users/ana/Chrome' }), '0.1.0; macOS; ffmpeg 9.1; whisper yes; chrome yes');
-  assert.equal(doctor.aboutHere({ version: '0.1.0', platform: 'linux', system: 'Linux', arch: 'x64', ffmpeg: { ok: false, version: '9.1' }, hears: false, chrome: null }), '0.1.0; Linux; ffmpeg none; whisper no; chrome no');
+  assert.equal(doctor.aboutHere({ version: '0.3.0', platform: 'darwin', system: 'macOS', arch: 'arm64', ffmpeg: { ok: true, version: '9.1', file: '/Users/ana/ffmpeg' }, hears: true, chrome: '/Users/ana/Chrome' }), '0.3.0; macOS; ffmpeg 9.1; whisper yes; chrome yes');
+  assert.equal(doctor.aboutHere({ version: '0.3.0', platform: 'linux', system: 'Linux', arch: 'x64', ffmpeg: { ok: false, version: '9.1' }, hears: false, chrome: null }), '0.3.0; Linux; ffmpeg none; whisper no; chrome no');
   // The page has no command for this one, and says to ask the agent, whose doctor has the right one.
-  assert.match(doctor.aboutHere({ version: '0.1.0', platform: 'darwin', system: 'macOS', arch: 'x64', ffmpeg: null, hears: false, chrome: null }), /^0\.1\.0; macOS on Intel; ffmpeg none; /);
+  assert.match(doctor.aboutHere({ version: '0.3.0', platform: 'darwin', system: 'macOS', arch: 'x64', ffmpeg: null, hears: false, chrome: null }), /^0\.3\.0; macOS on Intel; ffmpeg none; /);
 });
 
 // ---------------------------------------------------------------- the folder
@@ -479,6 +479,10 @@ test('a logo is told by what is in it, and refused in words when no video can us
   head.writeUInt32BE(16, 16);
   writeFileSync(join(folder, 'small.png'), head);
   assert.throws(() => pictureAt(join(folder, 'small.png')), /too small for a video: 16 by 64/);
+  // Little to send, and hundreds of MB to open.
+  head.writeUInt32BE(12_000, 16);
+  writeFileSync(join(folder, 'wide.png'), head);
+  assert.throws(() => pictureAt(join(folder, 'wide.png')), /too large to be a logo: 12000 by 64\. Save it with 5000 pixels a side at most/);
   writeFileSync(join(folder, 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
   assert.throws(() => pictureAt(join(folder, 'logo.svg')), /An SVG has to be saved as a PNG first/);
   writeFileSync(join(folder, 'big.png'), Buffer.concat([readFileSync(picture), Buffer.alloc(4 * 1024 * 1024)]));

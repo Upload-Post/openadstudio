@@ -144,10 +144,11 @@ export const films = ({ r2 = false } = {}) => describe(`from the sketch to the a
     assert.match(cutShort.runs[0].error, /The film comes by itself when it is ready, and is not paid for again/);
     assert.equal(cutShort.creative.films[scene].held, true);
     assert.match(await it.next(), /fal still has the film/);
-    assert.equal((await it.agent('POST', '/api/asks', { what: 'film', hooks: [scene] })).status, 200, 'the held one may be asked for, and is not paid twice');
+    const held = await it.agent('POST', '/api/asks', { what: 'film', hooks: [scene] });
+    assert.equal(held.status, 200, `the held one may be asked for, and is not paid twice: ${held.text}`);
     it.world.films();
     const due = await it.inside('POST', 'due', {});
-    assert.deepEqual(due.body, { films: [scene], read: [] });
+    assert.deepEqual(due.body, { films: [scene], read: [], ticket: null, called: null });
     assert.equal(JSON.parse(readFileSync(join(it.folder, 'cloud.json'), 'utf8')).tried, undefined, 'with no ad on there is nothing of TikTok to read');
     const now = await it.state();
     assert.deepEqual([now.creative.films[scene].filmed, now.creative.to_finish], [true, [scene]]);
@@ -184,7 +185,7 @@ export const films = ({ r2 = false } = {}) => describe(`from the sketch to the a
     assert.deepEqual((await it.send(ticket, ...part)).body, sent.body, 'its answer was lost: the same one');
     const over = await it.send(ticket, {}, { reply: 'Cut.' });
     assert.equal(over.body.ok, true, over.text);
-    assert.equal(over.body.text, 'Call status of openadstudio-web for what comes next.', 'nothing of it is left to do');
+    assert.equal(over.body.text, '', 'nothing of it is left to do');
     const { creative } = await it.state();
     assert.deepEqual([creative.videos.map((video) => [video.hook, video.current, video.sha256]), creative.to_finish], [[[scene, true, sha(made.cut)]], []]);
     const kept = onDisk(`creative/assets/take-${take}.json`);
@@ -285,7 +286,7 @@ export const films = ({ r2 = false } = {}) => describe(`from the sketch to the a
     const file = join(it.ws, 'results', 'latest.json');
     writeFileSync(file, JSON.stringify({ ...onDisk('results/latest.json'), fetched_at: new Date(Date.now() - 7 * HOUR).toISOString() }));
     assert.ok(Date.parse((await it.panel()).wake_at) < Date.now());
-    assert.deepEqual((await it.inside('POST', 'due', {})).body, { films: [], read: ['default'] });
+    assert.deepEqual((await it.inside('POST', 'due', {})).body, { films: [], read: ['default'], ticket: null, called: null });
     assert.ok(Date.now() - Date.parse(onDisk('results/latest.json').fetched_at) < 60_000);
     const read = await it.panel();
     assert.ok(Date.parse(read.wake_at) > Date.now() + 5 * HOUR);

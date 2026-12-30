@@ -23,6 +23,7 @@ const ws = await import('../server/workspace.mjs');
 const tasks = await import('../server/tasks.mjs');
 const studio = await import('../server/studio.mjs');
 const script = await import('../server/script.mjs');
+const stage = await import('../server/stage.mjs');
 const chat = await import('../server/chat.mjs');
 const ours = await import('../server/ours.mjs');
 const { writeJson } = await import('../server/config.mjs');
@@ -108,6 +109,21 @@ test('both prompts of filmed scenes are whole, with the price, the names already
   assert.ok(picked.includes('The owner picked one ad of a competitor to base these ads on.') && picked.includes('"id": "rival-01"'));
   rmSync(inWorkspace('ads'), { recursive: true });
   rmSync(inWorkspace('launch'), { recursive: true });
+});
+
+test('the brain is told that it draws the sketch from the script, with every word the drawing knows and what there is room for', () => {
+  for (const [task, options] of [['plan-creatives', { from: 'formats' }], ['revise-creatives', { message: { text: 'Another place.', hook: null, reaction: null } }]]) {
+    if (task === 'revise-creatives') writeJson(planFile, planOf(scene('quiet-phone')));
+    const told = render(task, options);
+    clean(told, task);
+    assert.ok(told.includes('**You draw it, from the script.**'), task);
+    const words = [...stage.SHAPES, ...stage.WORN_ON.map((on) => on.replace(/^(?:left|right)-/, '')), ...stage.JOINTS.map((joint) => joint.replace(/^(?:left|right)_/, '')), ...stage.THING_KINDS, ...stage.SHOT_NAMES, 'made', 'wears', 'poses', 'tall', 'wide', 'light', 'around', 'between', 'mirror', 'times', 'glow', 'arc', 'deep'];
+    for (const word of words) assert.ok(new RegExp(`[\`"]${word}[\`"]`).test(told), `${task}: ${word}`);
+    assert.ok(told.includes(`at most ${stage.STAGE.made} things of ${stage.STAGE.parts} parts, and ${stage.STAGE.pieces} parts on the set in all`));
+    assert.ok(told.includes('`close` 0.84'), 'how much each shot shows');
+    assert.ok(told.includes('would a stranger who has not read it call each thing by its name?'), 'and to look for it in the pictures');
+  }
+  rmSync(planFile, { force: true });
 });
 
 test('the owner’s own ads are told to the writer once they ran, and only then', { skip: tools.ok ? false : 'ffmpeg is not installed' }, async () => {

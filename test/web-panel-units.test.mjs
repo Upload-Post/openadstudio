@@ -317,8 +317,8 @@ test('a question is there for the process that comes next, with how the others e
 
 // ------------------------------------------------------------ what an agent is told
 
-const HELPER = { seen_at: at(0), version: '0.1.0', system: 'macOS', ffmpeg: '9.1', whisper: true, chrome: true };
-const web = (more = {}) => ({ url: 'https://openadstudio.example', email: 'ana@example.com', storage: 'disk', agents: [], helper: HELPER, least_helper: '0.1.0', ...more });
+const HELPER = { seen_at: at(0), version: '0.3.0', system: 'macOS', ffmpeg: '9.1', whisper: true, chrome: true };
+const web = (more = {}) => ({ url: 'https://openadstudio.example', email: 'ana@example.com', storage: 'disk', agents: [], helper: HELPER, least_helper: '0.3.0', ...more });
 const KNOWN = { inputs: { url: 'https://acme.example/', market: 'United States', language: 'English' }, business: { name: 'Acme' }, competitors: [{ id: 'rival', name: 'Rival', status: 'confirmed' }], ads: [{ id: 'x' }], patterns: { patterns: [{ id: 'p' }] }, tests: [{ pattern_id: 'p' }] };
 const STATE = {
   cloud: web(), requests: [], businesses: [], workspace: KNOWN,
@@ -397,5 +397,5 @@ test('a scene is looked at by its addresses, never by a path', () => {
   const text = agentLook({ ...STATE, creative }, 'scene', 'boat', { links: { free_sketch: 'https://openadstudio.example/files/abc' } });
   assert.match(text, /can be seen at:\n {2}free sketch: https:\/\/openadstudio\.example\/files\/abc/);
   assert.doesNotMatch(text, /\/srv\/people/);
-  assert.match(agentLook(STATE, 'connections'), /helper on their computer:\n {2}version: 0\.1\.0/);
+  assert.match(agentLook(STATE, 'connections'), /helper on their computer:\n {2}version: 0\.3\.0/);
 });

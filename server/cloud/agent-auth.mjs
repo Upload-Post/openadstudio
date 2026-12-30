@@ -1,17 +1,20 @@
-// The door for somebody's own Claude Code or Codex: a small authorization server for `/mcp` of this same OpenAdStudio, and for
-// nothing else. A token of Upload-Post is never taken here, and ours is never passed on.
+// The door for somebody's own agent: a small authorization server for `/mcp` of this same OpenAdStudio, and for nothing
+// else. A token of Upload-Post is never taken here, and ours is never passed on.
 //
 // The program opens our page in the browser of whoever is signed in to the dashboard, they say yes, and a code goes back
-// to that program with which it asks for its tokens (OAuth 2.1 with PKCE, as both programs do it). What holds it:
+// to that program with which it asks for its tokens (OAuth 2.1 with PKCE, as all of them do it). What holds it:
 //
-// - a code only ever goes to `http://localhost` or `http://127.0.0.1`, so a link made by a stranger sends nothing to them;
+// - a code only ever goes to the person's own computer, or to an address of one of the agents people know, written down
+//   in programs.mjs: a link made by a stranger sends nothing to them;
 // - nobody can prove which program is asking, so the page says what it can and cannot do, and to say no to a link that
 //   somebody sent. What pays or publishes is not among what it can do;
+// - an agent that cannot sign in this way has a key that its person makes on the page, seen once and given to it by hand;
 // - only hashes are kept of what lets an agent in, in the person's account (store.mjs);
 // - each renewal gives a new refresh token. An older one brought back means two hold it, and that agent is put out.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import { createMcp, escaped, readText, sendJson, sendPage } from './mcp-http.mjs';
+import { PROGRAMS, claimOf, formGoesTo, nameSaid, placeOf, programOf } from './programs.mjs';
 import { isOpen } from './store.mjs';
 
 const MINUTE = 60_000;
@@ -31,20 +34,11 @@ const SCOPE = 'openadstudio offline_access';
 const CODE = /^oac_[A-Za-z0-9_-]{43}$/;
 const ACCESS = /^oa_[A-Za-z0-9_-]{43}$/;
 const REFRESH = /^oar_[A-Za-z0-9_-]{43}$/;
-/** Where an agent may be gone back to: its own computer, any port. Matched letter by letter, so nothing else fits in it. */
-const comesBack = (address) => typeof address === 'string' && /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?\/callback(?:\/[A-Za-z0-9_-]{1,64})?$/.test(address) && URL.canParse(address);
+/** A key somebody made on the page for an agent that cannot sign in. */
+const KEY = /^oak_[A-Za-z0-9_-]{43}$/;
+/** What the person may call the agent of a key: it is on their page and beside what it did, and nothing else is made of it. */
+const nameOfKey = (value) => (typeof value === 'string' ? value.replace(/[^\p{L}\p{N} ._-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 40) : '');
 const AGENT_PATH = /^\/oauth\/agents\/([0-9a-f]{12})$/;
-
-/**
- * Which program a client id stands for. The two known ones are told by the address of their client document, which is
- * written here and never fetched. An id from /oauth/register says nothing: whatever name came with it was only a claim.
- */
-function clientOf(id) {
-  if (id === 'https://claude.ai/oauth/claude-code-client-metadata') return { kind: 'claude-code', name: 'Claude Code' };
-  if (/^https:\/\/chatgpt\.com\/oauth\/codex\/(?:[A-Za-z0-9_-]{1,64}\/)?client\.json$/.test(id)) return { kind: 'codex', name: 'Codex' };
-  if (/^openadstudio-[A-Za-z0-9_-]{22}$/.test(id)) return { kind: 'other', name: 'Your agent' };
-  return null;
-}
 
 /** Whether two secrets are the same one, in the same time whatever they are. One that is missing is like no other. */
 const same = (one, other) => typeof one === 'string' && typeof other === 'string' && other !== '' && timingSafeEqual(...[one, other].map((text) => createHash('sha256').update(text).digest()));
@@ -64,8 +58,12 @@ function fieldsOf(params) {
 
 const later = (ms) => new Date(Date.now() + ms).toISOString();
 const isOver = (at) => !(Date.parse(at) > Date.now());
+/** When it was last heard of, or was given its key. */
+const heardAt = (agent) => Date.parse(agent.last_at ?? agent.since);
+/** Whether an agent may still come in: by its sign-in, or by a key that was used in the last ninety days. */
+const isGood = (agent) => (agent.key ? Date.now() - heardAt(agent) < REFRESH_MS : !isOver(agent.refresh_ends));
 
-export function createDoor({ url, store, keys, sessionOf, on = (account) => ({ person: account.id, email: account.email, guest: null }), signInFirst, callPerson, tellNow = async () => {}, log = () => {}, renews = () => null, waitMs }) {
+export function createDoor({ url, store, keys, sessionOf, on = (account) => ({ person: account.id, email: account.email, guest: null }), signInFirst, callPerson, tellNow = async () => {}, log = () => {}, renews = () => null, changes = () => null, waitMs, workshop = null }) {
   const { origin } = new URL(url);
   const resource = `${url}/mcp`;
   const hashOf = (token) => keys.hash('agent', token);
@@ -90,6 +88,13 @@ export function createDoor({ url, store, keys, sessionOf, on = (account) => ({ p
       account.agents = account.agents.filter((agent) => agent.id !== id);
     });
 
+  /** One more agent of a person. Past the most there may be, the one longest unused goes. */
+  const add = (person, agent) =>
+    store.change(person, (account) => {
+      const others = account.agents.filter(isGood).sort((one, other) => heardAt(other) - heardAt(one));
+      account.agents = [...others.slice(0, AGENTS - 1), agent];
+    });
+
   /** Puts an agent out because what let it in is in two hands: whoever it really is of signs in again. */
   function putOut({ person, agent }, why) {
     drop(person, agent.id);
@@ -98,15 +103,19 @@ export function createDoor({ url, store, keys, sessionOf, on = (account) => ({ p
 
   /** Whose agent a token of `/mcp` is, good now: `{ person, agent }` or null. */
   function agentOf(token) {
-    if (!ACCESS.test(token)) return null;
+    if (!ACCESS.test(token) && !KEY.test(token)) return null;
     const hash = hashOf(token);
-    const found = find((agent) => agent.access === hash || agent.access_before === hash);
+    const found = find((agent) => (KEY.test(token) ? agent.key === hash : agent.access === hash || agent.access_before === hash));
     if (!found) return null;
     const { person, agent } = found;
+    if (agent.key && !isGood(agent)) {
+      drop(person, agent.id);
+      return null;
+    }
     const newest = agent.access === hash;
-    if (isOver(newest ? agent.access_ends : agent.access_before_ends)) return null;
+    if (!agent.key && isOver(newest ? agent.access_ends : agent.access_before_ends)) return null;
     // That the new pair got there is written at once: from then on the refresh token before is over.
-    if ((newest && agent.unused) || Date.now() - Date.parse(agent.last_at) > SEEN_MS) {
+    if ((newest && agent.unused) || !agent.last_at || Date.now() - Date.parse(agent.last_at) > SEEN_MS) {
       try {
         change(person, agent.id, { last_at: later(0), ...(newest ? { unused: false } : {}) });
       } catch (error) {
@@ -114,6 +123,13 @@ export function createDoor({ url, store, keys, sessionOf, on = (account) => ({ p
       }
     }
     return found;
+  }
+
+  /** A program whose id said nothing of it says its name when it begins: one of the known ones takes the place of "Your agent". */
+  function itsName({ agent }, said) {
+    const name = agent.client === 'other' && agent.name === PROGRAMS.other.name ? nameSaid(said) : null;
+    const found = name && find((item) => item.id === agent.id);
+    if (found) change(found.person, agent.id, { name });
   }
 
   /** On whose ads an agent works, and as who: `{ person, agent, guest }`. One of a guest who was taken out is nobody's. */
@@ -191,6 +207,8 @@ export function createDoor({ url, store, keys, sessionOf, on = (account) => ({ p
       id,
       client: given.client.kind,
       name: given.client.name,
+      // What the id of the program says it is: its renewals come with an id that says the same.
+      claim: claimOf(client_id),
       ...(given.at ? { at: given.at } : {}),
       access: hashOf(pair.access),
       access_ends: later(ACCESS_MS),
@@ -204,10 +222,7 @@ export function createDoor({ url, store, keys, sessionOf, on = (account) => ({ p
       since: later(0),
       last_at: later(0),
     };
-    store.change(given.person, (account) => {
-      const others = account.agents.filter((one) => !isOver(one.refresh_ends)).sort((one, other) => Date.parse(other.last_at) - Date.parse(one.last_at));
-      account.agents = [...others.slice(0, AGENTS - 1), agent];
-    });
+    add(given.person, agent);
     given.agent = agent.id;
     return granted(pair, agent.access_ends);
   }
@@ -216,7 +231,7 @@ export function createDoor({ url, store, keys, sessionOf, on = (account) => ({ p
     const id = givenTo(refresh);
     const found = id ? find((agent) => agent.id === id) : null;
     // The id of a program proves nothing, but a token is of the one it was given to.
-    if (!found || (client_id && clientOf(client_id)?.kind !== found.agent.client)) return DEAD;
+    if (!found || (client_id && claimOf(client_id) !== (found.agent.claim ?? found.agent.client))) return DEAD;
     const { person, agent } = found;
     // Whoever is let in no more renews nothing: their program would come back with it for ever.
     if (!on(store.get(person), agent.at ?? null)) return DEAD;
@@ -264,7 +279,11 @@ export function createDoor({ url, store, keys, sessionOf, on = (account) => ({ p
     authorization_response_iss_parameter_supported: true,
   };
 
-  /** A program that is neither of the two: it is given an id of its own, and nothing is kept of it. */
+  /**
+   * A program without a document of its own is given an id, and nothing is kept of it. Some bring several addresses at once,
+   * and may bring one more some day: the ones it may be gone back to are the ones it gets, and it is looked at again when
+   * a code goes to one of them.
+   */
   async function register(req, res) {
     let asked = null;
     try {
@@ -273,8 +292,8 @@ export function createDoor({ url, store, keys, sessionOf, on = (account) => ({ p
       if (!(error instanceof SyntaxError)) throw error;
     }
     if (!asked || typeof asked !== 'object' || Array.isArray(asked)) return sendJson(res, 400, refused('invalid_client_metadata', 'Send what the program is as JSON.'));
-    const { redirect_uris: back } = asked;
-    if (!Array.isArray(back) || !back.length || back.length > 10 || !back.every(comesBack)) return sendJson(res, 400, refused('invalid_redirect_uri', 'OpenAdStudio only goes back to a program on the same computer: http://localhost or http://127.0.0.1, any port, with the path /callback.'));
+    const back = Array.isArray(asked.redirect_uris) && asked.redirect_uris.length <= 20 ? asked.redirect_uris.filter(placeOf) : [];
+    if (!back.length) return sendJson(res, 400, refused('invalid_redirect_uri', `OpenAdStudio only goes back to a program on the same computer (http://localhost or http://127.0.0.1) and to the agents it knows. Any other one comes in with a key, made at ${url}/#connections.`));
     return sendJson(res, 201, {
       client_id: `openadstudio-${secret(randomBytes(16))}`,
       client_id_issued_at: Math.floor(Date.now() / 1000),
@@ -297,8 +316,8 @@ export function createDoor({ url, store, keys, sessionOf, on = (account) => ({ p
    */
   function askedIn(params) {
     const fields = fieldsOf(params);
-    const client = clientOf(fields?.client_id);
-    if (!client || !comesBack(fields.redirect_uri)) return null;
+    const client = fields && programOf(fields);
+    if (!client) return null;
     const asked = { client, ...Object.fromEntries(ASKED.map((name) => [name, fields[name] ?? ''])) };
     if (asked.response_type !== 'code') asked.error = refused('unsupported_response_type', 'Only response_type=code.');
     else if (asked.code_challenge_method !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(asked.code_challenge)) asked.error = refused('invalid_request', 'A code_challenge is needed, made with S256.');
@@ -318,7 +337,7 @@ export function createDoor({ url, store, keys, sessionOf, on = (account) => ({ p
     sendPage(res, 400, {
       title: 'nothing was connected',
       body: `      <h1>OpenAdStudio cannot connect this.</h1>
-      <p class="door-line">It was not asked for from this computer, the way Claude Code or Codex do it. Nothing was connected. If you were connecting your agent, start again from it.</p>`,
+      <p class="door-line">It does not know the program that asked, or where it wants to be answered. Nothing was connected. If you were connecting your agent, start again from it, or give it a key: under Connections, “Another one”.</p>`,
     });
   const oldPage = (res) =>
     sendPage(res, 403, {
@@ -329,24 +348,24 @@ export function createDoor({ url, store, keys, sessionOf, on = (account) => ({ p
 
   function consentPage(res, asked, { email, token, guest = null }) {
     const known = asked.client.kind !== 'other';
-    const { name } = asked.client;
-    const back = new URL(asked.redirect_uri);
+    const { name, here } = asked.client;
+    const place = new URL(asked.redirect_uri);
     const hidden = [...ASKED.map((field) => [field, asked[field]]), ['token', token]].map(([field, value]) => `<input type="hidden" name="${field}" value="${escaped(value)}" />`).join('');
     return sendPage(res, 200, {
       title: 'connect your agent',
       // The browser holds a form to where it leads, also to where our answer sends it on.
-      formTo: back.origin,
+      formTo: formGoesTo(asked.redirect_uri),
       body: `      <h1>${known ? `Connect ${name}?` : 'Connect this program?'}</h1>
-      <p class="door-line">${known ? `${name}, on this computer,` : 'A program on this computer'} wants to work on the ads of <strong>${escaped(email)}</strong>.${known ? '' : ' OpenAdStudio does not know which one it is.'}</p>
+      <p class="door-line">${known ? `${name}${here ? ', on this computer,' : ''}` : 'A program on this computer'} wants to work on the ads of <strong>${escaped(email)}</strong>.${known ? '' : ' OpenAdStudio does not know which one it is.'}</p>
       <h2>It can</h2>
       <p>${guest?.role === 'see' ? 'Read these ads and their numbers.' : guest ? 'Read these ads and their numbers, write scenes, bring the finished videos, turn ads off, and ask for a yes.' : 'Read your ads and their numbers, write scenes, bring the finished videos, turn ads off, and ask you for a yes.'}</p>
       <h2>It cannot</h2>
-      <p>${guest ? 'Pay, publish or turn an ad on. That is always a click on the dashboard, of whoever may say yes.' : 'Pay, publish or turn an ad on. That is always a click of yours here.'}</p>
+      <p>${guest ? 'Pay, publish or turn an ad on by itself. That is a click on the dashboard, or a budget given there, of whoever may say yes.' : 'Pay, publish or turn an ad on without you. That is a click of yours here, or a budget that you give it here.'}</p>
       <form class="door-next" method="post" action="/oauth/authorize">
         ${hidden}
         <p>Connect it only if you have just asked for this yourself${known ? ` in ${name}` : ''}. If somebody sent you here, or asks you for the address you end up at, say no.</p>
         <div class="choice"><button class="btn primary" name="answer" value="yes">Connect</button><button class="btn no" name="answer" value="no">No</button></div>
-        <p>It answers at ${escaped(back.host)}. You can disconnect it whenever you want, under Connections.</p>
+        <p>It answers ${/^https?:$/.test(place.protocol) ? `at ${escaped(place.host)}` : `in ${name}`}. You can disconnect it whenever you want, under Connections.</p>
       </form>`,
     });
   }
@@ -394,33 +413,74 @@ export function createDoor({ url, store, keys, sessionOf, on = (account) => ({ p
     return sendJson(res, said.error ? 400 : 200, said);
   }
 
-  /** The program signs itself out: with any of its tokens, all of it ends. One that is nobody's is no mistake (RFC 7009). */
+  /** The program signs itself out: with any of its tokens, or its key, all of it ends. One that is nobody's is no mistake (RFC 7009). */
   async function revoke(req, res) {
     const fields = await formOf(req);
     if (!fields?.token) return sendJson(res, 400, NOT_A_FORM);
     const id = givenTo(fields.token);
     const hash = hashOf(fields.token);
-    const found = find((agent) => agent.id === id || agent.access === hash || agent.access_before === hash);
+    const found = find((agent) => agent.id === id || [agent.access, agent.access_before, agent.key].includes(hash));
     if (found) drop(found.person, found.agent.id);
     return sendJson(res, 200, {});
   }
 
+  /** The session of our own page, open in that browser, or null once it was answered that it is none. */
+  function ofThePage(req, res) {
+    const session = sessionOf(req);
+    if (!session) return sendJson(res, 401, { error: 'Sign in first.', signed_out: true }), null;
+    log(req, session.person);
+    if (req.headers.origin === origin && same(req.headers['x-openads-token'], session.token)) return session;
+    return sendJson(res, 403, { error: 'This page is not good any more. Reload it.' }), null;
+  }
+  /** Whether that person has changed too much of late, and was told so: each change is written to the disk while everybody waits. */
+  function tooMany(res, person) {
+    const wait = changes(person);
+    if (wait) sendJson(res, 429, { error: `That is too many changes. Try again in ${wait} seconds.` }, { 'Retry-After': wait });
+    return Boolean(wait);
+  }
+  /** The agents of the page: the ones that work on the ads that are open in it. */
+  function agentsAt(session, account) {
+    const at = session.on?.person ?? session.person;
+    return (account?.agents ?? []).filter((agent) => (agent.at ?? session.person) === at).map(({ id, name, since, last_at: last }) => ({ id, name, since, last }));
+  }
+
   /** The person puts one of their agents out, from the page, and what it was doing ends with it: their process knows when this answers. */
   async function disconnect(req, res, id) {
-    const session = sessionOf(req);
-    if (!session) return sendJson(res, 401, { error: 'Sign in first.', signed_out: true });
-    log(req, session.person);
-    if (req.headers.origin !== origin || !same(req.headers['x-openads-token'], session.token)) return sendJson(res, 403, { error: 'This page is not good any more. Reload it.' });
+    const session = ofThePage(req, res);
+    if (!session || tooMany(res, session.person)) return undefined;
     const { at: there = session.person } = store.get(session.person)?.agents.find((agent) => agent.id === id) ?? {};
     const account = drop(session.person, id);
     await tellNow(there);
-    const at = session.on?.person ?? session.person;
-    return sendJson(res, 200, { agents: (account?.agents ?? []).filter((agent) => (agent.at ?? session.person) === at).map(({ id: one, name, since, last_at: last }) => ({ id: one, name, since, last })) });
+    return sendJson(res, 200, { agents: agentsAt(session, account) });
+  }
+
+  /**
+   * A key for an agent that cannot sign in: made on the page by its person, shown to them this once, and known here by its
+   * hash alone. It opens what a sign-in opens, `/mcp` and nothing else, and it is over once nobody uses it for ninety days.
+   */
+  async function newKey(req, res) {
+    if (!ofThePage(req, res)) return undefined;
+    let asked = null;
+    try {
+      asked = JSON.parse(await readText(req, MOST));
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+    // Looked at again: what they send takes its time to get here, and they may have signed out since.
+    const session = ofThePage(req, res);
+    if (!session) return undefined;
+    if (!session.on) return sendJson(res, 409, { error: 'Choose whose ads it works on first.' });
+    const name = nameOfKey(asked?.name);
+    if (!name) return sendJson(res, 400, { error: 'Say which agent it is for.' });
+    if (tooMany(res, session.person)) return undefined;
+    const key = `oak_${secret(randomBytes(32))}`;
+    const agent = { id: randomBytes(6).toString('hex'), client: 'key', name, ...(session.on.guest ? { at: session.on.person } : {}), key: hashOf(key), since: later(0), last_at: null };
+    return sendJson(res, 200, { key, id: agent.id, agents: agentsAt(session, add(session.person, agent)) });
   }
 
   // ---------------------------------------------------------------- the routes
 
-  const mcp = createMcp({ url, agentOf: (token) => workerOf(agentOf(token)), nowOf, callPerson, log, waitMs });
+  const mcp = createMcp({ url, agentOf: (token) => workerOf(agentOf(token)), nowOf, named: itsName, callPerson, log, waitMs, workshop });
   const document = (body) => (_req, res) => sendJson(res, 200, body);
   const ROUTES = {
     '/mcp': { any: mcp.handle },
@@ -431,6 +491,7 @@ export function createDoor({ url, store, keys, sessionOf, on = (account) => ({ p
     '/oauth/authorize': { GET: authorize, POST: authorize },
     '/oauth/token': { POST: token },
     '/oauth/revoke': { POST: revoke },
+    '/oauth/agents': { POST: newKey },
   };
 
   return {

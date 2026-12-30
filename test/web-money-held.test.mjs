@@ -137,8 +137,10 @@ test('one that fal goes on with after a Stop comes by itself, and is paid for on
 test('new scenes are written beside the one fal is still filming, which gets its film when it comes', { skip }, async () => {
   const scene = kit.ids[3];
   const had = calls('wait_for_jobs');
-  const run = await restarted(await filming(scene, 'wait_for_jobs'));
+  const id = await filming(scene, 'wait_for_jobs');
+  // Counted before the server ends: the one that starts after it asks fal for the film as well.
   assert.equal(calls('wait_for_jobs'), had + 1);
+  const run = await restarted(id);
   assert.match(run.error, /^OpenAdStudio was restarted while fal was filming\. The film comes by itself/);
   const other = structuredClone(kit.plan);
   other.hooks = [{ ...other.hooks[0], id: 'brand-new', name: 'The brand new one', place: 'A bakery at dawn.' }];
@@ -156,6 +158,6 @@ test('new scenes are written beside the one fal is still filming, which gets its
   const { creative } = await kit.it.state();
   assert.equal(creative.films[scene].filmed, true);
   assert.ok(creative.to_finish.includes(scene), 'and what is left of it is its finish');
-  assert.match(await kit.it.next(), /filmed\. Cut them into the finished videos/);
+  assert.match(await kit.it.next(), /filmed\. You are the editor: cut the first one into the finished ad yourself/);
   assert.equal(kit.ledger().filter(({ versions }) => versions.includes(scene)).length, 1);
 });

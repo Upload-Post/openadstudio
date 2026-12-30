@@ -2,7 +2,7 @@ import { existsSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { KINDS, countedBy, countedIn, howMany, kindOf } from './conversions.mjs';
-import { accountDay, barredFromAds, isButtonsRefused, isNotHeard, launchable, maybePublic, pageOf, restsUnread } from './launch.mjs';
+import { accountDay, barredFromAds, isButtonsRefused, isNotHeard, launchable, maybePublic, pageOf, refusalOf, restsUnread } from './launch.mjs';
 import { AD_NETWORKS, networkOfAd } from './networks.mjs';
 import { UserError, workspaceDir } from './workspace.mjs';
 
@@ -249,8 +249,14 @@ export function whyOf(run) {
   return said ? `${said}.` : 'No reason was recorded.';
 }
 
-/** Whether a launch ended with a video on its way to the profile: Upload-Post has it, or its answer never came, so the post may be out (launch.mjs maybePublic). */
-export const maybeOut = (made) => maybePublic(made).length > 0 || (/^Publishing /.test(made?.step ?? '') && (made.status === 'preparing' || /did not answer|^It stopped with an error/.test(made.error ?? '')));
+/** Whether it is written down how the post of every version of a launch ended. */
+const allSettled = (made) => made?.settings?.hooks?.length > 0 && made.settings.hooks.every((hook) => made.posts?.[hook]?.state);
+
+/**
+ * Whether a launch ended with a video on its way to the profile: Upload-Post has it, or its answer never came, so the post
+ * may be out (launch.mjs maybePublic). The step where it was cut off stays as it was once it is known how that post ended.
+ */
+export const maybeOut = (made) => maybePublic(made).length > 0 || (!allSettled(made) && /^Publishing /.test(made?.step ?? '') && (made.status === 'preparing' || /did not answer|^It stopped with an error/.test(made.error ?? '')));
 
 /** What a run that failed or was stopped leaves paid for or made (web/core.js keptText). */
 function leftBy(run, { creative, launch, online }) {
@@ -430,8 +436,10 @@ function barredBy({ cloud: web, connections, launch }) {
   return why.length ? why.join(' and ') : null;
 }
 
-/** Whether the computer of whoever uses the web version is known to have no ffmpeg that can draw and cut. */
-const cannotCut = ({ cloud: web }) => Boolean(web?.helper) && !web.helper.ffmpeg;
+/** Whether the computer of whoever uses the web version is known to have no ffmpeg that can draw and cut, and the server has nothing that does (server/workshop). */
+const cannotCut = ({ cloud: web }) => Boolean(web?.helper) && !web.helper.ffmpeg && !web.workshop;
+/** Where the agent draws and cuts, to end a sentence with. */
+const there = ({ cloud: web }) => (web?.workshop ? '' : ' on this computer');
 const DOCTOR = 'the tool doctor of openadstudio-helper';
 const noFfmpeg = (what) => ({ say: `${what}, and their computer has no ffmpeg that can. That tool gives the command that installs it: tell them what it is for, and run it only once they say yes. Then look again`, call: DOCTOR });
 
@@ -447,7 +455,9 @@ function firstOnline(state) {
   if (cannotCut(state)) return noFfmpeg(`${names} ${are} filmed and ${films.length === 1 ? 'has' : 'have'} to be cut into the finished video`);
   const tries = runs.slice(0, 2).map((run) => run.task === 'finish-creatives' && run.status === 'failed');
   if (tries[0] && tries[1]) return { say: `${names} ${are} filmed, and cutting ${them} failed twice: ${ended(whyOf(runs[0]))}. Tell them what it says, and try again once they say so. The film is paid for and is not lost`, call: work('finish') };
-  return { say: `${tries[0] ? `The last try failed: ${ended(whyOf(runs[0]))}. ` : ''}${names} ${are} filmed. Cut ${them} into the finished ${films.length === 1 ? 'video' : 'videos'} on this computer. Free, a few minutes`, call: work('finish') };
+  const before = tries[0] ? `The last try failed: ${ended(whyOf(runs[0]))}. ` : '';
+  if (state.cloud.workshop) return { say: `${before}${names} ${are} filmed. Cut ${them} into the finished ${films.length === 1 ? 'video' : 'videos'}. Free, a few minutes`, call: work('finish') };
+  return { say: `${before}${names} ${are} filmed. You are the editor: cut ${films.length === 1 ? 'it' : 'the first one'} into the finished ad yourself, with the tools of this computer. Free, five to fifteen minutes`, call: work('finish') };
 }
 
 /** They pressed the button that asks their agent to put on their site the code that counts. It is done when `installed` is told. */
@@ -457,9 +467,11 @@ function siteFirst({ conversion: said }) {
 }
 
 /** Work begun by an agent, on the web: this one in this conversation or in another window, or another of theirs. */
-function begunOutside(run) {
+function begunOutside(run, { cloud: web }) {
+  // What OpenAdStudio does by itself is nobody's to take up.
+  if (run.alone) return { say: `OpenAdStudio is cutting what is filmed by itself, which takes a few minutes. Wait for it`, call: call('wait', { run: run.id }) };
   const what = toolOf(run.task);
-  const begun = `${short(run.title)} was begun by ${short(run.agent ?? 'an agent of theirs', 40)}, ${Math.max(0, Math.round((Date.now() - Date.parse(run.started_at)) / 60_000))} minutes ago, and is not handed over yet. If you have its ticket, go on with it in openadstudio-helper and call send there. If you do not, and nobody else is on it, `;
+  const begun = `${short(run.title)} was begun by ${short(run.agent ?? 'an agent of theirs', 40)}, ${Math.max(0, Math.round((Date.now() - Date.parse(run.started_at)) / 60_000))} minutes ago, and is not handed over yet. If you have its ticket, go on with it ${web?.workshop ? 'where you began it, and send it there' : 'in openadstudio-helper and call send there'}. If you do not, and nobody else is on it, `;
   return what ? { say: `${begun}ask for it again: you get a ticket of it, and what was written is still there`, call: work(what, { asked: true }) } : { say: `${begun}stop it and begin it again`, call: call('stop', { run: run.id }) };
 }
 
@@ -472,12 +484,12 @@ function filmNext(state, due) {
   const cost = costOf(creative, first.id);
   const last = runs.find((run) => run.task === 'make-creatives');
   const failed = last?.status === 'failed' ? `The last filming failed: ${ended(whyOf(last))}. ` : '';
-  if (!cost) return { say: `${failed}${name} only needs its finish, which is free`, call: web ? work('finish') : call('film', { scenes: [first.id] }) };
+  if (!cost) return { say: `${failed}${name} only needs ${web && !web.workshop ? 'to be cut' : 'its finish'}, which is free`, call: web ? work('finish') : call('film', { scenes: [first.id] }) };
   const { held, doubt } = creative.films?.[first.id] ?? {};
   if (web && held && connections.fal.connected) return { say: `${doubt === 'stopped' ? `fal was told to stop filming ${name}, and has not said yet that it did. If it was too late, the film comes here by itself and is paid for once` : `fal still has the film of ${name}. It comes here by itself as soon as it is ready, and is not paid for again`}. Look again in a few minutes`, call: call('status') };
   if (web && creative.films?.[first.id]?.sketch === false) {
     if (cannotCut(state)) return noFfmpeg(`${name} has no sketch yet, and has to be drawn before it is filmed`);
-    return { say: `${name} has no sketch of the scene as it is now: they see it before they pay, and the camera follows it. Draw it on this computer. Free, a few minutes`, call: work('finish') };
+    return { say: `${name} has no sketch of the scene as it is now: they see it before they pay, and the camera follows it. Draw it${there(state)}. Free, a few minutes`, call: work('finish') };
   }
   if (!web && !connections.fal.connected) return { say: `The ${wordOf(plan)}s are written. fal films them, on the owner's own account, and is not connected${connections.fal.expired ? ' any more: they sign in again' : ': they connect it'} on the dashboard`, call: call('dashboard', { page: 'connections' }) };
   if (refused(state, 'film', first.id)) return { say: `The owner said no to filming ${name} today. Ask them what they would change in it, or which other one they want`, call: work('change_scenes', { words: '…' }) };
@@ -505,6 +517,23 @@ function filmNext(state, due) {
   };
 }
 
+/** How the budget they approved is, in one line, for whoever asks how things stand. */
+function budgetLine({ agency }) {
+  const budget = agency?.budget;
+  if (!budget) return [];
+  const money = (value) => moneyOf(value, budget.currency);
+  if (!budget.open) return [`Budget: ${budget.state === 'stopped' ? 'stopped by them' : `over since ${dayOf(budget.until)}`}, ${money(budget.spent)} of ${money(budget.total)} spent`];
+  return [`Budget they approved for you to run the ads by yourself: ${money(budget.total)} until ${dayOf(budget.until)}, ${money(budget.day)} a day at most. Spent ${money(budget.spent)}, on its way ${money(budget.coming)}, free ${money(Math.max(0, budget.left))}`];
+}
+
+/** With a budget, and something to run ads with: a visit to begin, or the one that has not ended. Null when the usual way goes on. */
+function agencyNext({ agency, creative, launch }) {
+  if (!agency?.budget?.open || (!creative.plan && !Object.keys(launch.launch?.ads ?? {}).length)) return null;
+  const { visiting, last } = agency;
+  if (visiting) return { say: `You run these ads by yourself, and your visit began at ${timeOf(visiting.at)}: go on with it, as agency begin said, and end it when nothing is left to do. If you do not have what it said, begin again: agency {"action":"begin"}`, call: call('agency', { action: 'end', line: '…', next: '…' }) };
+  return { say: `You run these ads by yourself, inside the budget they approved. ${last ? `Your last visit was on ${dayOf(last.at)}, and you meant to look again on ${dayOf(last.next)}` : 'You have not been here yet'}. Begin: it says how to work, how each ad did from day to day, and what you wrote down`, call: call('agency', { action: 'begin' }) };
+}
+
 /**
  * The one thing to do now, `{ say, call }`: `say` is what and why, without its last full stop, `call` the tool that does
  * it. First match wins, in the order of the page.
@@ -512,15 +541,21 @@ function filmNext(state, due) {
 export function nextFor(state) {
   const { cloud: web = null, workspace, creative, launch, results: box, connections, judge, runs = [], active_run: active, asks = [] } = state;
   const { business, competitors, patterns, inputs } = workspace;
-  if (active) return active.outside ? begunOutside(active) : { say: `${short(active.title)} is at work. Wait for it`, call: call('wait', { run: active.id }) };
+  if (active) return active.outside ? begunOutside(active, state) : { say: `${short(active.title)} is at work. Wait for it`, call: call('wait', { run: active.id }) };
   const first = web ? firstOnline(state) : null;
   if (first) return first;
-  if (asks.length) {
-    const what = `A question waits for the owner's yes: ${asks[0].title}${asks[0].currency ? `, up to ${moneyOf(asks[0].amount, asks[0].currency)}` : ''}. Nothing happens until they answer it`;
-    return web ? { say: `${what} at ${web.url}/#yes: ask them to open it`, call: call('wait', { question: asks[0].id }) } : { say: `${what}: on the dashboard, or here if you call the same tool again`, call: call('dashboard') };
+  // What an agent left waiting while it runs the ads by itself waits for days, and holds up nothing else.
+  const [waits] = asks.filter((ask) => !ask.inside);
+  if (waits) {
+    const what = `A question waits for the owner's yes: ${waits.title}${waits.currency ? `, up to ${moneyOf(waits.amount, waits.currency)}` : ''}. Nothing happens until they answer it`;
+    return web ? { say: `${what} at ${web.url}/#yes: ask them to open it`, call: call('wait', { question: waits.id }) } : { say: `${what}: on the dashboard, or here if you call the same tool again`, call: call('dashboard') };
   }
   // Nothing about the ads can be read or done until it is connected again (oauth.mjs).
   if (state.signed_out) return { say: 'Upload-Post, which reaches TikTok, no longer takes its sign-in, so the ads can be neither read nor changed. The owner connects it again on the dashboard', call: call('dashboard', { page: 'connections' }) };
+
+  // With a budget of theirs it is the agent who decides, and not the arithmetic.
+  const own = agencyNext(state);
+  if (own) return own;
 
   const money = adsNext(state) ?? thereNext(state);
   if (money) return money;
@@ -638,8 +673,9 @@ export function nextFor(state) {
   const stands = Object.values(launch.ads ?? {}).map((ad) => ad.standing);
   const on = stands.some((standing) => ON.includes(standing));
   const bad = hooks.find((hook) => launch.ads?.[hook]?.standing === 'rejected');
-  const note = bad ? short(made.ads[bad].note, 200) : '';
-  const rejected = bad ? `TikTok rejected ${called(nameOf(state, bad))}${note ? `: ${ended(note)}` : ', and TikTok Ads Manager says why'}. Tell the owner what has to be put right. ` : '';
+  const why = bad ? refusalOf(made.ads[bad]) : null;
+  const note = bad ? short(why ?? made.ads[bad].note, 640) : '';
+  const rejected = bad ? `TikTok rejected ${called(nameOf(state, bad))}${note ? `: ${ended(note)}` : ', and TikTok Ads Manager says why'}. Tell the owner what has to be put right${why ? '; the words beside the video, the page it opens and the finish of a film can be changed for nothing' : ''}. ` : '';
   // Alone, it is prepared again; beside others a new campaign would put those away.
   if (bad && hooks.length === 1 && have.has(bad)) return { say: `${rejected}Once it is, prepare the ad again. It is made paused: nothing is spent`, call: call('launch', { scenes: [bad] }) };
   // New scenes come after what is made: not offered while a video that is paid for waits to be an ad.
@@ -750,6 +786,19 @@ function linesThere(state) {
   return [...ads, ...(begun.length ? ['', ...begun] : [])];
 }
 
+/** The scenes of the plan that are not an ad yet, for whoever runs the ads (agency.mjs): `video`, `film` (its finish is left) or `script`, with what filming it costs. */
+export function readyOf({ creative, launch }) {
+  const { plan } = creative;
+  if (!plan) return [];
+  const made = new Set(currentVideos(creative).map((video) => video.hook));
+  return plan.hooks
+    .filter((hook) => !hook.off && !launch.launch?.ads?.[hook.id]?.id)
+    .map((hook) => {
+      const cost = costOf(creative, hook.id);
+      return { id: hook.id, name: nameOf({ creative }, hook.id), what: made.has(hook.id) ? 'video' : cost ? 'script' : 'film', cost, opens: hook.lines?.[0]?.say ?? hook.say ?? null };
+    });
+}
+
 function sceneLines(state) {
   const { cloud: web, creative, judge } = state;
   const { plan } = creative;
@@ -766,7 +815,7 @@ function sceneLines(state) {
       : made.has(hook.id)
         ? `video ready${score ? `, second opinion ${score} of 10` : ''}`
         : !cost
-          ? 'filmed, its finish is free'
+          ? web && !web.workshop ? 'filmed, not cut yet, which is free' : 'filmed, its finish is free'
           : held && web
             ? doubt === 'stopped' ? 'stopped, and fal has not said yet that it did' : 'fal still has its film, which comes by itself'
             : held
@@ -828,7 +877,10 @@ function onlineNotes(state) {
   // One that is an ad already is on TikTok as it is.
   const unheard = creative?.to_finish?.length ? [] : (creative?.unheard ?? []).filter((id) => !launch?.launch?.ads?.[id]?.id);
   if (!state.workspace.business && !state.workspace.inputs?.url && !state.requests?.length && !state.cloud?.guest) notes.push(`If they say they have used OpenAdStudio on this computer before, their business comes here whole, with its films and its ads: ${work('bring_business')}`);
-  if (!helper) notes.push('openadstudio-helper, which does on their computer what cannot be done here, has not been heard of yet. If you have no tool begin of it, work says how they add it');
+  // With a workshop nothing has to be on their computer. One that hears no words would leave the captions as they are.
+  if (web.workshop) {
+    if (unheard.length && !web.deaf) notes.push(`The captions of ${listed(unheard.map((id) => called(nameOf(state, id))))} follow the script, because nobody could listen to the film when it was cut. They can go on the words, for nothing: ${work('finish')}`);
+  } else if (!helper) notes.push('openadstudio-helper, which does on their computer what cannot be done here, has not been heard of yet. If you have no tool begin of it, work says how they add it');
   else if (older(helper.version, web.least_helper)) notes.push(`Their openadstudio-helper is ${short(helper.version, 20)} and has to be ${web.least_helper} or newer. Tell them, and once they say yes add it again as it was added, with \`npx -y @upload-post/openadstudio@latest helper\` as its command. Then they start you again`);
   else if (!helper.ffmpeg) notes.push(`Their computer has no ffmpeg that can draw and cut the videos: ${DOCTOR} gives the command. The research and the ads that run do not need it`);
   else if (helper.whisper && unheard.length) notes.push(`The captions of ${listed(unheard.map((id) => called(nameOf(state, id))))} follow the script, because their computer could not listen to the film: ${DOCTOR} says why. When it can, they go on the words, for nothing: ${work('finish')}`);
@@ -852,6 +904,7 @@ export function agentStatus(state, { url = null, notes = [] } = {}) {
     ...[...notes, ...onlineNotes(state), ...uncounted(state)].map((note) => `Note: ${note}`),
     ...(workspace.inputs?.url ? [`The ads are in ${short(workspace.inputs.language, 40)}, for ${short(workspace.inputs.market, 60)}, whatever language the owner speaks with you`] : []),
     ...countsLine(state),
+    ...budgetLine(state),
     ...(active ? ['', `At work: ${short(active.title)}, run ${active.id}, since ${timeOf(active.started_at, state.cloud)}`] : []),
     ...(!active && state.runs?.[0]?.status === 'failed' ? ['', `The last work failed. ${runEnd(state.runs[0], { creative: state.creative, launch: state.launch.launch, online: Boolean(state.cloud) })}`] : []),
     ...(asks.length ? ['', 'Waiting for the owner\'s yes:', ...asks.map((ask) => `- ${ask.title}: ${ask.line.replace(/\n/g, ' ')}${state.cloud ? ` (question ${ask.id})` : ''}`)] : []),
@@ -1006,7 +1059,8 @@ function lookAt(state, what, id, links) {
   return {
     upload_post: !up.connected ? 'not connected: the owner signs in on the dashboard' : state.cloud ? accountOf(up) : 'connected (it reaches TikTok)',
     fal: fal.connected ? 'connected (it films the videos, on the owner\'s own account)' : 'not connected: the owner signs in on the dashboard',
-    helper_on_their_computer: state.cloud ? (state.cloud.helper ? { version: state.cloud.helper.version, system: state.cloud.helper.system, ffmpeg: state.cloud.helper.ffmpeg ?? 'none that can cut', hears_words: state.cloud.helper.whisper ? 'yes' : 'no', browser_for_the_cards: state.cloud.helper.chrome ? 'yes' : 'no' } : 'not heard of yet') : null,
+    helper_on_their_computer: state.cloud ? (state.cloud.helper ? { version: state.cloud.helper.version, system: state.cloud.helper.system, ffmpeg: state.cloud.helper.ffmpeg ?? 'none that can cut', hears_words: state.cloud.helper.whisper ? 'yes' : 'no', browser_for_the_cards: state.cloud.helper.chrome ? 'yes' : 'no' } : state.cloud.workshop ? null : 'not heard of yet') : null,
+    draws_and_cuts_the_videos: state.cloud?.workshop ? 'OpenAdStudio, for nothing' : null,
     brains: connections.engines.map((engine) => `${engine.name}: ${engine.installed ? (engine.logged_in === false ? 'signed out' : 'ready') : 'not installed'}${engine.id === connections.engine ? ', the one that works for OpenAdStudio' : ''}`),
     paid_to_fal_so_far: creative.paid?.total_usd > 0 ? moneyOf(creative.paid.total_usd, 'USD') : 'nothing',
   };

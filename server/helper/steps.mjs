@@ -2,7 +2,8 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync,
 import { isAbsolute, join } from 'node:path';
 
 import { BRAND, readBrandQuietly } from '../brand.mjs';
-import { readJson, writeJson } from '../config.mjs';
+import { onServer, readJson, writeJson } from '../config.mjs';
+import { CUT } from '../cut.mjs';
 import { indexFootage } from '../footage.mjs';
 import { normalizeJudge, prepareJudging } from '../judge.mjs';
 import { pictureFacts } from '../media.mjs';
@@ -19,11 +20,11 @@ import { hashText, withLock, writtenSince } from './mirror.mjs';
 
 /**
  * The helper's half of each piece of work (docs/web.md, "Who does which half of a task"): what is laid out for the agent
- * before it starts, and what is drawn, cut, measured and sent once it has written. The agent does the thinking in
- * between; the server does the rest. Everything here is free, and today's code does the drawing and the cutting.
+ * before it starts, and what is drawn, measured and sent once it has written. The agent does the thinking in between, and
+ * cuts the films; the server does the rest. Everything here is free.
  *
  * `at` is the piece of work these functions are given: `{ ws, root, mirror, state, save, task, title, options, prompt,
- * films, client, sent, signal, emit, hears, watches }`. What goes wrong comes as a UserError an agent can act on.
+ * films, client, sent, signal, emit, hears, watches, far }`. What goes wrong comes as a UserError an agent can act on.
  */
 
 const nameOf = (hook) => `“${hook.name ?? hook.id}”`;
@@ -352,6 +353,7 @@ export function pictureAt(path) {
   const bytes = statSync(path).size;
   const facts = bytes <= LOGO_BYTES ? pictureFacts(readFileSync(path)) : null;
   if (!facts) throw new UserError(`${path} cannot be the logo: it has to be a PNG, a JPG or a WebP of at most 4 MB. An SVG has to be saved as a PNG first.`);
+  if (Math.max(facts.width, facts.height) > BRAND.logoSide) throw new UserError(`${path} is too large to be a logo: ${facts.width} by ${facts.height}. Save it with ${BRAND.logoSide} pixels a side at most.`);
   if (Math.min(facts.width, facts.height) < 32) throw new UserError(`${path} is too small for a video: ${facts.width} by ${facts.height}. The logo has to be at least 32 pixels each way, and better 300 or more.`);
   return { bytes, type: facts.type };
 }
@@ -364,7 +366,7 @@ async function brandAfter(at) {
   const says = [];
   at.emit('Reading their colours, letters and logo from the site.');
   try {
-    await readBrandQuietly(at.ws, { signal: at.signal ? AbortSignal.any([at.signal, AbortSignal.timeout(90_000)]) : AbortSignal.timeout(90_000) });
+    await at.aside(() => readBrandQuietly(at.ws, { signal: at.signal ? AbortSignal.any([at.signal, AbortSignal.timeout(90_000)]) : AbortSignal.timeout(90_000) }));
   } catch (error) {
     if (ends(at, error)) throw error;
     says.push('The colours and the logo could not be read from their site. If they have the logo as a picture, call add_file with it.');
@@ -445,7 +447,8 @@ async function bringFilms(at, plan, ids, { quietly = false } = {}) {
 async function bringListener(at) {
   pointToListener();
   const state = await listenerState();
-  if (state !== 'missing' || process.env.NODE_TEST_CONTEXT) return { ready: state === 'ready', why: null };
+  // On our server it is there already, or it is not: it is never brought once for each piece of work.
+  if (state !== 'missing' || process.env.NODE_TEST_CONTEXT || onServer()) return { ready: state === 'ready', why: null };
   const file = join(listenerDir(), LISTENER.file);
   at.emit(`Bringing the listener, once (${Math.round(LISTENER.bytes / 1e6)} MB): it hears each word, for the captions.`);
   try {
@@ -464,8 +467,8 @@ async function bringListener(at) {
   }
 }
 
-/** Sends one finished video as soon as it is cut: whatever happens to the next one, this one is there. */
-async function videoGoes(at, plan, id) {
+/** What a finished video goes with: what is written down of it, its pictures, and what was heard in its film. */
+function videoFiles(at, plan, id) {
   const base = join(at.root, 'creative', 'out', id);
   const take = `${takeOf(plan, id)}.json`;
   const files = { [`creative/out/${id}.json`]: readFileSync(`${base}.json`, 'utf8') };
@@ -477,16 +480,104 @@ async function videoGoes(at, plan, id) {
     { path: `creative/out/${id}.jpg`, file: `${base}.jpg`, type: 'image/jpeg' },
     { path: `creative/out/${id}-cover.jpg`, file: `${base}-cover.jpg`, type: 'image/jpeg' },
   ].filter(({ file }) => existsSync(file));
-  const answer = await goes(at, { files, uploads }, { done: false });
+  return { files, uploads };
+}
+
+/** Sends one finished video as soon as it is cut: whatever happens to the next one, this one is there. */
+async function videoGoes(at, plan, id) {
+  const answer = await goes(at, videoFiles(at, plan, id), { done: false });
   if (!answer.ok) throw new UserError(`OpenAdStudio did not take it: ${(answer.problems ?? []).join(' ') || answer.text || 'it did not say why.'}`);
 }
 
-/** Finishes every film that is ready, one after the other, and draws the scenes that have no sketch. Needs nobody: it ends the work by itself. */
-export async function finishScenes(at) {
-  await needTools();
+/** The plan that came with a finish. One with something wrong in it cannot be cut by anybody. */
+function planThere(at) {
   const read = studio.readPlan(at.ws);
   if (!isActed(read?.plan) || read.problems.length) throw new UserError(`The plan that came cannot be finished${read?.problems?.length ? `: ${read.problems[0]}` : '.'}`);
-  const { plan } = read;
+  return read.plan;
+}
+
+// A film is cut by the agent itself, with its own tools (docs/web.md, "Who cuts the film"): here it is only given what it
+// needs, told what is measured in what it made, and its video sent. One scene at a time.
+
+/** The scene of this work whose film its agent cuts, or null: what is left of it is only to be drawn, or it is done where the agent is not. */
+export const filmToCut = (at) => (at.far ? null : (at.options.hooks?.[0] ?? null));
+
+/** Before a film is cut: the scenes that have no sketch are drawn and sent, the film is brought and listened to, and all of it is laid out in a folder of its own. */
+async function layOutFilm(at) {
+  await needTools();
+  const plan = planThere(at);
+  const id = filmToCut(at);
+  const hook = plan.hooks.find((one) => one.id === id);
+  /** Nothing the agent does changes that: the work ends, or their page would say for half an hour that it goes on. */
+  const end = async (why) => {
+    await goes(at, {}, { failed: why });
+    at.save({ done: true });
+    throw new Over(`${why} Tell them, and call status of openadstudio-web: it says what comes next.`);
+  };
+  if (!hook) await end('That scene is not in the plan any more.');
+  const draw = (at.options.draw ?? []).filter((one) => plan.hooks.some((other) => other.id === one));
+  if (draw.length && !at.state.drawn) {
+    const drawn = await drawnFor(at, plan, draw);
+    if (drawn.uploads.length) await goes(at, drawn, { done: false });
+    at.save({ drawn: true });
+  }
+  const missed = await bringFilms(at, plan, [id]);
+  if (missed.size) throw new UserError(`The film of ${nameOf(hook)} could not be brought: ${missed.get(id)} It is not lost: call begin again with the same ticket.`);
+  const listener = await bringListener(at);
+  at.emit(`Listening to ${nameOf(hook)} and laying out its frames.`);
+  const cut = await studio.layOutFilm(id, { ws: at.ws, signal: at.signal });
+  const heard = Array.isArray(readJson(join(at.root, ...`${takeOf(plan, id)}.json`.split('/')))?.heard);
+  return { cut, deaf: heard ? null : `This computer could not listen to the film, so the brief gives the times of the script. ${listener?.why ? `The listener (${LISTENER_FILE}) could not be brought: ${listener.why}` : 'The tool doctor says what is missing.'} The film can be cut all the same: look at the mouths.` };
+}
+
+/** What a video is told by: another one made since is not the one that was looked at. */
+const videoThere = async (at, id) => {
+  const file = join(at.root, 'creative', 'cut', id, 'video.mp4');
+  return existsSync(file) ? hashOf(file) : null;
+};
+
+/** How much of a line is heard in the video, in words. The listener does not know the names of products, so a part of one is no fault by itself. */
+const heardOf = (match) => (match === null ? 'nobody could listen to it' : match >= 0.75 ? 'heard' : match >= 0.4 ? 'heard in part: a name the listener does not know, or a word that was cut' : 'NOT HEARD: listen to that stretch again');
+
+/** What is measured in the video the agent made, and its frames, for it to look at. */
+export async function checkFilm(at) {
+  await needTools();
+  const id = filmToCut(at);
+  const seal = await videoThere(at, id);
+  at.emit('Measuring the video and laying out its frames.');
+  const look = await studio.lookAtFilm(id, { ws: at.ws, signal: at.signal });
+  const { measures: m } = look;
+  const span = (list) => list.map(({ from, to }) => `${from} to ${to} s`).join(', ');
+  if (m) at.save({ looked: seal });
+  const fails = look.findings.filter((one) => one.level === 'fail');
+  return [
+    look.problems.length ? `It cannot be sent as it is:\n${look.problems.map((text) => `- ${text}`).join('\n')}` : '',
+    m ? `It lasts ${look.seconds} s, ${m.width}x${m.height}, ${m.fps} frames a second. Loudness ${m.loudness ?? 'not measured'} LUFS, highest peak ${m.peak ?? 'not measured'} dB. Silences over 1.5 s: ${m.silence?.length ? span(m.silence) : 'none'}. A picture that stands still: ${m.still?.length ? span(m.still) : 'none'}.` : '',
+    look.findings.length ? `Checks:\n${some(look.findings.map(findingLine), 20).join('\n')}` : m ? 'The checks found nothing.' : '',
+    look.lines.length ? `Where each line is in the video, and how much of it is heard:\n${look.lines.map((line) => `- ${line.start} s “${line.say}”: ${heardOf(line.match)}`).join('\n')}${look.heard ? `\nAll that is heard in it: “${look.heard.slice(0, 1500)}”` : ''}` : '',
+    look.out?.length ? `Not in it: ${listed(look.out.map((line) => `“${line.say}”`))}.` : '',
+    look.sheets.length ? `Its frames, two a second, with what TikTok leaves clear inside the red line. Open every one:\n${look.sheets.map((sheet) => `- ${sheet}`).join('\n')}` : '',
+    look.problems.length || fails.length ? 'Put that right, make the video again and call check.' : 'What is measured is right. What it looks like only your eyes can say: look at it as the brief asks. When you would put your own money on it, call send.',
+  ].filter(Boolean).join('\n\n');
+}
+
+/** What an agent's cut goes with, when it is one that can be taken and was looked at. */
+async function filmGoes(at) {
+  await needTools();
+  const plan = planThere(at);
+  const id = filmToCut(at);
+  const seal = await videoThere(at, id);
+  if (seal && at.state.looked !== seal) throw new UserError('Nobody has looked at this video yet. Call check, open its frames, and send it when it is right.');
+  const look = await studio.lookAtFilm(id, { ws: at.ws, signal: at.signal });
+  if (look.problems.length) throw new UserError(`It cannot be sent as it is:\n${look.problems.map((text) => `- ${text}`).join('\n')}\nPut that right, make the video again, call check, and then send.`);
+  await studio.keepFilm(id, look, { ws: at.ws, signal: at.signal });
+  return videoFiles(at, plan, id);
+}
+
+/** Finishes every film that is ready, one after the other, and draws the scenes that have no sketch. Needs nobody: it ends the work by itself. For the sketches, and for the workshop (docs/web.md): a film is cut by its owner's agent. */
+export async function finishScenes(at) {
+  await needTools();
+  const plan = planThere(at);
   const known = (ids) => (Array.isArray(ids) ? ids : []).filter((id) => plan.hooks.some((hook) => hook.id === id));
   const [ids, draw] = [known(at.options.hooks), known(at.options.draw)];
   const failed = await bringFilms(at, plan, ids);
@@ -532,8 +623,9 @@ export async function finishScenes(at) {
     `${done.length ? `${done.length} ${done.length === 1 ? 'video is' : 'videos are'} finished and on their dashboard (${at.client.base}). ` : ''}${sketched.length ? `${sketched.length} ${sketched.length === 1 ? 'scene is' : 'scenes are'} drawn. ` : ''}Nothing was paid.`,
     ...done.map((id) => videoReport(at, plan, id)),
     ...(why.length ? [`Not done:\n${why.map((text) => `- ${text}`).join('\n')}`] : []),
-    ...(unheard.length ? [`This computer could not listen to ${named(unheard)}, so the captions follow the script and may come a little before or after the word. ${listener?.why ? `The listener (${LISTENER_FILE}) could not be brought: ${listener.why}` : 'The tool doctor says what is missing.'} Once it can, call work of openadstudio-web with {"what":"finish"}: the captions go on the words, for nothing.`] : []),
+    ...(unheard.length && onServer() ? [`Nobody could listen to ${named(unheard)}, so its captions follow the script and may come a little before or after the word.`] : unheard.length ? [`This computer could not listen to ${named(unheard)}, so the captions follow the script and may come a little before or after the word. ${listener?.why ? `The listener (${LISTENER_FILE}) could not be brought: ${listener.why}` : 'The tool doctor says what is missing.'} Once it can, call work of openadstudio-web with {"what":"finish"}: the captions go on the words, for nothing.`] : []),
     ...(answer.text ? [answer.text] : []),
+    'Call status of openadstudio-web for what comes next.',
     ...(done.length ? ['Open the frames of each and look at them as somebody who has never seen it: words over a face, a caption that comes late, a card nobody can read. Tell them what you see, and that they can watch it on the dashboard.'] : []),
   ].join('\n\n');
 }
@@ -557,7 +649,9 @@ function videoReport(at, plan, id) {
  */
 export async function goes(at, { files = {}, uploads = [] }, { reply = '', done = true, failed = null } = {}) {
   const logo = at.state.logo && !files['brand.json'] ? brandGoes(at) : { files: {}, uploads: [] };
-  const sent = await sendFiles(at.client, [...uploads, ...logo.uploads], { signal: at.signal, emit: at.emit, sent: at.sent });
+  // Two scenes that are drawn the same have one sketch between them, and it is sent once.
+  const each = [...new Map([...uploads, ...logo.uploads].map((one) => [one.path, one])).values()];
+  const sent = await sendFiles(at.client, each, { signal: at.signal, emit: at.emit, sent: at.sent });
   const answer = await at.client.send({ files: { ...logo.files, ...files }, uploads: sent, reply, done, ...(failed ? { failed } : {}) }, { signal: at.signal });
   // What was sent is used up, taken or not: OpenAdStudio says next time what it kept.
   at.sent.clear();
@@ -576,7 +670,8 @@ export const STEPS = {
   'revise-creatives': { writes: ['creative/plan.json'], draws: true, before: layOutAds, after: planGoes },
   'judge-creatives': { writes: ['creative/judge.json'], needs: ['creative/judge.json'], before: layOutVideos, after: opinionGoes },
   'review-results': { writes: ['results/review.json'], needs: ['results/review.json'] },
-  'finish-creatives': { writes: [], alone: finishScenes },
+  // Its files are the video and what is said of it, in the folder of the scene (cut.mjs). With no film to cut, or where the agent cannot reach the files, nobody has to do anything.
+  'finish-creatives': { writes: [], alone: (at) => (filmToCut(at) ? null : finishScenes), before: layOutFilm, look: checkFilm, after: filmGoes, works: (at) => [CUT.folder(filmToCut(at))] },
   // Out of the OpenAdStudio of this computer, and never through the folder the rest is done in (bring.mjs).
   'bring-business': { writes: [], brings: true },
 };

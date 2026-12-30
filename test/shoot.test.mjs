@@ -330,14 +330,21 @@ test('a take is listened to once, in the language of the ad, and its words are k
     await withListening(true, async ({ calls }) => {
       const heard = [{ text: 'Hola', from: 0, to: 0.4 }];
       assert.deepEqual(await wordsOfTake(file, { language: 'es', work }), heard);
-      assert.match(calls()[0], /whisper=model=listener\.bin:language=es:/);
+      // With a voice from its first instant, the first line of a film would be lost: it is given a little silence, which is then taken off.
+      assert.match(calls()[0], /adelay=200:all=1,whisper=model=listener\.bin:language=es:/);
       assert.deepEqual(await wordsOfTake(file, { language: 'es', work }), heard);
       assert.equal(calls().length, 1);
-      assert.deepEqual(takeRecord(file), { usd: 1.2, url: 'https://files.test/x.mp4', heard }, 'what was paid is still written there');
+      assert.deepEqual(takeRecord(file), { usd: 1.2, url: 'https://files.test/x.mp4', heard, ear: 2 }, 'what was paid is still written there');
       assert.deepEqual(readdirSync(work).filter((name) => /listener|words/.test(name)), []);
       await hearWords(file, { language: 'es:destination=/etc/x', work });
       assert.match(calls()[1], /language=auto:/, 'only a language is ever written in the filter');
-    }, '{"start":0,"end":400,"text":"Hola"}\n');
+      // One that was listened to without that silence is listened to once more.
+      const { ear: _, ...older } = takeRecord(file);
+      writeFileSync(file.replace('.mp4', '.json'), JSON.stringify({ ...older, heard: [{ text: 'Adiós', from: 1, to: 2 }] }));
+      assert.deepEqual(await wordsOfTake(file, { language: 'es', work, hear: async () => null }), [{ text: 'Adiós', from: 1, to: 2 }], 'with nothing to hear it with, those words are better than none');
+      assert.deepEqual(await wordsOfTake(file, { language: 'es', work }), heard);
+      assert.deepEqual([takeRecord(file).ear, calls().length], [2, 3]);
+    }, '{"start":200,"end":600,"text":"Hola"}\n');
   } finally {
     delete process.env.OPENADSTUDIO_WHISPER_MODEL;
   }

@@ -34,7 +34,7 @@ let count = 0;
 let on;
 
 /** A server with a door, two people on file, and what was asked of their processes. */
-async function open({ callPerson, folder = join(scratch, `data-${(count += 1)}`), waitMs = 50 } = {}) {
+async function open({ callPerson, folder = join(scratch, `data-${(count += 1)}`), waitMs = 50, changes } = {}) {
   const server = http.createServer();
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   const url = `http://127.0.0.1:${server.address().port}`;
@@ -67,6 +67,7 @@ async function open({ callPerson, folder = join(scratch, `data-${(count += 1)}`)
     },
     log: (req, id) => (req.person = id),
     waitMs,
+    changes,
   });
   server.on('request', (req, res) => {
     const address = new URL(req.url, url);
@@ -181,7 +182,7 @@ for (const [client_id, name, kind, redirect_uri] of [
     const page = await ask('GET', authorizePath(askedBy(one)), browser('ana'));
     assert.match(page.text, new RegExp(`Connect ${name}\\?`));
     assert.match(page.text, /ana@example\.com/);
-    assert.match(page.text, /It cannot<\/h2>\s*<p>Pay, publish or turn an ad on\. That is always a click of yours here\./);
+    assert.match(page.text, /It cannot<\/h2>\s*<p>Pay, publish or turn an ad on without you\. That is a click of yours here, or a budget that you give it here\./);
     assert.ok(page.text.includes(`Connect it only if you have just asked for this yourself in ${name}. If somebody sent you here,`));
 
     const back = await answerPage(one);
@@ -198,7 +199,7 @@ for (const [client_id, name, kind, redirect_uri] of [
 
     const status = await say(first.access_token, { method: 'tools/call', params: { name: 'status' } });
     assert.equal(status.json.result.content[0].text, `All is well for ${on.ana.id}.`);
-    assert.deepEqual(on.calls[0].headers, { 'x-openads-by': 'agent', 'x-openads-agent': name, 'x-openads-agent-id': agentsOf()[0].id });
+    assert.deepEqual(on.calls[0].headers, { 'x-openads-by': 'agent', 'x-openads-agent': encodeURIComponent(name), 'x-openads-agent-id': agentsOf()[0].id });
 
     const { json: second } = await renew(first.refresh_token, { client_id });
     assert.notEqual(second.access_token, first.access_token);
@@ -226,14 +227,166 @@ test('a program nobody knows registers, and the page says so without repeating i
   assert.deepEqual([agentsOf()[0].client, agentsOf()[0].name], ['other', 'Your agent']);
 });
 
-test('registering takes only addresses of this computer, and keeps nothing', async () => {
-  for (const redirect_uris of [undefined, [], ['https://evil.example/callback'], ['http://localhost:1/callback', 'https://evil.example/callback'], [7], 'http://localhost:1/callback']) {
+test('registering takes only addresses of this computer or of an agent that is known, and keeps nothing', async () => {
+  for (const redirect_uris of [undefined, [], ['https://evil.example/callback'], [7], 'http://localhost:1/callback', Array(21).fill('http://localhost:1/callback')]) {
     const { status, json } = await ask('POST', '/oauth/register', { json: { redirect_uris } });
     assert.deepEqual([status, json.error], [400, 'invalid_redirect_uri'], JSON.stringify(redirect_uris));
+    assert.match(json.error_description, /comes in with a key, made at http:\/\/127\.0\.0\.1:\d+\/#connections/);
   }
+  // Some bring all they have at once, and one more some day: they are given the ones that are good.
+  const several = ['cursor://anysphere.cursor-mcp/oauth/callback', 'https://www.cursor.com/agents/mcp/oauth/callback', 'http://localhost:8787/callback'];
+  const { status, json } = await ask('POST', '/oauth/register', { json: { redirect_uris: [...several, 'https://evil.example/callback'] } });
+  assert.deepEqual([status, json.redirect_uris], [201, several]);
+  const page = await ask('GET', authorizePath(askedBy(program({ client_id: json.client_id, redirect_uri: 'https://evil.example/callback' }))), browser('ana'));
+  assert.equal(page.status, 400, 'the one that was left out is still not gone to');
   for (const body of ['nonsense', '[]', 'null']) assert.equal((await ask('POST', '/oauth/register', { body, headers: { 'Content-Type': 'application/json' } })).json.error, 'invalid_client_metadata');
   assert.equal((await ask('POST', '/oauth/register', { body: JSON.stringify({ client_name: 'x'.repeat(70_000) }) })).status, 413);
   assert.deepEqual(readdirSync(on.folder, { recursive: true }).filter((name) => name.endsWith('.json')).length, 2, 'the two people, and nothing else');
+});
+
+// ------------------------------------------------------------------- the ones that live on the web
+
+for (const [name, kind, client_id, redirect_uri] of [
+  ['Claude', 'claude', 'https://claude.ai/oauth/mcp-hosted-client', 'https://claude.ai/api/mcp/auth_callback'],
+  ['ChatGPT', 'chatgpt', 'https://chatgpt.com/oauth/client.json', 'https://chatgpt.com/connector_platform_oauth_redirect'],
+  ['ChatGPT', 'chatgpt', 'https://chatgpt.com/oauth/a1B2/client.json', 'https://chatgpt.com/connector/oauth/a1B2'],
+  ['Grok Bot', 'grok-bot', 'https://cursor.com/oauth/mcp-client.json', 'https://www.cursor.com/bot/mcp/oauth/callback'],
+  ['Grok', 'grok', 'https://grok.com/oauth/mcp-client.json', 'https://grok.com/connectors-oauth-exchange-code/'],
+  ['Gemini', 'gemini', null, 'https://oauth-redirect.googleusercontent.com/r/openadstudio'],
+]) {
+  test(`${name} signs in from the web at ${redirect_uri}`, async () => {
+    // One with no document of its own registers first.
+    const id = client_id ?? (await ask('POST', '/oauth/register', { json: { redirect_uris: [redirect_uri] } })).json.client_id;
+    const one = program({ client_id: id, redirect_uri });
+    const page = await ask('GET', authorizePath(askedBy(one)), browser('ana'));
+    assert.match(page.text, new RegExp(`Connect ${name}\\?`));
+    assert.doesNotMatch(page.text, /on this computer/, 'it is not there');
+    assert.ok(page.text.includes(`It answers at ${new URL(redirect_uri).host}.`));
+    assert.ok(page.headers['content-security-policy'].includes(`form-action 'self' ${new URL(redirect_uri).origin}`));
+
+    const back = await answerPage(one);
+    assert.equal(`${back.origin}${back.pathname}`, redirect_uri);
+    const { json } = await exchange(one, back.searchParams.get('code'));
+    assert.deepEqual([agentsOf()[0].client, agentsOf()[0].name], [kind, name]);
+    assert.ok(await opens(json.access_token));
+    const { status, json: again } = await renew(json.refresh_token, { client_id: id });
+    assert.equal(status, 200);
+    assert.ok(await opens(again.access_token));
+  });
+}
+
+test('one that lives on the web is named by where it is answered, whatever it says it is', async () => {
+  // Claude Code's document, answered in ChatGPT: the page says ChatGPT, which is who gets the code.
+  const page = await ask('GET', authorizePath(askedBy(program({ client_id: CLAUDE, redirect_uri: 'https://chatgpt.com/connector_platform_oauth_redirect' }))), browser('ana'));
+  assert.match(page.text, /Connect ChatGPT\?/);
+  assert.doesNotMatch(page.text, /Claude/);
+  // And one that says it is of the web but answers on a computer is a program nobody knows.
+  const other = await ask('GET', authorizePath(askedBy(program({ client_id: 'https://grok.com/oauth/mcp-client.json' }))), browser('ana'));
+  assert.match(other.text, /Connect this program\?/);
+  assert.doesNotMatch(other.text, /Grok/);
+});
+
+test('a program that says who it is with an address of its own comes in, and nothing is read from there', async () => {
+  // `fetch` throws in these tests: had its document been looked for, this would not end well.
+  for (const [client_id, redirect_uri, name] of [
+    ['https://hermesagent.com/oauth/client-metadata.json', 'http://127.0.0.1:27890/callback', 'Hermes'],
+    ['https://some.agent.example/oauth/client.json', 'http://127.0.0.1:18789/oauth/mcp/callback', 'Your agent'],
+    ['https://cursor.com/oauth/mcp-client.json', 'cursor://anysphere.cursor-mcp/oauth/callback', 'Cursor'],
+  ]) {
+    const one = program({ client_id, redirect_uri });
+    const page = await ask('GET', authorizePath(askedBy(one)), browser('ana'));
+    assert.equal(page.status, 200, client_id);
+    if (redirect_uri.startsWith('cursor:')) {
+      assert.match(page.headers['content-security-policy'], /form-action 'self' cursor:[;\s]/);
+      assert.match(page.text, /It answers in Cursor\./);
+    }
+    const back = await answerPage(one);
+    assert.ok(back.href.startsWith(redirect_uri), back.href);
+    const { json } = await exchange(one, back.searchParams.get('code'));
+    assert.equal(agentsOf().at(-1).name, name);
+    // Somebody else's id does not renew it, whichever of the known ones it says.
+    assert.equal((await renew(json.refresh_token, { client_id: CODEX })).json.error, 'invalid_grant');
+    assert.equal((await renew(json.refresh_token, { client_id })).status, 200);
+  }
+});
+
+// ------------------------------------------------------------------- the ones that cannot sign in
+
+const fromPage = (who, extra = {}) => ({ headers: { Cookie: `openadstudio=${who}`, Origin: on.url, 'x-openads-token': pageOf(who), ...extra } });
+const makeKey = (who, name) => ask('POST', '/oauth/agents', { ...fromPage(who), json: { name } });
+
+test('a key made on the page opens /mcp for the agent it was made for, and nothing else', async () => {
+  const { status, json, headers } = await makeKey('ana', '  My <b>n8n</b>   robot ');
+  assert.equal(status, 200, JSON.stringify(json));
+  assert.match(json.key, /^oak_[\w-]{43}$/);
+  assert.equal(headers['cache-control'], 'no-store');
+  assert.deepEqual(json.agents.map(({ id, name, ...rest }) => [id === json.id, name, Object.keys(rest)]), [[true, 'My b n8n b robot', ['since', 'last']]]);
+  const said = await say(json.key, { method: 'tools/call', params: { name: 'status' } });
+  assert.equal(said.json.result.content[0].text, `All is well for ${on.ana.id}.`);
+  assert.deepEqual(on.calls[0].headers, { 'x-openads-by': 'agent', 'x-openads-agent': 'My%20b%20n8n%20b%20robot', 'x-openads-agent-id': json.id });
+  // In the address it is not looked for, and what is kept of it opens nothing.
+  assert.equal((await ask('POST', `/mcp?key=${json.key}`, { json: { jsonrpc: '2.0', id: 1, method: 'ping' } })).status, 401);
+  for (const other of [agentsOf()[0].key, `oak_${'A'.repeat(43)}`, json.key.replace('oak_', 'oa_'), json.key.slice(4)]) assert.equal(await opens(other), false);
+  // It is no way to a sign-in either.
+  assert.equal((await renew(json.key)).json.error, 'invalid_grant');
+  const files = readdirSync(on.folder, { recursive: true, withFileTypes: true }).filter((item) => item.isFile());
+  assert.ok(files.every((item) => !readFileSync(join(item.parentPath, item.name), 'utf8').includes(json.key.slice(4))), 'the key is on the disk');
+  // Put out like any other.
+  assert.deepEqual((await ask('DELETE', `/oauth/agents/${json.id}`, fromPage('ana'))).json, { agents: [] });
+  assert.equal(await opens(json.key), false);
+});
+
+test('only somebody on our own page makes a key, and it says for which agent', async () => {
+  const body = { json: { name: 'Muse' } };
+  assert.equal((await ask('POST', '/oauth/agents', body)).status, 401);
+  assert.equal((await ask('POST', '/oauth/agents', { ...body, ...fromPage('ana', { 'x-openads-token': 'another' }) })).status, 403);
+  assert.equal((await ask('POST', '/oauth/agents', { ...body, ...fromPage('ana', { Origin: 'https://evil.example' }) })).status, 403);
+  assert.equal((await ask('POST', '/oauth/agents', { ...body, ...fromPage('ben', { 'x-openads-token': pageOf('ana') }) })).status, 403);
+  for (const json of [{}, { name: '' }, { name: ' <> ' }, { name: 7 }, [], null]) assert.equal((await ask('POST', '/oauth/agents', { ...fromPage('ana'), json })).status, 400, JSON.stringify(json));
+  assert.equal((await ask('GET', '/oauth/agents', fromPage('ana'))).status, 405);
+  // An agent has no way to one: what it holds is no session of the page.
+  const { access_token: token } = await signIn();
+  assert.equal((await ask('POST', '/oauth/agents', { ...body, headers: { Authorization: `Bearer ${token}`, Origin: on.url } })).status, 401);
+  assert.equal(agentsOf().length, 1);
+  assert.deepEqual(agentsOf('ben'), []);
+});
+
+test('a program that has a key and not a sign-in can sign itself out too', async () => {
+  const { json } = await makeKey('ana', 'Hermes');
+  assert.ok(await opens(json.key));
+  assert.equal((await ask('POST', '/oauth/revoke', { form: { token: json.key } })).status, 200);
+  assert.equal(await opens(json.key), false);
+  assert.deepEqual(agentsOf(), []);
+});
+
+test('nobody makes or ends keys without end: each is written to the disk while everybody waits', async () => {
+  await on.close();
+  const asked = [];
+  let wait = null;
+  on = await open({ changes: (person) => (asked.push(person), wait) });
+  const { json } = await makeKey('ana', 'Hermes');
+  wait = 42;
+  for (const said of [await makeKey('ana', 'Another'), await ask('DELETE', `/oauth/agents/${json.id}`, fromPage('ana'))]) {
+    assert.deepEqual([said.status, said.headers['retry-after'], said.json.error], [429, '42', 'That is too many changes. Try again in 42 seconds.']);
+  }
+  assert.deepEqual([agentsOf().map(({ name }) => name), new Set(asked)], [['Hermes'], new Set([on.ana.id])]);
+});
+
+test('a key nobody has used for ninety days is over, and one that is used is not', async () => {
+  const [used, left] = [(await makeKey('ana', 'Muse')).json, (await makeKey('ana', 'Another')).json];
+  for (let month = 0; month < 4; month += 1) {
+    mock.timers.tick(29 * DAY);
+    assert.ok(await opens(used.key), `month ${month}`);
+  }
+  assert.equal(await opens(left.key), false);
+  assert.deepEqual(agentsOf().map(({ name }) => name), ['Muse'], 'and it is not on the page any more');
+});
+
+test('a page of a stranger cannot use /mcp through a browser, and the sites of the agents can', async () => {
+  const { access_token: token } = await signIn();
+  for (const [origin, status] of [['https://evil.example', 403], ['https://claude.ai.evil.example', 403], ['null', 403], ['https://claude.ai', 200], ['https://chatgpt.com', 200], ['https://grok.com', 200], [on.url, 200]]) {
+    assert.equal((await say(token, { method: 'ping' }, { Origin: origin })).status, status, origin);
+  }
 });
 
 // ------------------------------------------------------------------- a link somebody sent
@@ -253,10 +406,23 @@ test('a return address that is not of this computer is never gone to, whatever i
     'http://localhost:1/callback?next=https://evil.example',
     'http://localhost:1/callback#x',
     'http://localhost:1/callback/../elsewhere',
-    'http://localhost:1/callback/a/b',
-    'http://localhost:1/',
-    'http://localhost:1/callback/',
+    'http://localhost:1/callback/%2e%2e/elsewhere',
+    'http://localhost:1//evil.example',
     'http://localhost:99999/callback',
+    'https://claude.ai.evil.example/api/mcp/auth_callback',
+    'https://claude.ai@evil.example/api/mcp/auth_callback',
+    'http://claude.ai/api/mcp/auth_callback',
+    'https://claude.ai/api/mcp/auth_callback/../../../elsewhere',
+    'https://claude.ai/api/mcp/auth_callback?next=https://evil.example',
+    'https://claude.ai/public/artifacts/one',
+    'https://chatgpt.com/connector/oauth/',
+    'https://chatgpt.com/connector/oauth/a/b',
+    'https://chatgpt.com/share/one',
+    'https://grok.com/share/one',
+    'https://www.cursor.com/',
+    'cursor://evil.extension/oauth/callback',
+    'https://oauth-redirect.googleusercontent.com/r/',
+    'https://evil.googleusercontent.com/r/one',
     'http://localhost:1/callback\r\nSet-Cookie: openadstudio=ben',
     ' http://localhost:1/callback',
     '//localhost:1/callback',
@@ -271,7 +437,7 @@ test('a return address that is not of this computer is never gone to, whatever i
 });
 
 test('nothing is gone back to either when it is not known who asks, or a parameter comes twice', async () => {
-  for (const client_id of ['', 'https://evil.example/client.json', `${CLAUDE}/`, `${CLAUDE}?x`, 'https://chatgpt.com/oauth/codex/../../evil/client.json', 'https://chatgpt.com/oauth/codex/a/b/client.json', 'openadstudio-short', 'constructor']) {
+  for (const client_id of ['', 'http://evil.example/client.json', 'https://evil.example', `${CLAUDE}?x`, `${CLAUDE}#x`, 'https://chatgpt.com/oauth/codex/../../evil/client.json', 'https://claude.ai@evil.example/client.json', 'openadstudio-short', 'constructor']) {
     const { status, headers } = await ask('GET', authorizePath(askedBy(program({ client_id }))), browser('ana'));
     assert.deepEqual([status, headers.location], [400, undefined], client_id);
   }
@@ -531,7 +697,7 @@ test('nothing that opens a door is written down, only hashes', async () => {
   const kept = files.map((item) => readFileSync(join(item.parentPath, item.name), 'utf8')).join('\n');
   assert.match(kept, new RegExp(agentsOf()[0].id));
   for (const secret of [code, first.access_token, first.refresh_token, second.access_token, second.refresh_token]) assert.ok(!kept.includes(secret.slice(4)), 'a secret is on the disk');
-  assert.deepEqual(Object.keys(agentsOf()[0]).sort(), ['access', 'access_before', 'access_before_ends', 'access_ends', 'before', 'before_ends', 'client', 'id', 'last_at', 'name', 'refresh', 'refresh_ends', 'since', 'unused']);
+  assert.deepEqual(Object.keys(agentsOf()[0]).sort(), ['access', 'access_before', 'access_before_ends', 'access_ends', 'before', 'before_ends', 'claim', 'client', 'id', 'last_at', 'name', 'refresh', 'refresh_ends', 'since', 'unused']);
 });
 
 test('no other token opens /mcp: not one of Upload-Post, nor a refresh token, nor a code', async () => {
@@ -604,13 +770,13 @@ test('a conversation begins, lists its tools and calls one, in every version of 
   for (const version of ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']) {
     const begun = await say(token, { method: 'initialize', params: { protocolVersion: version, capabilities: {}, clientInfo: { name: 'x', version: '1' } } });
     assert.equal(begun.json.result.protocolVersion, version);
-    assert.deepEqual(begun.json.result.capabilities, { tools: {} });
+    assert.deepEqual(begun.json.result.capabilities, { tools: {}, events: {} });
     assert.ok(begun.json.result.instructions.length <= 4096);
     const headers = { 'MCP-Protocol-Version': version, 'Mcp-Session-Id': begun.headers['mcp-session-id'] };
     const ready = await ask('POST', '/mcp', { json: { jsonrpc: '2.0', method: 'notifications/initialized' }, headers: { ...headers, Authorization: `Bearer ${token}` } });
     assert.deepEqual([ready.status, ready.text], [202, '']);
     const { json: listed } = await say(token, { method: 'tools/list' }, headers);
-    assert.deepEqual(listed.result.tools.map(({ name }) => name).sort(), ['add_ad', 'business', 'competitor', 'conversion', 'dashboard', 'film', 'launch', 'look', 'signups', 'status', 'stop', 'turn_off', 'turn_on', 'wait', 'work']);
+    assert.deepEqual(listed.result.tools.map(({ name }) => name).sort(), ['add_ad', 'agency', 'business', 'competitor', 'conversion', 'dashboard', 'film', 'launch', 'look', 'signups', 'status', 'stop', 'turn_off', 'turn_on', 'wait', 'work']);
     assert.equal((await say(token, { method: 'tools/call', params: { name: 'status', arguments: {} } }, headers)).json.result.isError, undefined);
   }
   assert.equal((await say(token, { method: 'initialize', params: { protocolVersion: '1999-01-01' } })).json.result.protocolVersion, '2025-11-25');

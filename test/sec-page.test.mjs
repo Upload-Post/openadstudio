@@ -17,7 +17,7 @@ globalThis.fetch = async (to) => {
 };
 
 const { openPage, wordsOf } = await import('./fixtures/web-page/page.mjs');
-const { agentRun, at, ended, question, standIn, video } = await import('./fixtures/web-page/states.mjs');
+const { agentRun, at, ended, question, runByAgent, standIn, video } = await import('./fixtures/web-page/states.mjs');
 const { securityHeaders } = await import('../server/security.mjs');
 const { creativeState } = await import('../server/studio.mjs');
 
@@ -95,6 +95,8 @@ const PLACES = [
   ['a video for another network', at('made', (data) => (data.networks = NETWORKS)), 'launch'],
   ['a question on its page', at('fal', (data) => (data.asks = [question()])), 'yes'],
   ['a question on top of the others', at('fal', (data) => (data.asks = [question()])), 'home'],
+  ['what the agent may spend', at('running'), 'improve'],
+  ['an agent that was stopped', at('running', runByAgent({ state: 'stopped', open: false, stopped_at: new Date().toISOString(), stopped_by: 'owner' })), 'improve'],
   ['a plan of the other kind', local, 'create'],
   ['its voice', local, 'create', { create_panel: 'chose' }],
   ['a look at a video of it', { ...local, creative: { ...local.creative, videos: [{ ...video(FIRST), hook, kind: undefined, current: true }] } }, 'create', { watch_ask: hook }],
@@ -110,7 +112,7 @@ const OWN = {
 const spends = ({ ask, body }) => {
   if (ask === 'POST /api/runs') return body.task === 'make-creatives' ? body.cap_usd > 0 && body.task : ['launch-ads', 'add-ad', 'put-ad'].includes(body.task) && body.task;
   if (ask.startsWith('POST /api/asks/')) return body.approve === true && 'yes';
-  return ['/api/launch/start', '/api/launch/ad/on', '/api/watch', '/api/plan/voice-sample'].find((path) => ask === `POST ${path}`) ?? false;
+  return ['/api/agency/budget', '/api/agency/on', '/api/launch/start', '/api/launch/ad/on', '/api/watch', '/api/plan/voice-sample'].find((path) => ask === `POST ${path}`) ?? false;
 };
 const spent = () => server.sent.map(spends).filter(Boolean);
 const label = (el) => wordsOf(el) || el.attributes['aria-label'];
@@ -186,7 +188,7 @@ test('just back at the page, no press pays, publishes or turns anything on; a se
     }
   }
   assert.deepEqual(wrong, []);
-  assert.deepEqual([...kinds].sort(), ['/api/launch/ad/on', '/api/launch/start', '/api/plan/voice-sample', '/api/watch', 'add-ad', 'launch-ads', 'make-creatives', 'put-ad', 'yes']);
+  assert.deepEqual([...kinds].sort(), ['/api/agency/budget', '/api/agency/on', '/api/launch/ad/on', '/api/launch/start', '/api/plan/voice-sample', '/api/watch', 'add-ad', 'launch-ads', 'make-creatives', 'put-ad', 'yes']);
   t.diagnostic(`${ways} ways to spend`);
 });
 

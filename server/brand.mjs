@@ -6,19 +6,14 @@
 
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import http from 'node:http';
-import https from 'node:https';
-import { isIP } from 'node:net';
 import { join } from 'node:path';
-import { pipeline } from 'node:stream';
-import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 
-import { cloud, currentWorkspace, readJson, writeJson } from './config.mjs';
+import { currentWorkspace, onServer, readJson, writeJson } from './config.mjs';
 import { OWN_FIELD, fieldFrom, hexOf, hslOf } from './creative.mjs';
-import { outdoors, privateIp } from './files.mjs';
 import { footageDir, indexFootage, listFootage } from './footage.mjs';
 import { moveFile } from './held.mjs';
-import { ffmpeg } from './media.mjs';
+import { ffmpeg, pictureFacts } from './media.mjs';
+import { askThere, publicAddress } from './outside.mjs';
 import { UserError, readInputs, safeHttpUrl, workspaceDir } from './workspace.mjs';
 
 /**
@@ -27,9 +22,10 @@ import { UserError, readInputs, safeHttpUrl, workspaceDir } from './workspace.mj
  * - `colors`, `fonts`: how many of each are kept. `candidates`: the colours weighed before the logo has its say;
  *   `least`: what a colour must count to be one. `near`: two colours closer than this (in RGB) are one, and so are two whose hues are
  *   less than `hue` degrees apart.
- * - `logo`: the name the logo is kept under, with the footage.
+ * - `logo`: the name the logo is kept under, with the footage. `logoSide`: a picture with more pixels a side is no logo,
+ *   and takes hundreds of MB to open however little its file weighs.
  */
-export const BRAND = { sheets: 6, sheetBytes: 900_000, pageBytes: 1_500_000, logoBytes: 2_000_000, hops: 4, timeoutMs: 12_000, colors: 5, candidates: 12, least: 6, fonts: 3, near: 28, hue: 14, logo: 'brand-logo' };
+export const BRAND = { sheets: 6, sheetBytes: 900_000, pageBytes: 1_500_000, logoBytes: 2_000_000, logoSide: 5000, hops: 4, timeoutMs: 12_000, colors: 5, candidates: 12, least: 6, fonts: 3, near: 28, hue: 14, logo: 'brand-logo' };
 
 const brandFile = (ws) => join(workspaceDir(ws), 'brand.json');
 
@@ -106,9 +102,57 @@ export function rankColours(candidates = [], marks = []) {
 }
 
 // ------------------------------------------------------------ the page, pure
+//
+// Whoever wrote the page is nobody we know, and what reads it here does nothing else meanwhile. So each expression goes
+// over a text once, or no further than a count it says itself: one that starts again at every letter takes minutes over a
+// page that was made for it.
+
+/** What is between each `open` and the first `close` after it, which `begins` tells from other text (where it begins, or -1). */
+function between(text, open, close, begins = (at) => at + open.length) {
+  const low = text.toLowerCase();
+  const found = [];
+  for (let at = low.indexOf(open); at >= 0; ) {
+    const from = begins(at);
+    if (from < 0) {
+      at = low.indexOf(open, at + open.length);
+      continue;
+    }
+    const to = low.indexOf(close, from);
+    if (to < 0) break;
+    found.push({ at, from, to, text: text.slice(from, to), next: to + close.length });
+    at = low.indexOf(open, to + close.length);
+  }
+  return found;
+}
+
+/** A stylesheet without its comments. One that never ends takes the rest with it, as in a browser. */
+function withoutComments(css) {
+  let left = '';
+  let at = 0;
+  for (const comment of between(css, '/*', '*/')) {
+    left += css.slice(at, comment.at);
+    at = comment.next;
+  }
+  const open = css.indexOf('/*', at);
+  return left + css.slice(at, open < 0 ? undefined : open);
+}
+
+/** The rules of a stylesheet, `[selector, what it says]`: the end of a selector that is very long, and the innermost of what is nested. */
+function rulesOf(css) {
+  const pieces = css.split('}');
+  // What is after the last one never ends.
+  return pieces.slice(0, -1).flatMap((piece) => {
+    const at = piece.lastIndexOf('{');
+    const selector = piece.slice(Math.max(piece.lastIndexOf('{', at - 1) + 1, at - SELECTOR), at).trim();
+    return at > 0 && selector ? [[selector, piece.slice(at + 1)]] : [];
+  });
+}
+/** The most that is read of a selector, and of what one line of a rule sets. */
+const SELECTOR = 400;
+const VALUE = 1500;
 
 const attr = (tag, name) => {
-  const match = tag.match(new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i'));
+  const match = tag.match(new RegExp(`\\s${name}\\s{0,9}=\\s{0,9}(?:"([^"]{0,4000})"|'([^']{0,4000})'|([^\\s>]{1,4000}))`, 'i'));
   return match ? (match[1] ?? match[2] ?? match[3] ?? '').trim() : null;
 };
 const decode = (text) => String(text ?? '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'");
@@ -190,7 +234,7 @@ export function brandFromPage({ html = '', css = [], url = null } = {}) {
   };
 
   // The page's own words about itself.
-  const tags = page.match(/<(?:meta|link|img|base)\b[^>]*>/gi) ?? [];
+  const tags = page.match(/<(?:meta|link|img|base)\b[^<>]*>/gi) ?? [];
   const logos = [];
   const sheets = [];
   for (const tag of tags) {
@@ -232,41 +276,40 @@ export function brandFromPage({ html = '', css = [], url = null } = {}) {
   }
 
   // The stylesheets: the page's own <style> blocks and inline styles count with the files it links.
-  const inline = [...page.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map((match) => match[1]);
-  const styled = [...page.matchAll(/\sstyle\s*=\s*"([^"]{4,600})"/gi)].map((match) => `[style]{${decode(match[1])}}`);
-  const text = [...css, ...inline, ...styled].map((sheet) => String(sheet ?? '').replace(/\/\*[\s\S]*?\*\//g, '')).join('\n');
+  const inline = between(page, '<style', '</style', (at) => (/[\s>]/.test(page[at + 6] ?? '') ? page.indexOf('>', at) + 1 || -1 : -1)).map((block) => block.text);
+  const styled = [...page.matchAll(/\sstyle\s{0,9}=\s{0,9}"([^"]{4,600})"/gi)].map((match) => `[style]{${decode(match[1])}}`);
+  const text = [...css, ...inline, ...styled].map((sheet) => withoutComments(String(sheet ?? ''))).join('\n');
 
   const variables = new Map();
-  for (const match of text.matchAll(/(--[\w-]+)\s*:\s*([^;{}]{1,200})/g)) if (!variables.has(match[1])) variables.set(match[1], match[2].trim());
+  for (const match of text.matchAll(/(?<![\w-])(--[\w-]{1,80})\s{0,9}:\s{0,9}([^;{}]{1,200})/g)) if (!variables.has(match[1])) variables.set(match[1], match[2].trim());
   for (const [name, value] of variables) {
     if (/font|family|typeface/i.test(name)) {
       // A variable for a family, never one for a size, a weight or the features of a font.
       if (!/feature|variation|size|weight|height|spacing|style|smooth|stretch|display$|synthesis|kerning/i.test(name)) font(firstFamily(value, variables), 8, /head|display|title/i.test(name) ? 'headings' : /body|sans|base|text/i.test(name) ? 'body' : null);
     } else if (NAMED.test(name)) count(value, 45, 'a colour the site names as its own');
   }
-  for (const match of text.matchAll(/@font-face\s*\{([^}]*)\}/gi)) {
-    const family = match[1].match(/font-family\s*:\s*([^;}]+)/i);
+  for (const match of text.matchAll(/@font-face\s{0,9}\{([^{}]*)\}/gi)) {
+    const family = match[1].match(/font-family\s{0,9}:\s{0,9}([^;}]{1,200})/i);
     if (family) font(family[1], 4, null);
   }
-  for (const match of text.matchAll(/([^{}]{1,400})\{([^{}]*)\}/g)) {
-    const selector = match[1].trim();
+  for (const [selector, says] of rulesOf(text)) {
     if (selector.startsWith('@font-face')) continue;
     const action = ACTION.test(selector);
-    for (const part of match[2].split(';')) {
+    for (const part of says.split(';')) {
       const at = part.indexOf(':');
-      if (at < 0) continue;
+      if (at < 0 || at > 200) continue;
       const property = part.slice(0, at).trim().toLowerCase();
-      const value = part.slice(at + 1).trim();
+      const value = part.slice(at + 1, at + 1 + VALUE).trim();
       if (property === 'font-family' || property === 'font') {
         // The shorthand names the family last, after the size; one written with a variable in it says nothing readable.
         if (property === 'font' && (/var\(/.test(value) || !/\d/.test(value))) continue;
-        const stack = property === 'font' ? value.replace(/^.*?\d[\w.%/]*\s+(?=["'\w-])/, '') : value;
+        const stack = property === 'font' ? value.slice(0, 200).replace(/^.*?\d[\w.%/]{0,40}\s{1,9}(?=["'\w-])/, '') : value;
         font(firstFamily(stack, variables), BODY.test(selector) ? 20 : HEADING.test(selector) ? 14 : 1, HEADING.test(selector) ? 'headings' : BODY.test(selector) ? 'body' : null);
         continue;
       }
       const base = property === 'background-color' || property === 'background' ? 3 : property === 'fill' || property === 'stroke' ? 2 : property === 'color' || /^border(?:-\w+)*-color$|^border(?:-\w+)?$|^outline(?:-color)?$|^accent-color$|^caret-color$/.test(property) ? 1 : 0;
       if (!base) continue;
-      const resolved = value.replace(/var\(\s*(--[\w-]+)[^)]*\)/g, (whole, name) => variables.get(name) ?? whole);
+      const resolved = value.replace(/var\(\s{0,9}(--[\w-]{1,80})[^)]{0,200}\)/g, (whole, name) => variables.get(name) ?? whole);
       for (const found of resolved.match(COLOR) ?? []) count(found, base * (action ? 4 : 1), action ? 'buttons and links' : property.startsWith('background') ? 'backgrounds' : 'text and lines');
       if (!COLOR.test(resolved) && /^[\d.]+\s+[\d.]+%\s+[\d.]+%$/.test(resolved)) count(resolved, base * (action ? 4 : 1), action ? 'buttons and links' : 'text and lines');
       COLOR.lastIndex = 0;
@@ -275,7 +318,7 @@ export function brandFromPage({ html = '', css = [], url = null } = {}) {
 
   // Shades of one colour are one colour: the most used of them speaks for all.
   const merged = [];
-  for (const entry of [...colours.values()].sort((one, other) => other.score - one.score)) {
+  for (const entry of [...colours.values()].sort((one, other) => other.score - one.score).slice(0, 500)) {
     const same = merged.find((kept) => apart(kept.hex, entry.hex) < BRAND.near || sameHue(kept.hex, entry.hex));
     if (same) {
       same.score += entry.score;
@@ -366,58 +409,6 @@ export function brandNote(ws = currentWorkspace()) {
 // ------------------------------------------------------------ reading the site
 
 /**
- * Refuses an address that is not a public web page: another scheme, this machine, or a private network. Answers the
- * numbers its name has: whoever goes there goes to one of these. On the web, where the machine and its network are not the
- * owner's, only the usual two ports, and none of the names that stay indoors.
- */
-async function publicAddress(address, lookup) {
-  const url = new URL(address);
-  if (!['http:', 'https:'].includes(url.protocol)) throw new Error('not a web address');
-  const host = url.hostname.replace(/^\[|\]$/g, '');
-  if (!host || /^localhost$|\.local$|\.internal$/i.test(host)) throw new Error('not a public address');
-  if (cloud() && (url.port || url.username || url.password || !outdoors(url))) throw new Error('not a public address');
-  const found = (isIP(host) ? [{ address: host }] : await lookup(host, { all: true })).map(({ address: number }) => ({ address: number, family: isIP(number) }));
-  if (!found.length || found.some((entry) => privateIp(entry.address))) throw new Error('not a public address');
-  return found;
-}
-
-const UNPACK = { gzip: createGunzip, 'x-gzip': createGunzip, deflate: createInflate, br: createBrotliDecompress };
-
-/**
- * One GET to the numbers that were checked (`found`) and to nowhere else. `fetch` would look the name up again for itself,
- * and whoever owns the name may answer another number by then: one of the inside of the server. Answers what `get` reads
- * of a `Response`.
- */
-export function askThere(address, { headers = {}, signal = null } = {}, found) {
-  const url = new URL(address);
-  return new Promise((resolve, reject) => {
-    const asked = (url.protocol === 'https:' ? https : http).get(
-      url,
-      {
-        // A connection of its own: one kept from before may be to another number.
-        agent: false,
-        headers: { ...headers, 'accept-encoding': 'gzip, deflate, br' },
-        ...(signal ? { signal } : {}),
-        lookup: (_host, { all }, done) => (all ? done(null, found) : done(null, found[0].address, found[0].family)),
-      },
-      (answer) => {
-        const packed = answer.headers['content-encoding'];
-        const unpack = Object.hasOwn(UNPACK, packed ?? '') ? UNPACK[packed]() : null;
-        const status = answer.statusCode;
-        resolve({
-          status,
-          ok: status >= 200 && status < 300,
-          // The size a packed one says it has is not that of what is in it, which is counted as it is read.
-          headers: { get: (name) => (unpack && name === 'content-length' ? null : (answer.headers[name] ?? null)) },
-          body: unpack ? pipeline(answer, unpack, () => {}) : answer,
-        });
-      }
-    );
-    asked.on('error', reject);
-  });
-}
-
-/**
  * Gets one public address, following its redirects by hand so each hop is checked, and reading no more than `max`
  * bytes. Answers `{ bytes, type, url }`. Sends nothing of the owner: a plain GET with a generic name.
  */
@@ -447,6 +438,20 @@ async function get(address, { max, signal, fetcher, lookup, accept }) {
     }
   }
   throw new Error('too many redirects');
+}
+
+/**
+ * Whether a page is there, asked before an ad sends anybody to it: whoever wrote its address may have made it up. Only one
+ * that says it is not, or a name nobody has, is missing: a page that does not want a program to read it is there all the same.
+ */
+export async function pageIsThere(address, { fetcher = onServer() ? askThere : (url, options) => globalThis.fetch(url, options), lookup = dnsLookup, enabled = !process.env.NODE_TEST_CONTEXT } = {}) {
+  if (!enabled) return true;
+  try {
+    await get(address, { fetcher, lookup, max: BRAND.pageBytes, accept: 'text/html,*/*;q=0.5' });
+    return true;
+  } catch (error) {
+    return !/^answered (?:404|410)$/.test(error?.message ?? '') && error?.code !== 'ENOTFOUND';
+  }
 }
 
 /** What a picture is, from its first bytes: only what the footage keeps and ffmpeg reads. */
@@ -490,7 +495,7 @@ async function logoColours(file, signal) {
  * links, and its logo, which is kept with the footage as `brand-logo.*` for the closing card. Whatever cannot be read
  * is left out; a site that does not answer leaves what was on file, with why. `fetcher` and `lookup` are for tests.
  */
-export async function readBrand(ws = currentWorkspace(), { signal = null, fetcher = cloud() ? askThere : (address, options) => globalThis.fetch(address, options), lookup = dnsLookup, colours = logoColours, now = () => new Date() } = {}) {
+export async function readBrand(ws = currentWorkspace(), { signal = null, fetcher = onServer() ? askThere : (address, options) => globalThis.fetch(address, options), lookup = dnsLookup, colours = logoColours, now = () => new Date() } = {}) {
   const site = readInputs(ws)?.url;
   if (!site) throw new UserError('Add your website first.');
   const before = readJson(brandFile(ws)) ?? {};
@@ -516,7 +521,8 @@ export async function readBrand(ws = currentWorkspace(), { signal = null, fetche
     try {
       const picture = await get(candidate.url, { ...options, max: BRAND.logoBytes, accept: 'image/png,image/jpeg,image/webp,*/*;q=0.5' });
       const kind = pictureKind(picture.bytes);
-      if (!kind) continue;
+      const facts = kind && pictureFacts(picture.bytes);
+      if (!facts || Math.max(facts.width, facts.height) > BRAND.logoSide) continue;
       const dir = footageDir(ws);
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       for (const ext of ['png', 'jpg', 'webp']) if (ext !== kind) rmSync(join(dir, `${BRAND.logo}.${ext}`), { force: true });

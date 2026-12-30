@@ -122,10 +122,11 @@ import { pickFace } from './cast.mjs';
 import { findChrome } from './chrome.mjs';
 import { checkFilm, checkFilms, checkLayout, checkPlan as lintPlan, checkVideo, findingsFrom, findingsOf, languageOf, measuresFrom, priceFindings, wordingRules } from './check.mjs';
 import { download, runAttempts, submissionKey, withFal } from './fal.mjs';
+import { CUT, cutBrief, layOutCut, lookAtCut, mostOf } from './cut.mjs';
 import { copyKept, dropKept, headOf, holdUpload, kept as onFile, needRoom, toTake } from './files.mjs';
 import { MUSIC_CHOICE_VERSION, MUSIC_MODELS, bedStart, usualMusicModel, makeEffects, mixBounds, mixGraph, musicCostOf, musicModel, nextGain, readLevels, soundEvents, speechTimes, LEVEL } from './sound.mjs';
 import { footageDir, indexFootage, listFootage } from './footage.mjs';
-import { FINISH, finishFilm, filmAss, misheard } from './finish.mjs';
+import { FINISH, colourOf, finishFilm, filmAss, misheard } from './finish.mjs';
 import { copyOver, discard, moveFile, removeAll } from './held.mjs';
 import { localVoiceStatus, makeReference, sayLocally } from './localvoice.mjs';
 import { perspectiveFilter } from './camera.mjs';
@@ -172,6 +173,8 @@ export function paidIn(ws, make, counted = 0) {
 
 /** What the workspace paid fal in all, per version and per make (creative.mjs ledgerTotals). */
 export const spending = (ws = currentWorkspace()) => ledgerTotals(ledgerOf(ws));
+/** Every payment on it, with when it was made: `{ at, usd, kind, make, versions }`. */
+export const paidEntries = (ws = currentWorkspace()) => ledgerOf(ws).entries ?? [];
 
 /**
  * The ledger on file; with none yet, what was paid before it existed, so a total never starts at nothing: the makes'
@@ -844,6 +847,12 @@ function readVideos(ws, plan) {
     .sort((a, b) => (place.get(a.hook) ?? place.size) - (place.get(b.hook) ?? place.size) || a.hook.localeCompare(b.hook));
 }
 
+/** Which finished videos there are and when each was cut, without working out whether the plan still asks for it. */
+export function videoMarks(ws = currentWorkspace()) {
+  const dir = outDir(ws);
+  return existsSync(dir) ? readdirSync(dir).filter(isRecord).map((name) => readJson(join(dir, name))).filter((video) => hasVideo(dir, video)).map(({ hook, made_at }) => ({ hook, made_at })) : [];
+}
+
 /** The finished videos beside the plan as it is now; `current` marks the ones that plan still asks for. */
 export const madeVideos = (ws = currentWorkspace()) => readVideos(ws, readPlan(ws)?.plan ?? null);
 
@@ -1240,14 +1249,21 @@ const even = (value) => Math.max(2, Math.round(value / 2) * 2);
  * read yet (runAttempts): a piece lost while it ran is read from its job, not paid again. `sent` are the ones whose
  * sending fal never answered: they may be paid for, so they are not asked again without a word (runAttempts). In the web
  * version, `stopped`: when the owner pressed Stop on one fal had taken, until fal takes it again (afterStop).
+ *
+ * `maybe`: films that fal may have charged for and no ledger has, `{ usd, at }` by the name of the sending or of the job: one
+ * whose sending was never answered, or that somebody stopped when fal had it. fal does not say whether those are paid for,
+ * so whoever films inside a budget has them counted (agency.mjs): stopping and filming again would else cost nothing. One
+ * goes once fal answers to that very sending, or its film is here and on the ledger.
  */
 const attemptsFile = (ws) => join(assetsDir(ws), 'attempts.json');
 function attemptsOf(ws) {
   const kept = readJson(attemptsFile(ws));
   const map = (value, ok) => (value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).filter(([, item]) => ok(item))) : {});
   const stopped = map(kept?.stopped, (at) => typeof at === 'string');
+  const maybe = map(kept?.maybe, (one) => Number.isFinite(one?.usd) && one.usd > 0 && Number.isFinite(Date.parse(one.at)));
   return {
     ...(Object.keys(stopped).length ? { stopped } : {}),
+    ...(Object.keys(maybe).length ? { maybe } : {}),
     attempts: map(kept?.attempts, (value) => Number.isInteger(value) && value > 0),
     jobs: map(kept?.jobs, (job) => job && typeof job.request_id === 'string' && typeof job.endpoint_id === 'string' && Number.isInteger(job.attempt)),
     sent: map(kept?.sent, (value) => Number.isInteger(value) && value >= 0),
@@ -1260,6 +1276,13 @@ function saveAttempts(ws, change) {
   const now = attemptsOf(ws);
   change(now);
   writeJson(attemptsFile(ws), now);
+}
+
+/** Writes in `now` that fal may have charged `usd` under a name, or takes it back (null). */
+function mayHavePaid(now, name, usd) {
+  const { [name]: _, ...others } = now.maybe ?? {};
+  now.maybe = usd > 0 ? { ...others, [name]: { usd, at: now.maybe?.[name]?.at ?? new Date().toISOString() } } : others;
+  if (!Object.keys(now.maybe).length) delete now.maybe;
 }
 
 /** Lets go of the jobs of these pieces: nothing is to be read from them any more. */
@@ -1301,12 +1324,15 @@ function nameFor(ws) {
 async function runPieces(fal, ws, requests, options = {}) {
   // Whose they are at fal is kept with each: only that account can say later what became of it.
   const account = (await fal.account?.()) ?? null;
-  const { attempts, jobs, sent } = attemptsOf(ws);
+  const { attempts, jobs, sent, maybe = {} } = attemptsOf(ws);
   const put = (map, store, value) => {
     if (value === null) delete map[store];
     else map[store] = value;
   };
-  return runAttempts(fal, requests, {
+  const priceOf = (store) => requests.find((one) => one.store === store)?.about?.usd;
+  // Sent before under the same name and never answered: what fal says of this sending says nothing of that one.
+  const doubted = new Set(Object.keys(maybe));
+  const answers = await runAttempts(fal, requests, {
     attempts,
     jobs,
     sent,
@@ -1316,12 +1342,21 @@ async function runPieces(fal, ws, requests, options = {}) {
         put(now.jobs, store, job);
         if (job && now.stopped) delete now.stopped[store];
       }),
-    onSent: (store, attempt) => saveAttempts(ws, (now) => put(now.sent, store, attempt)),
+    onSent: (store, attempt) =>
+      saveAttempts(ws, (now) => {
+        const name = `${store}/${attempt ?? now.sent[store] ?? 0}`;
+        if (Number.isFinite(priceOf(store)) && !doubted.has(name)) mayHavePaid(now, name, attempt === null ? null : priceOf(store));
+        put(now.sent, store, attempt);
+      }),
     account,
     hold: true,
     ...(cloud() ? { careful: true, name: nameFor(ws) } : {}),
     ...options,
   });
+  // One in doubt that was there after all goes on the ledger now.
+  const here = requests.filter((_, index) => answers[index]?.ok).map(({ store }) => `${store}/${attempts[store] ?? 0}`).filter((name) => doubted.has(name));
+  if (here.length) saveAttempts(ws, (now) => here.forEach((name) => mayHavePaid(now, name, null)));
+  return answers;
 }
 
 /** The first of each piece (`by` its storage key): two lines with the same words are one piece, made and paid once. */
@@ -3304,6 +3339,18 @@ export const filmedScenes = (plan, ws = currentWorkspace()) => {
   return plan.hooks.filter((hook) => have.has(takeKey(plan, hook))).map((hook) => hook.id);
 };
 
+/**
+ * What the films that are on no ledger may cost, in dollars: `held`, the ones fal took and has not given back, and `maybe`,
+ * the ones it may have charged for and nobody will ever know (attemptsFile), begun after `since`.
+ */
+export function filmsAtFal(ws = currentWorkspace(), { since = null } = {}) {
+  const held = Object.values(heldTakes(ws));
+  const ids = new Set(held.map((job) => job.request_id));
+  const add = (list) => list.reduce((sum, usd) => sum + (Number.isFinite(usd) ? usd : 0), 0);
+  const maybe = Object.entries(attemptsOf(ws).maybe ?? {}).filter(([name, { at }]) => !ids.has(name) && !(Date.parse(at) < Date.parse(since ?? '')));
+  return { held: add(held.map((job) => job.about?.usd)), maybe: round(add(maybe.map(([, { usd }]) => usd)), 2) };
+}
+
 /** The scenes of a plan whose film is paid for, by name: it is here, or fal has it and it comes by itself (heldTakes). */
 export const paidScenes = (plan, ws = currentWorkspace()) => {
   const have = new Set([...filmedTakes(plan, ws), ...Object.keys(heldTakes(ws))]);
@@ -3619,6 +3666,9 @@ async function haveFilms(plan, versions, { ws, signal, connect, spend, left, mak
     await connect((fal) =>
       filmTakes(plan, wanted, { fal, sketchFile: (hook) => sketchOf(hook, ws, { signal }), ...(cloud() ? { look: (hook, path) => lookAgain(ws, hook, path) } : {}), run: (requests) => runPieces(fal, ws, requests, { signal }), keepAll: (items, each) => keepAll(items, each, signal), spend, drop: (key) => letGo(ws, key), prices: prices.values, left, make, emit: step, signal })
     ).catch(async (error) => {
+      if (signal?.aborted) saveAttempts(ws, (now) => {
+        for (const { key } of wanted) if (now.jobs[key]) mayHavePaid(now, now.jobs[key].request_id, now.jobs[key].about?.usd);
+      });
       if (cloud() && signal?.aborted && (await afterStop(ws, wanted.map(({ key }) => key), connect)) && error && typeof error === 'object') error.left = 'fal had it already and was told to stop. It may charge for it all the same.';
       // Cut off while fal films: the job is kept, so the owner is told it is not lost, instead of how the call failed.
       const waiting = heldTakes(ws);
@@ -3681,6 +3731,8 @@ const heldIn = (ws) => ({
   },
   drop: (key, answer) =>
     saveAttempts(ws, (now) => {
+      // Made all the same, it is on the ledger.
+      if (answer?.ok && now.jobs[key]) mayHavePaid(now, now.jobs[key].request_id, null);
       delete now.jobs[key];
       // fal said it failed, so nothing was paid: asked again, it is another piece, and not one it has seen (runAttempts `careful`).
       if (cloud() && answer?.ended) now.attempts[key] = (now.attempts[key] ?? 0) + 1;
@@ -3766,6 +3818,85 @@ export async function finishScenes({ hooks = null, ws = currentWorkspace(), sign
   });
 }
 
+// ---- a film that its owner's agent cuts by itself (cut.mjs), on the computer of the person
+
+const cutDir = (ws, id) => join(workspaceDir(ws), ...CUT.folder(id).split('/'));
+
+/** The icons an ad may show: of the networks it names, or, when what it shows is a post and it names none, of the ones the business posts to. */
+function iconsOf(hook, networks) {
+  const { title, tag, items = [] } = hook.cards ?? {};
+  const named = networksIn([...hook.lines.map((line) => line.say), title, tag, ...items.flatMap((item) => [item.title, item.line])].filter(Boolean).join('\n'));
+  const own = [...new Set([...named, ...items.flatMap((item) => item.networks ?? [])])];
+  return own.length ? own : hook.cards ? networks : [];
+}
+
+/**
+ * Leaves in the folder of a filmed scene all that whoever cuts it needs, and answers its brief. What an agent left there
+ * before stays: a change is made from its own files. The video there is of it, when it is of this very film, is beside them.
+ */
+export async function layOutFilm(id, { ws = currentWorkspace(), signal = null } = {}) {
+  const { plan, hook } = sceneOf(ws, id);
+  const take = takeFile(ws)(takeKey(plan, hook));
+  if (!onFile(take)) throw new UserError(`“${hook.name ?? hook.id}” is not filmed yet.`);
+  await videoTools();
+  const work = freshWork(workDir(ws));
+  let heard;
+  try {
+    heard = await wordsOfTake(take, { language: plan.language, work, signal });
+  } finally {
+    discard(work);
+  }
+  const { name, color, logo, networks } = brandOn(plan, hook, ws);
+  const dir = cutDir(ws, id);
+  const given = await layOutCut(hook, { dir, film: take, heard, logo: logo && existsSync(logo) ? logo : null, networks: iconsOf(hook, networks), signal });
+  const made = readJson(join(outDir(ws), `${id}.json`));
+  const file = join(outDir(ws), `${id}.mp4`);
+  const same = made?.take === takeKey(plan, hook);
+  if (same && existsSync(file)) copyOver(file, join(dir, 'before.mp4'));
+  else discard(join(dir, 'before.mp4'));
+  const { one_liner: does } = normalizeBusiness(readJson(join(workspaceDir(ws), 'business.json'))) ?? {};
+  return cutBrief(hook, {
+    folder: CUT.folder(id),
+    given,
+    brand: { name, color: colourOf(plan, { color }), about: does ?? null },
+    before: same && (made.how || existsSync(join(dir, 'before.mp4'))) ? { how: made.how ?? null, video: existsSync(join(dir, 'before.mp4')) ? 'before.mp4' : null } : null,
+    notice: aiNotice(plan, id),
+    language: plan.language,
+  });
+}
+
+/** What is measured in the video an agent made of a scene, as it is in its folder now (cut.mjs lookAtCut). */
+export const lookAtFilm = (id, { ws = currentWorkspace(), signal = null } = {}) => {
+  const { plan, hook } = sceneOf(ws, id);
+  return lookAtCut(hook, { dir: cutDir(ws, id), language: plan.language, signal });
+};
+
+/** Puts the video an agent made of a scene in the place of its finished one, with what is written down of it. `look`: what lookAtFilm said of that very file. */
+export async function keepFilm(id, look, { ws = currentWorkspace(), signal = null } = {}) {
+  const { plan, hook } = sceneOf(ws, id);
+  const dir = outDir(ws);
+  const hash = versionHash(plan, id, { ws });
+  const cut = join(cutDir(ws, id), 'video.mp4');
+  const was = readJson(join(dir, `${id}.json`));
+  if (was?.how && was.version_hash !== hash && was.sha256 === createHash('sha256').update(readFileSync(cut)).digest('hex')) throw new UserError(`This is the very video there was of “${hook.name ?? id}” before what was asked of it. Change it as the brief says, call check, and then send.`);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = join(dir, `${id}.mp4`);
+  copyOver(cut, file);
+  await Promise.all([
+    ffmpeg(['-ss', '0.7', '-i', file, '-frames:v', '1', '-vf', 'scale=540:-2', '-q:v', '3', join(dir, `${id}.jpg`)], { signal, timeoutMs: 60_000 }),
+    cutCover(file, join(dir, `${id}-cover.jpg`), { signal }),
+  ]);
+  const bytes = readFileSync(file);
+  const sent = { seconds: look.seconds, bytes: bytes.length, made_at: new Date().toISOString(), version_hash: hash, shots: look.shots, pieces: look.pieces, how: look.how };
+  const video = { ...recordOf(plan, hook, sent), sha256: createHash('sha256').update(bytes).digest('hex') };
+  Object.assign(video, firstMade(video, dir));
+  writeJson(join(dir, `${id}.json`), video);
+  const { change: _, ...measures } = look.measures;
+  const dumb = look.lines.filter((line) => line.match !== null && line.match < 0.4).map((line) => ({ id: 'misheard', level: 'warn', shot: line.id, at: round(line.start, 1), what: `Line ${line.id.slice(1)}, “${line.say}”, cannot be made out in the video.`, fix: 'Listen to it before you launch it. If a word was cut, ask for that cut again. If it was said wrong, film it again.' }));
+  writeJson(join(dir, `${id}.check.json`), { hook: id, version_hash: video.version_hash, made_at: video.made_at, checked_at: new Date().toISOString(), findings: [...look.findings, ...dumb], measures });
+  return video;
+}
+
 /** The scenes in the test whose film is here and whose finished video is not of the plan as it is: what is left to do, for nothing. */
 export function toFinish(ws = currentWorkspace()) {
   const read = readPlan(ws);
@@ -3775,12 +3906,15 @@ export function toFinish(ws = currentWorkspace()) {
   return openings(plan).filter((hook) => !done.has(hook.id) && onFile(takeFile(ws)(takeKey(plan, hook)))).map((hook) => hook.id);
 }
 
-/** The scenes whose finished video is right and whose film nobody could listen to: its captions follow the script, and can go on the words for nothing. */
+/**
+ * The scenes whose finished video is right and whose film nobody could listen to: its captions follow the script, and can go
+ * on the words for nothing. Not the ones an agent cut: it put each word where it saw it said.
+ */
 export function unheard(ws = currentWorkspace()) {
   const read = readPlan(ws);
   if (!isActed(read?.plan) || read.problems.length) return [];
   const { plan } = read;
-  const done = new Set(readVideos(ws, plan).filter((video) => video.current).map((video) => video.hook));
+  const done = new Set(readVideos(ws, plan).filter((video) => video.current && !video.how).map((video) => video.hook));
   const film = (hook) => takeFile(ws)(takeKey(plan, hook));
   return openings(plan).filter((hook) => done.has(hook.id) && onFile(film(hook)) && !Array.isArray(takeRecord(film(hook))?.heard)).map((hook) => hook.id);
 }
@@ -3914,6 +4048,8 @@ function recordOf(plan, hook, sent) {
     pieces: listOf(sent.pieces, 200)
       .filter(({ at, from, to }) => [at, from, to].every(Number.isFinite))
       .map(({ at, from, to }) => ({ at, from, to })),
+    // Cut by an agent: how it did it, in its words, for whoever changes it next.
+    ...(text(sent.how, CUT.how) ? { how: text(sent.how, CUT.how) } : {}),
   };
 }
 
@@ -3960,8 +4096,8 @@ export async function acceptVideo(ws, id, { uploads = {}, record, check = null }
   if (!onFile(film) || !takeRecord(film)?.endpoint) throw new UserError('that scene is not filmed as it is now.');
   if (record?.version_hash !== versionHash(plan, id, { ws })) throw new UserError('it is of the scene as it was before its last change: call begin again, and it is cut as it is now.');
   // Its film, which may be a little longer than it was asked for, and the closing card after it.
-  const most = hook.seconds + (hook.end ? (hook.edit?.end ?? FINISH.closing) : 0) + 1.5;
-  if (record.seconds > most) throw new UserError(`it lasts ${round(record.seconds, 1)} s, and that scene and its closing are ${round(most - 1.5, 1)} s.`);
+  const most = mostOf(hook);
+  if (record.seconds > most) throw new UserError(`it lasts ${round(record.seconds, 1)} s, and that scene and its closing are ${round(most - CUT.room, 1)} s.`);
   const dir = outDir(ws);
   await keepLaunched(ws);
   const video = recordOf(plan, hook, { ...record, sketch: false });

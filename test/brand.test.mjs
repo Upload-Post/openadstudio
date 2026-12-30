@@ -72,6 +72,31 @@ test('the page says its colours, fonts, logo and stylesheets', () => {
   assert.deepEqual(read.sheets, ['https://acme.example/site.css']);
 });
 
+test('a page that was made to be slow to read is read as any other', () => {
+  const many = (piece, size = 400_000) => piece.repeat(Math.ceil(size / piece.length));
+  // Each would take minutes, or hours, if an expression began again at every letter of it.
+  const pages = [many('<meta'), many('<meta '), many('<style>'), many('<style '), many(' style="'), many(' style   '), `<link ${many('a="')}`, `<img${many(' src')}`, `<style>${many('a')}`];
+  const sheets = [
+    many('-'), many('--a'), many('--a '), many('--a:'), `--a${many(' ')}`, many('/*'), many('/* '), many('a'), many('{'), many('}'), many('a{'), many('@font-face{'), many('@font-face '),
+    ...['1', '1 ', 'var(--a', 'var(', 'rgb(', '#', ' ', 'a:', '-a'].map((piece) => `a{font:${many(piece)}}a{color:${many(piece)}}a{border${many(piece)}:1}`),
+    Array.from({ length: 40_000 }, (_, index) => `a{color:hsl(${index % 360},${60 + (index % 40)}%,${20 + (index % 60)}%)}`).join(''),
+  ];
+  for (const [index, given] of [...pages.map((html) => ({ html })), ...sheets.map((sheet) => ({ html: PAGE, css: [sheet] }))].entries()) {
+    const began = process.cpuUsage();
+    brand.brandFromPage({ ...given, url: 'https://acme.example/' });
+    const { user, system } = process.cpuUsage(began);
+    assert.ok(user + system < 4_000_000, `number ${index} took ${Math.round((user + system) / 1000)} ms`);
+  }
+});
+
+test('comments, nested rules and long selectors are read as a browser would', () => {
+  const read = (css) => brand.brandFromPage({ css: [css] }).colors.map((item) => item.hex);
+  assert.deepEqual(read('/* a{color:#ff0000} */ .btn{background:#2563eb /* one */;} /* not closed .btn{background:#16a34a}'), ['#2563EB']);
+  assert.deepEqual(read('@media (min-width: 1px){.btn{background:#2563eb}} .btn{background:#16a34a'), ['#2563EB']);
+  assert.deepEqual(read(`${'.a,'.repeat(300)}.btn{background:#2563eb}`), ['#2563EB']);
+  assert.deepEqual(brand.brandFromPage({ html: '<styles>.btn{background:#16a34a}</styles><STYLE media="all">.btn{background:#2563eb}</STYLE><style>.btn{background:#dc2626}' }).colors.map((item) => item.hex), ['#2563EB']);
+});
+
 test('a colour of the site that is also in its logo is the brand’s', () => {
   const candidates = [{ hex: '#02F0FF', score: 100, where: 'backgrounds' }, { hex: '#008060', score: 60, where: 'backgrounds' }];
   assert.equal(brand.rankColours(candidates)[0].hex, '#02F0FF');
@@ -125,7 +150,14 @@ test('a plan may be drawn in the business’s colour, and one without it keeps i
   assert.throws(() => creative.editPlan(PLAN, { look: { field: '#808080' } }), /colour/);
 });
 
-const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 1)]);
+/** What a PNG of that many pixels a side says of itself, which is all that is read of one here. */
+const pngOf = (side) => {
+  const bytes = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]), Buffer.from('IHDR'), Buffer.alloc(56, 1)]);
+  bytes.writeUInt32BE(side, 16);
+  bytes.writeUInt32BE(side, 20);
+  return bytes;
+};
+const PNG = pngOf(180);
 const site = (table) => {
   const asked = [];
   const fetcher = async (address, options) => {
@@ -183,6 +215,10 @@ test('an address that is not a public page is never asked, and a site that does 
   assert.match(kept.problem, /could not be read/);
   assert.ok(kept.colors.length);
   assert.ok(existsSync(join(footage.footageDir(), 'brand-logo.png')));
+  // A picture that would take hundreds of MB to open is no logo, however little it weighs: the next one is.
+  const huge = site({ 'https://acme.example/': { body: PAGE }, 'https://acme.example/apple-touch-icon.png': { body: pngOf(12_000) }, 'https://acme.example/img/logo.png': { body: pngOf(300) } });
+  await brand.readBrand('default', { fetcher: huge.fetcher, lookup, colours: async () => [] });
+  assert.equal(readFileSync(join(footage.footageDir(), 'brand-logo.png')).readUInt32BE(16), 300);
   // A stylesheet or a logo on a private address is skipped; the page itself is still read.
   const inner = site({ 'https://acme.example/': { body: PAGE.replace('/site.css', 'http://inside.example/site.css') } });
   const read = await brand.readBrand('default', { fetcher: inner.fetcher, lookup, colours: async () => [] });

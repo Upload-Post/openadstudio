@@ -237,6 +237,28 @@ test('it is by the site of the business that a question tells whether an ad lead
   assert.doesNotMatch(await question(), /changed the site/);
 });
 
+test('inside a budget too, an ad waits for their yes while the site on file is one an agent wrote', limit, async () => {
+  const { run } = await kit.toAds(await kit.settings({ mode: 'ad' }));
+  assert.equal(run.status, 'succeeded', run.error);
+  const { workspace, launch } = await kit.it.state();
+  const was = workspace.inputs;
+  // What the ads of the tests before may have spent today counts too.
+  assert.equal((await page('POST', '/api/agency/budget', { total: 900, day: 200, films: 0, show_first: false })).status, 200);
+  const agency = (body) => kit.it.agent('POST', '/api/agent/agency', body);
+  assert.equal((await agency({ action: 'test', question: 'Does it sell?', change: 'The scene.', expects: 'A sale.', enough: '60 euros', look: new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10), ads: Object.keys(launch.launch.ads) })).status, 200);
+  const turnOn = async () => (await kit.ask({ what: 'turn_on_all', why: 'To see whether it sells.' })).body;
+  assert.equal((await kit.it.agent('PUT', '/api/workspace/inputs', { ...was, url: 'https://another.example' })).status, 200);
+  const { ask, ...instead } = await turnOn();
+  assert.ok(ask, JSON.stringify(instead));
+  assert.deepEqual(ask.inside, { why: 'To see whether it sells.', away: true });
+  assert.match(ask.line, /An agent changed the site of this business in the last 7 days/);
+  assert.equal((await kit.it.state()).launch.launch.live_since, null, 'nothing is on');
+  // Once the page has theirs again, it is inside what they said yes to.
+  await page('PUT', '/api/workspace/inputs', { ...was, url: new URL(launch.launch.settings.landing_url).origin });
+  assert.match((await turnOn()).text ?? '', /^The ads are on/);
+  assert.equal((await page('POST', '/api/agency/stop', {})).status, 200);
+});
+
 test('a film that fal still has comes to the computer before its business goes to the web, or the business stays', { timeout: 110_000 }, async (t) => {
   // They load modules of the server: after the kits, which say first where its services are.
   const { film, holds, onTheirComputer } = await import('./fixtures/web-bring/computer.mjs');

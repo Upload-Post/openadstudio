@@ -1,6 +1,6 @@
 <h1 align="center">OpenAdStudio</h1>
 
-<p align="center"><b>Your own Claude Code or Codex, making video ads for TikTok, X and Pinterest.</b><br>
+<p align="center"><b>Your own AI, making video ads for TikTok, X and Pinterest, and running them.</b><br>
 You watch each ad as a free 3D sketch before you pay to film it.</p>
 
 <p align="center"><img src="https://raw.githubusercontent.com/Upload-Post/openadstudio/main/docs/img/sketch-to-film.webp" width="1128" alt="Four of our ads, each playing twice at once: on one side the 3D sketch with dolls, on the other the same second filmed with people. A line sweeps between them."></p>
@@ -10,7 +10,7 @@ You watch each ad as a free 3D sketch before you pay to film it.</p>
 - **You see it before you pay.** The whole scene plays first as a sketch: the pace, the camera, the captions, the joke. Your computer draws it for nothing, as many times as you like. Then it is filmed once, shot for shot.
 - **It looks like a scene, not like an ad.** Two people, something odd said out loud, and your product as the answer.
 - **It is judged by what you want.** Signups, sales or leads, never views. It says which ad to keep and which to turn off.
-- **Your accounts, your yes.** Nothing is filmed, published or spent until you say yes to the amount. Open source, with no subscription and no credits to buy.
+- **Your accounts, your yes.** Nothing is filmed, published or spent until you say yes to the amount: one by one, or once to a budget that your agent runs your ads in. Open source, with no subscription and no credits to buy.
 
 ## Ads like these
 
@@ -37,13 +37,13 @@ The Canoe had twice the clicks. Dinner brought the people. OpenAdStudio reads wh
 | --- | --- | --- | --- |
 | **1. Research** | Your business, your competitors, and the ads that keep running | Your Claude Code or Codex | Your own plan |
 | **2. Write** | Three scenes, each built like an ad that already works | Your Claude Code or Codex | Your own plan |
-| **3. Sketch** | The scene in 3D, with captions and a voice | Your computer | Free |
+| **3. Sketch** | The scene in 3D, designed from its script, with captions and a voice | Your Claude Code or Codex designs it, your computer draws it | Free |
 | **4. Film** | The same scene with people who look and sound real | [fal](https://fal.ai), with your account | About $1.50 to $3 for 18 seconds |
-| **5. Finish** | Captions on each word, your product, your logo | Your computer | Free, as often as you like |
+| **5. Finish** | Captions on each word, your product, your logo | Your computer. On a server, your own AI edits it on yours | Free, as often as you like |
 | **6. Launch** | Your ad on TikTok, X and Pinterest, each with its own budget | [Upload-Post](https://www.upload-post.com), with your account | The budget you say yes to |
-| **7. Improve** | Which to keep, which to turn off, and what to write next | OpenAdStudio, by arithmetic | Free |
+| **7. Improve** | Which to keep, which to turn off, and what to try next | Your Claude Code or Codex, inside a budget you gave it. Without one, OpenAdStudio does the sums and you decide | Free |
 
-It has no AI model of its own. [The guide](https://github.com/Upload-Post/openadstudio/blob/main/docs/guide.md) tells each step in full.
+It has no AI model of its own: on your computer it works with your Claude Code or Codex, and [on a server](#run-it-on-a-server) with [the AI you have](https://github.com/Upload-Post/openadstudio/blob/main/docs/guide.md#which-ai-you-can-use). [The guide](https://github.com/Upload-Post/openadstudio/blob/main/docs/guide.md) tells each step in full.
 
 ## Start
 
@@ -87,6 +87,7 @@ Then say what you want, in your own words: "How are my ads doing?", "Turn off th
 - **It starts OpenAdStudio by itself** when it is not running, and works on the same data as the page. You can use both at once.
 - **What costs nothing is done at once**: research, writing, changing a scene, the second opinion, reading the results, preparing ads that stay paused, and turning ads off.
 - **What costs money is asked to you**, by OpenAdStudio itself and with the most it can cost: filming, turning ads on, adding one, more days. So is publishing on your profile. You type the amount to say yes. If you are not there nothing is done, and the question waits on the page for half an hour. Each one, with your answer, is written in `approvals.jsonl`.
+- **Or you let it run your ads.** Say "Run my ads". The first time it asks you for a budget: the most in all, the most on one day, and what a sale is worth to you. Inside it your agent works as an agency would: it writes down what it wants to find out, turns off what does not sell, gives the money to what does, writes and films the next one, and leaves you a line each time. It cannot go past the budget, you see each new video before anybody else does, and one button stops everything. [How it works](https://github.com/Upload-Post/openadstudio/blob/main/docs/guide.md#let-your-agent-run-your-ads).
 - **Signing in** to fal and Upload-Post is done on the page, and so are the audiences. Your agent can put TikTok's pixel on your site: [what you want from your ads](https://github.com/Upload-Post/openadstudio/blob/main/docs/guide.md#what-you-want-from-your-ads).
 - **It stays on** when you close the terminal, so your page and your ads go on being read. `node bin/openadstudio.mjs stop` stops it.
 
@@ -94,7 +95,7 @@ The question protects you from an agent that uses these tools. An agent you let 
 
 ## Run it on a server
 
-The same OpenAdStudio can run on a server of yours, for you or for as many people as you like. Each one signs in with their own Upload-Post account and brings their own Claude Code or Codex and their own fal account. The videos are kept on its disk or in Cloudflare R2. [How to do it](https://github.com/Upload-Post/openadstudio/blob/main/docs/server.md), with Docker or Coolify.
+The same OpenAdStudio can run on a server of yours, for you or for as many people as you like. Each one signs in with their own Upload-Post account and brings their own AI and their own fal account: Claude, ChatGPT, Codex, Gemini, Grok, Cursor, OpenClaw, Hermes, or any other that takes an MCP server. It can be called by itself when there is something to do in your ads. The videos are kept on its disk or in Cloudflare R2. [How to do it](https://github.com/Upload-Post/openadstudio/blob/main/docs/server.md), with Docker or Coolify.
 
 ## Tests
 

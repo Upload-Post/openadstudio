@@ -14,7 +14,7 @@ import {
   cause,
   cloud,
   competitorName,
-  copySentence,
+  copyWords,
   copyText,
   doingNow,
   failureText,
@@ -325,7 +325,7 @@ export function logLine(event) {
     // 'Stopped' is only for a run the reader stopped. Anything else that did not end well failed.
     if (event.status === 'succeeded') [kind, label, body] = ['done', 'Done', 'Results saved.'];
     // Who stopped it, as the server recorded it (notes I10 9): the Stop button, or OpenAdStudio closing.
-    else if (event.status === 'cancelled') [kind, label, body] = ['meta', 'Stopped', event.stopped_by === 'server' ? 'OpenAdStudio was closed while it ran.' : event.stopped_by === 'agent' ? 'Stopped from Claude Code or Codex.' : 'Stopped with the Stop button.'];
+    else if (event.status === 'cancelled') [kind, label, body] = ['meta', 'Stopped', event.stopped_by === 'server' ? 'OpenAdStudio was closed while it ran.' : event.stopped_by === 'agent' ? 'Stopped by your agent.' : 'Stopped with the Stop button.'];
     else [kind, label, body] = ['err', 'Failed', event.error ?? 'It did not finish.'];
   } else return null;
   return h('div', { class: `ll ${kind} ${event.sub ? 'sub' : ''}` }, h('time', null, fmtClock(event.ts)), h('span', { class: 'll-kind' }, label), h('span', { class: 'll-body' }, body));
@@ -421,6 +421,9 @@ export function answersTo(asks) {
   );
 }
 
+/** Why the agent that runs the ads by itself asks for this: its own words, always as somebody's words and never as ours. */
+export const saidWhy = (item) => (item.inside?.why ? h('span', { class: 'ask-why' }, `${item.by} says: “${item.inside.why}”`) : null);
+
 /**
  * What an agent in a terminal asked for and only the owner may say yes to (server/asks.mjs), on top of every page: who
  * asks, what, and the yes with its amount on it. Two at most, the oldest first: the next ones come as these are answered.
@@ -436,7 +439,7 @@ export function askBar() {
       h(
         'div',
         { class: 'askbar-in' },
-        h('p', { class: 'askbar-text' }, h('span', { class: 'askbar-by' }, `${item.by} asks`), h('strong', null, `${item.title}?`), h('span', null, whoPays([item.line, item.note].filter(Boolean).join('\n')))),
+        h('p', { class: 'askbar-text' }, h('span', { class: 'askbar-by' }, `${item.by} asks`), h('strong', null, `${item.title}?`), h('span', null, whoPays([item.line, item.note, item.past].filter(Boolean).join('\n'))), saidWhy(item)),
         // On the web it has a page of its own, with the video it is about.
         cloud() ? h('button', { class: 'link-btn', type: 'button', onclick: () => go('yes') }, 'See it large') : null,
         answers[at]
@@ -543,7 +546,7 @@ function lineOf(action) {
 }
 
 /** What to tell the agent, large, with the button that copies it: on the web it is the next thing to do, so it is in the highlighter. */
-export const sayBox = (text) => h('div', { class: 'tell' }, h('q', null, text), button('Copy', copySentence, { tone: 'primary', 'data-key': 'say', 'aria-label': `Copy: ${text}` }));
+export const sayBox = (text) => h('div', { class: 'tell' }, h('q', null, text), button('Copy', () => copyWords(text), { tone: 'primary', 'data-key': 'say', 'aria-label': `Copy: ${text}` }));
 
 /**
  * One action from nextAction(), drawn. `size: 'hero'` is the card: kicker, title, line, then `body` (a field,

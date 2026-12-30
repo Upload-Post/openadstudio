@@ -20,7 +20,7 @@ const PROGRAM = fileURLToPath(new URL('./person.mjs', import.meta.url));
 const TOLD = ['OPENADSTUDIO_STORAGE', 'OPENADSTUDIO_R2_ENDPOINT', 'OPENADSTUDIO_R2_BUCKET', 'OPENADSTUDIO_R2_KEY_ID', 'OPENADSTUDIO_R2_SECRET', 'OPENADSTUDIO_R2_REGION', 'OPENADSTUDIO_QUOTA_GB', 'OPENADSTUDIO_SITE', 'OPENADSTUDIO_UPLOAD_POST_API', 'OPENADSTUDIO_UPLOAD_POST_MCP', 'OPENADSTUDIO_FAL_API', 'OPENADSTUDIO_FAL_MCP'];
 
 /** What says to a process whose it is, where their things are and with what they are sealed: the one of a person, and `openadstudio import`. */
-export const personEnv = ({ id, folder, url, keys, env }) => ({
+export const personEnv = ({ id, folder, url, keys, env, workshop = false }) => ({
   OPENADSTUDIO_HOME: folder,
   OPENADSTUDIO_CLOUD: '1',
   OPENADSTUDIO_URL: url,
@@ -28,6 +28,8 @@ export const personEnv = ({ id, folder, url, keys, env }) => ({
   OPENADSTUDIO_KEY: keys.person(id).toString('base64url'),
   OPENADSTUDIO_FILES_KEY: keys.files(id).toString('base64url'),
   TZ: 'UTC',
+  // That there is one, and never where it is.
+  ...(workshop ? { OPENADSTUDIO_WORKSHOP: 'yes' } : {}),
   ...Object.fromEntries(TOLD.filter((name) => env[name]).map((name) => [name, env[name]])),
 });
 
@@ -79,8 +81,8 @@ const token = () => randomBytes(32).toString('hex');
 /** What the page and the person see of the agents that are connected: never what lets them in. */
 export const agentsOf = (account) => (account.agents ?? []).map(({ id, name, since, last_at }) => ({ id, name, since, last: last_at ?? null }));
 
-/** `open(account)`: whether that person may still come in. `say(line)`: the server's log. `told(account)`: what their process is told of who works there. `program`: what runs for each, for tests. */
-export function createPeople({ data, url, keys, store, limits, env = process.env, times = {}, most = roomFor(), program = PROGRAM, say = () => {}, open = isOpen, told = (account) => ({ agents: agentsOf(account) }) }) {
+/** `open(account)`: whether that person may still come in. `say(line)`: the server's log. `told(account)`: what their process is told of who works there. `program`: what runs for each, for tests. `workshop`: whether there is one, and `finish(ticket)`, what has it do a piece of work by itself. */
+export function createPeople({ data, url, keys, store, limits, env = process.env, times = {}, most = roomFor(), program = PROGRAM, say = () => {}, open = isOpen, told = (account) => ({ agents: agentsOf(account) }), workshop = false, finish = null }) {
   const wait = { ...TIMES, ...times };
   mkdirSync(join(data, 'people'), { recursive: true, mode: 0o700 });
   const people = realpathSync(join(data, 'people'));
@@ -138,7 +140,7 @@ export function createPeople({ data, url, keys, store, limits, env = process.env
       one.child = spawn(process.execPath, [...flags, program], {
         cwd: folder,
         stdio: ['ignore', log, log, 'ipc'],
-        env: { ...personEnv({ id, folder, url, keys, env }), OPENADSTUDIO_TOKEN: one.token, OPENADSTUDIO_PRIVATE: one.secret, ...(apart ? { OPENADSTUDIO_SOCKET: path } : {}) },
+        env: { ...personEnv({ id, folder, url, keys, env, workshop }), OPENADSTUDIO_TOKEN: one.token, OPENADSTUDIO_PRIVATE: one.secret, ...(apart ? { OPENADSTUDIO_SOCKET: path } : {}) },
       });
     } finally {
       closeSync(log);
@@ -147,8 +149,11 @@ export function createPeople({ data, url, keys, store, limits, env = process.env
       const late = setTimeout(() => (one.child.kill('SIGKILL'), reject(new Error('it took too long to start'))), wait.start);
       one.child.on('message', (message) => {
         if (message?.ready) clearTimeout(late), resolve();
-        // The last thing it says: what it was doing may have changed since it was last looked at.
-        if (message && 'wake_at' in message) saysOfItself(id, message);
+        // The last thing it says: what it was doing may have changed since it was last looked at. One that is not leaving has something to do now.
+        if (message && 'wake_at' in message) {
+          const at = saysOfItself(id, message);
+          if (at && !one.leaving && one.awake && Date.parse(at) <= Date.now()) void due(id);
+        }
         if (typeof message?.email === 'string' && !one.said) (one.said = true), isNow(id, message);
         // Its folder is held for something else: it leaves by itself, and that is told instead of a start that went wrong.
         if (typeof message?.away === 'string') {
@@ -424,6 +429,13 @@ export function createPeople({ data, url, keys, store, limits, env = process.env
     return true;
   }
 
+  /** Has the workshop do the piece of work of a ticket. When it cannot, their process hears of it: nothing would wait for it but time. */
+  async function finishFor(one, ticket) {
+    if (await finish(ticket)) return;
+    say(`what ${one.id} had to be cut could not be`);
+    if (one.awake && !one.leaving) await errand(one, 'POST', '/api/private/unfinished', {}).catch(() => null);
+  }
+
   const waking = new Set();
   /** Does what somebody's clock asked for. One that could not be done waits a while instead of being tried at every look. */
   async function due(id) {
@@ -435,7 +447,9 @@ export function createPeople({ data, url, keys, store, limits, env = process.env
       const slept = !here.has(id);
       const one = await awake(id);
       if (slept) one.byClock = true;
-      const { status } = await errand(one, 'POST', '/api/private/due', {}, { timeout: 10 * 60_000 });
+      const { status, body } = await errand(one, 'POST', '/api/private/due', {}, { timeout: 10 * 60_000 });
+      // A film that is ready is cut with nobody there. It takes minutes, and holds up nothing else of the clock.
+      if (finish && typeof body?.ticket === 'string') void finishFor(one, body.ticket);
       const { wake_at } = await look(one);
       if (status >= 400 || (wake_at && wake_at === before)) later();
     } catch (error) {

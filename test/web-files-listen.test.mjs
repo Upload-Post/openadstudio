@@ -16,8 +16,9 @@ const FFMPEG = spawnSync('sh', ['-c', 'command -v ffmpeg'], { encoding: 'utf8' }
 // The stand-in only takes the place of its ears: ffprobe and the rest of ffmpeg are those of this computer.
 const skip = !process.allowedNodeEnvironmentFlags.has('--permission') || process.platform === 'win32' ? 'this Node has no --permission' : FFMPEG ? false : 'ffmpeg is not here';
 
-const HEARD = '{"start":100,"end":400,"text":"Hello"}\n{"start":400,"end":900,"text":"there."}\n';
-const SAID = '1\n00:00:00,500 --> 00:00:02,000\nHello there.\n';
+// What it is given begins with 0.2 s of silence, which is no part of the film: its times come without them.
+const HEARD = '{"start":300,"end":600,"text":"Hello"}\n{"start":600,"end":1100,"text":"there."}\n';
+const SAID = '1\n00:00:00,700 --> 00:00:02,200\nHello there.\n';
 
 /**
  * Runs `code` in a program that cannot make a link, and answers what it said, where ffmpeg was asked to listen and how.
@@ -99,6 +100,6 @@ test('the words of their ad are written down there too', { skip }, () => {
     return (await layOutTheirs(ad))?.said ?? null;`
   );
   assert.deepEqual(said, [{ at: 0.5, to: 2, text: 'Hello there.' }]);
-  assert.match(asked[0], /whisper=model=model\.bin:language=auto/);
+  assert.match(asked[0], /adelay=200:all=1,whisper=model=model\.bin:language=auto/);
   assert.deepEqual(readdirSync(join(dir, 'home', 'workspaces', 'default', 'creative', 'theirs')).sort(), ['frames-01.jpg', 'index.json', 'sound.mp3']);
 });

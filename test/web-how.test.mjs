@@ -39,7 +39,7 @@ test('whoever is new reads how it works first: four steps with what each costs, 
   assert.deepEqual(page.all('.how-price').map(wordsOf), ['On the plan you already have', 'Free', 'About $1.50 to $3 each, paid to fal', 'The budget you say yes to']);
   assert.match(page.words('main'), /Nothing is filmed, published or spent until you say yes to the amount\./);
   // Which of the three it takes is there already: they came in with Upload-Post.
-  assert.deepEqual(page.all('.how-needs li').map((one) => wordsOf(one)), ['Claude Code or CodexDoes the work, on the plan you already have.Now', 'falFilms your ads. You pay it for what you film.When you film', 'Upload-PostPuts your ads on TikTok, X and Pinterest.✓ Connected']);
+  assert.deepEqual(page.all('.how-needs li').map((one) => wordsOf(one)), ['Your AIDoes the work, on the plan you already have.Now', 'falFilms your ads. You pay it for what you film.When you film', 'Upload-PostPuts your ads on TikTok, X and Pinterest.✓ Connected']);
   for (const word of [...NOT_HERE, ...BROKEN]) assert.doesNotMatch(page.words(), word);
   assert.deepEqual(server.sent, [], 'reading asks for nothing');
 });
@@ -47,14 +47,14 @@ test('whoever is new reads how it works first: four steps with what each costs, 
 test('its button says what comes next and goes there, and it does not come back by itself', async () => {
   await open('arrived');
   await page.press('Connect your agent');
-  assert.match(page.words('main'), /^First \| Connect your agent/);
+  assert.match(page.words('main'), /^First \| Which AI do you use\?/);
   await page.reload('home');
-  assert.match(page.words('main'), /^First \| Connect your agent/);
+  assert.match(page.words('main'), /^First \| Which AI do you use\?/);
   // From then on it is in the menu, and its button goes back to Home.
   await page.press('How it works');
   assert.match(page.words('main'), NEW);
   await page.press('Connect your agent', page.one('main'));
-  assert.match(page.words('main'), /^First \| Connect your agent/);
+  assert.match(page.words('main'), /^First \| Which AI do you use\?/);
 });
 
 test('whoever has something here already goes straight to it, in whatever browser', async () => {

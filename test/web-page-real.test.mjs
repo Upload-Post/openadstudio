@@ -113,7 +113,7 @@ describe('the whole way, on the page', { skip: noFfmpeg() }, () => {
   });
 
   test('the lines carry this address, and the ticks fill in when the agent signs in', async () => {
-    assert.match(page.words('main'), /^First \| Connect your agent/);
+    assert.match(page.words('main'), /^First \| Which AI do you use\?/);
     assert.deepEqual(page.all('.link-text code').map((one) => one.textContent), [`claude mcp add --transport http --scope user openadstudio-web ${it.url}/mcp`, `claude mcp add --scope user openadstudio-helper -e OPENADSTUDIO_URL=${it.url} -- npx -y @upload-post/openadstudio helper`, 'claude mcp login openadstudio-web']);
     await signsIn();
     await page.until(() => page.all('.is-done').length === 2, 'the ticks of the agent');
@@ -203,10 +203,10 @@ describe('the whole way, on the page', { skip: noFfmpeg() }, () => {
     assert.match(page.words('.yes'), /Nothing waits for your yes/);
     await page.go('create');
     await page.until(() => !idle(), 'the filming');
-    assert.match(page.words('.guide'), /is being filmed\..*Then I finish it on your computer\./);
+    assert.match(page.words('.guide'), /is being filmed\..*Then I edit it on your computer\./);
     it.world.films();
     await page.until(() => idle() && tells(), 'the film');
-    assert.match(page.words('.guide'), /is filmed\. \| I finish it on your computer, for free\. Tell me in Claude Code:/);
+    assert.match(page.words('.guide'), /is filmed\. \| I edit it on your computer, for free\. Tell me in Claude Code:/);
     assert.equal(page.find('Film'), null, 'nothing here would pay for it again');
     assert.equal(it.world.calls({ service: 'fal', what: 'submit_jobs' }).length, 1);
   });
@@ -282,7 +282,7 @@ describe('the whole way, on the page', { skip: noFfmpeg() }, () => {
 
     await page.go('connections');
     await page.press('Disconnect');
-    assert.match(page.words('main'), /Your agent \| Needed first/);
+    assert.match(page.words('main'), /Your AI \| Needed first/);
     assert.deepEqual(await tool('status'), { status: 401 });
     await page.press('Delete my account');
     assert.ok(existsSync(it.folder));

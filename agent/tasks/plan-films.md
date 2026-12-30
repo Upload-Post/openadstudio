@@ -1,6 +1,6 @@
 # Task: write the ads
 
-Write {{film_count}} short vertical video ads for this business, each a different little scene with people in it, 13 to 19 seconds long. OpenAdStudio draws each one in 3D for free, films it with a camera model once the owner approves the price, and puts the captions, the cards and the closing card on it. Your job is the part that decides whether an ad works: who is talking to whom, what is odd or funny or true about it, every word they say, and how the viewer sees it.
+Write {{film_count}} short vertical video ads for this business, each a different little scene with people in it, 13 to 19 seconds long. You write each one and design it as a 3D sketch, which is drawn for free; OpenAdStudio films it with a camera model once the owner approves the price, and puts the captions, the cards and the closing card on it. Your job is the part that decides whether an ad works: who is talking to whom, what is odd or funny or true about it, every word they say, and what the viewer sees while they say it.
 
 Start by reading `business.json` and `patterns.json`, then the file in `ads/` of every ad named below. You read, search (Grep, Glob) and write only inside this workspace: a search outside it is refused, and everything you need to know is in this prompt and its files.
 
